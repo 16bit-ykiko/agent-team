@@ -2523,4 +2523,12 @@ describe("panel tools a subagent may not call", () => {
   it("adds no hook for a lead, whose tools any of its agents may call", () => {
     expect(options(leadToolset(api, project, "/n", ["m"])).hooks).toBeUndefined();
   });
+
+  it("tells every agent a wake-up needs no /loop, on top of Claude Code's own prompt", () => {
+    expect(options(leadToolset(api, project, "/n", ["m"])).systemPrompt).toEqual({
+      type: "preset",
+      preset: "claude_code",
+      append: expect.stringContaining("ScheduleWakeup is not only for /loop") as string,
+    });
+  });
 });

@@ -54,6 +54,12 @@ export type StreamEventKind =
 // "wakeup": that wake-up (or a background task) fired and started a turn.
 // "skill": the CLI expanded a slash command we sent (a skill's instructions)
 // into the user turn; shown collapsed so the reply has its context.
+// The CLI describes ScheduleWakeup for /loop alone, and agents took that to
+// mean they may not use it otherwise; it fires the same either way (snap
+// fixture claude/wakeup-bg).
+export const WAKEUP_NOTE =
+  "ScheduleWakeup is not only for /loop: to come back to something later (a CI run, a long job, a check at a set time), call it with delaySeconds, a short reason and, as prompt, what you will do then; that prompt starts your turn when it fires. A command you run in the background wakes you by itself when it ends: it needs no watcher.";
+
 export type NoticeLevel = "info" | "notice" | "warning" | "error" | "schedule" | "wakeup" | "skill";
 
 export interface StreamEvent {
@@ -1885,13 +1891,11 @@ export class ClaudeSession extends EventEmitter {
     const opts: Options = {
       cwd: this.config.cwd,
       abortController: this.abortController ?? undefined,
-      systemPrompt: this.config.systemPrompt
-        ? {
-            type: "preset" as const,
-            preset: "claude_code" as const,
-            append: this.config.systemPrompt,
-          }
-        : { type: "preset" as const, preset: "claude_code" as const },
+      systemPrompt: {
+        type: "preset" as const,
+        preset: "claude_code" as const,
+        append: [WAKEUP_NOTE, this.config.systemPrompt].filter(Boolean).join("\n\n"),
+      },
       skills: "all",
       includePartialMessages: true,
       forwardSubagentText: true,
