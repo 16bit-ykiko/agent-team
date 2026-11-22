@@ -284,12 +284,16 @@ describe("the transcript's rules", () => {
     expect(copy.body).toMatch(/z-index:\s*1/);
     // No width or height left for the code to wrap around.
     expect(copy.body).toMatch(/margin:\s*6px 6px -100% -100%/);
-    // On touch it stays faintly visible and grows to a finger's size; nothing
-    // moves it off the code.
+    // On touch it stays shown, small and solid over the code, its tap area
+    // widened by an invisible margin, and a wrapping first line ends before
+    // it; nothing moves it off the code.
     const touch = all.filter((r) => r.selectors.some((s) => s.includes(".copy-btn")) && r.media);
     expect(touch.map((r) => r.body.replace(/\s+/g, " ").trim())).toEqual([
-      "opacity: 1; font-size: 12.5px; padding: 4px 11px;",
+      "opacity: 1; font-size: 11.5px; padding: 1px 8px;",
+      'content: ""; position: absolute; inset: -8px -6px;',
     ]);
+    const spacer = all.find((r) => r.selectors.includes(".code-block code::before") && r.media)!;
+    expect(spacer.body).toMatch(/float:\s*right/);
   });
 
   it("give a tool's path block the same Copy, the path wrapping around it", () => {
@@ -308,6 +312,10 @@ describe("the transcript's rules", () => {
       (r) => r.selectors.includes(".event-summary-line .copy-btn") && r.media,
     )!;
     expect(touch.body).toMatch(/opacity:\s*1;/);
+    // Not positioned: a widened tap area would land on a box around it.
+    expect(all.some((r) => r.selectors.includes(".event-summary-line .copy-btn::after"))).toBe(
+      false,
+    );
   });
 
   it("keep images their own shape, and a queued message's ✕ a target bigger than its glyph", () => {
