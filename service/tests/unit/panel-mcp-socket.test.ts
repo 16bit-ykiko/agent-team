@@ -25,6 +25,12 @@ const toolset: PanelToolset = {
       shape: {},
       handler: () => Promise.reject(new Error("no task to report on")),
     },
+    {
+      name: "echo",
+      description: "Its arguments back.",
+      shape: { text: z.string() },
+      handler: (args) => Promise.resolve(JSON.stringify(args)),
+    },
   ],
 };
 
@@ -69,7 +75,7 @@ describe("the panel's MCP server", () => {
         capabilities: { tools: {} },
       });
       const list = (await call("tools/list")).result as { tools: Array<Record<string, unknown>> };
-      expect(list.tools.map((t) => t.name)).toEqual(["report", "refuse"]);
+      expect(list.tools.map((t) => t.name)).toEqual(["report", "refuse", "echo"]);
       expect(list.tools[0].inputSchema).toMatchObject({
         type: "object",
         properties: { text: { type: "string" } },
@@ -88,6 +94,15 @@ describe("the panel's MCP server", () => {
       });
       const invalid = await call("tools/call", { name: "report", arguments: {} });
       expect(invalid.result).toMatchObject({ isError: true });
+      // A property the schema lacks reaches the handler: the session
+      // matches the call to agy's by its arguments.
+      const extra = await call("tools/call", {
+        name: "echo",
+        arguments: { text: "hi", timeout: 60 },
+      });
+      expect(extra.result).toEqual({
+        content: [{ type: "text", text: JSON.stringify({ text: "hi", timeout: 60 }) }],
+      });
       const unknown = await call("tools/call", { name: "nope", arguments: {} });
       expect(unknown.result).toMatchObject({ isError: true });
       expect((await call("resources/list")).error).toMatchObject({ code: -32601 });

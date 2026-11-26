@@ -638,21 +638,31 @@ async function cursorDriver(
 // --- agy --------------------------------------------------------------------
 
 // A frame of agy's as taped: the text of a message or thought whole (the
-// session aligns successive loads by it; a cut one would not match its
-// longer self), the rest trimmed.
+// transcript is made of it), and a panel call's arguments (the session
+// matches them to its MCP request's, taped whole), the rest trimmed.
 function agyFrame(m: unknown): unknown {
-  const text = (m as { params?: { update?: { content?: { text?: unknown } } } }).params?.update
-    ?.content?.text;
-  const out = trim(m) as { params?: { update?: { content?: { text?: unknown } } } };
-  const content = out.params?.update?.content;
-  if (content && typeof text === "string") content.text = text;
+  type Update = {
+    content?: { text?: unknown };
+    name?: unknown;
+    args?: unknown;
+    rawInput?: unknown;
+  };
+  const update = (m as { params?: { update?: Update } }).params?.update;
+  const out = trim(m) as { params?: { update?: Update } };
+  const kept = out.params?.update;
+  if (!update || !kept) return out;
+  if (kept.content && typeof update.content?.text === "string")
+    kept.content.text = update.content.text;
+  if (typeof update.name === "string" && update.name.startsWith("mcp_panel_")) {
+    if (update.args !== undefined) kept.args = update.args;
+    if (update.rawInput !== undefined) kept.rawInput = update.rawInput;
+  }
   return out;
 }
 
 // The server's own AgySession drives `agy acp`, so the recording holds the
-// requests the replayed session must write: every line both ways, and each
-// time the session looked at what agy did while idle (its log watch and
-// timers fire it live; the replay calls it at these marks).
+// requests the replayed session must write: every line both ways, and what
+// its timers and panel tasks did (the replay calls it at these marks).
 async function agyDriver(tape: Tape, model: string, fixture: Fixture): Promise<Driver> {
   const { AgySession } = await import("../service/src/session/agy.ts");
   const { agyBinary, spawnAgy } = await import("../service/src/session/acp.ts");
@@ -688,8 +698,10 @@ async function agyDriver(tape: Tape, model: string, fixture: Fixture): Promise<D
         pid: t.pid,
       };
     },
-    onIdleCheck: () => tape.add({ control: { op: "idleCheck" } }),
-    onLogActivity: () => tape.add({ control: { op: "logActivity" } }),
+    onRelease: () => tape.add({ control: { op: "release" } }),
+    onTaskBackground: (run) =>
+      tape.add({ control: { op: "taskBackground", taskId: run.id, response: run } }),
+    onTaskEnd: (id, end) => tape.add({ control: { op: "taskEnd", taskId: id, response: end } }),
     findSubagent: (callId, since) => {
       const conversation = findSubagentConversation(callId, since);
       tape.add({ control: { op: "subagent", taskId: callId, response: conversation } });
@@ -705,9 +717,20 @@ async function agyDriver(tape: Tape, model: string, fixture: Fixture): Promise<D
     effort: fixture.effort ?? RECORD_EFFORT.agy,
   });
   if (fixture.tools) session.setPanelTools(panelTools(fixture.tools, fixture.instructions));
+  // A panel task's end goes to agy as the workspace sends it: once nothing
+  // runs (the replay's workspace sends it on its own).
+  const wake = () => {
+    if (session.isRunning || !session.wakeDue) return;
+    const w = session.takeWake();
+    if (w) void session.send(w.prompt);
+  };
+  session.on("wakeDue", wake);
   session.on("event", (e: { kind: string }) => {
     lastAt = Date.now();
-    if (e.kind === "result" || e.kind === "error") results++;
+    if (e.kind === "result" || e.kind === "error") {
+      results++;
+      setImmediate(wake);
+    }
   });
   const stop = async () => {
     const done = new Promise<void>((r) => (closed = r));

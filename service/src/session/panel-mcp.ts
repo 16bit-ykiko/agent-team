@@ -140,7 +140,12 @@ export class PanelMcpSocket {
     };
     const tool = this.tools()?.tools.find((t) => t.name === params.name);
     if (!tool) return text(`${String(params.name)} is not available to this session.`, true);
-    const args = z.object(tool.shape).safeParse(params.arguments ?? {});
+    // Kept whole, a property the schema lacks too: the session matches
+    // the call to agy's by its arguments.
+    const args = z
+      .object(tool.shape)
+      .loose()
+      .safeParse(params.arguments ?? {});
     if (!args.success) return text(z.prettifyError(args.error), true);
     try {
       return text(await tool.handler(args.data));

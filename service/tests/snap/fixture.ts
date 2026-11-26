@@ -110,9 +110,12 @@ export function panelTools(tools: CodexTool[], instructions?: string): PanelTool
 
 // What a tape keeps of a frame or a request: strings cut at 400
 // characters, base64 payloads replaced (scripts/capture-sdk.ts). A replay
-// compares what the session writes the same way.
+// compares what the session writes the same way, to a taped one kept as is.
 export function tapeTrim(v: unknown): unknown {
-  if (typeof v === "string") return v.length > 400 ? v.slice(0, 400) + `…(+${v.length - 400})` : v;
+  if (typeof v === "string") {
+    if (v.length <= 400 || /^[\s\S]{400}…\(\+\d+\)$/.test(v)) return v;
+    return v.slice(0, 400) + `…(+${v.length - 400})`;
+  }
   if (Array.isArray(v)) return v.map(tapeTrim);
   if (v && typeof v === "object") {
     const o: Record<string, unknown> = {};
@@ -171,7 +174,9 @@ export type Entry = { t: number } & (
   // The backend's event stream closed (process exit).
   | { close: true }
   // A control request the recorder made (interrupt, stop_task) and its answer;
-  // agy: "idleCheck", the session looking at what agy did while idle.
+  // agy: "release", the session ending its turn on a prompt agy holds open;
+  // "taskBackground" and "taskEnd", a panel task left in the background and
+  // its end.
   | { control: { op: string; taskId?: string; response?: unknown; error?: string } }
 );
 

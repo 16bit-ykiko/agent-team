@@ -2,12 +2,13 @@ import { expect } from "vitest";
 import { agentMessages, fixture, interrupt, send, wait } from "../fixture.ts";
 
 export default fixture({
-  description: "Stop cancels the running turn and its foreground command; the next turn runs on",
+  description:
+    "Stop cancels the running turn and the command the panel's run waits on; the next turn runs on",
   steps: [
     send(
-      "Run the shell command `sleep 30 && echo late` in the foreground and wait for it to finish, then reply with the single word done.",
+      "Run the shell command `sleep 30 && echo late` with the panel's run tool and wait_seconds 45, then reply with the single word done.",
     ),
-    wait({ frame: `"title":"sleep 30` }),
+    wait({ frame: `"name":"mcp_panel_run"` }),
     wait(2000),
     interrupt(),
     wait("result"),
@@ -15,12 +16,11 @@ export default fixture({
     wait("idle"),
   ],
   verify(r) {
-    // Each reply once: agy (1.5.13) does not echo the prompt, and the load
-    // after the second turn finds its reply stored.
     expect(agentMessages(r)).toHaveLength(2);
     const [stopped, next] = agentMessages(r);
     expect(stopped.content).toContain("interrupted");
-    // The command never ran on: its call closed with the turn.
+    // The command never ran on: the panel ended it, its call closed with
+    // the turn.
     const call = stopped.events!.find((e) => e.kind === "tool_use");
     expect(call?.content).toContain("sleep 30");
     expect(call?.toolResult).toBe("Interrupted");

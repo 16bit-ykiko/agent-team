@@ -35,8 +35,8 @@ class FakeSession extends EventEmitter implements HostSessionHandle {
   get wakeDue(): boolean {
     return this.due && !this.isRunning;
   }
-  pendingWake: { prompt: string; reason: string } | null = null;
-  takeWake(): { prompt: string; reason: string } | null {
+  pendingWake: { prompt: string; reason: string; banner?: string } | null = null;
+  takeWake(): { prompt: string; reason: string; banner?: string } | null {
     const w = this.pendingWake;
     this.pendingWake = null;
     this.due = false;
@@ -236,6 +236,27 @@ describe("Workspace wake-ups", () => {
       "first",
       "queued",
     ]);
+  });
+
+  it("opens the reply under the banner the session names for its wake-up (an agy task's end)", async () => {
+    const { ws, session } = makeWorkspace();
+    session.pendingWake = {
+      prompt: "[agent-team panel] Background task t1 (`make`) exited with code 0 after 9 s.",
+      reason: "`make` finished",
+      banner: "`make` finished",
+    };
+    session.due = true;
+    session.emit("wakeDue");
+    await tick();
+    expect(session.sent).toEqual([
+      "[agent-team panel] Background task t1 (`make`) exited with code 0 after 9 s.",
+    ]);
+    expect(ws.messages.filter((m) => m.kind === "user")).toEqual([]);
+    expect(ws.messages.at(-1)!.events?.[0]).toMatchObject({
+      kind: "notice",
+      level: "wakeup",
+      content: "`make` finished",
+    });
   });
 
   it("holds a due wake-up while the queue is paused, and sends it once the pause ends", async () => {

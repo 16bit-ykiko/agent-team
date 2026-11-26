@@ -41,9 +41,10 @@ export interface HostSessionHandle extends EventEmitter {
   // Null once cancelled, else why it was not.
   cancelWake?(): string | null;
   readonly wake?: { at: number; reason: string } | null;
-  // A wake-up the backend let pass, its prompt for the workspace to send.
+  // A wake-up the backend let pass (Claude), or a panel task's end (agy):
+  // its prompt for the workspace to send, under `banner` if it names one.
   readonly wakeDue?: boolean;
-  takeWake?(): { prompt: string; reason: string } | null;
+  takeWake?(): { prompt: string; reason: string; banner?: string } | null;
   setPanelTools?(tools: PanelToolset | null): void;
   stopTask?(taskId: string): Promise<void>;
   simulateRateLimit?(info: { rateLimitType?: string; resetsAt?: number }): void;

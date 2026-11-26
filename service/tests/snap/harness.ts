@@ -11,7 +11,8 @@ import { ClaudeSession, type StreamEvent } from "../../src/session/claude";
 import { CodexSession } from "../../src/session/codex";
 import type { RpcMessage, Transport } from "../../src/session/codex-rpc";
 import { CursorSession, type CursorSdk } from "../../src/session/cursor";
-import { AgySession } from "../../src/session/agy";
+import { AgySession, type BackgroundRun } from "../../src/session/agy";
+import type { TaskEnd } from "../../src/session/agy-tasks";
 import { LocalHost, HostRegistry, type HostSessionHandle } from "../../src/session/host";
 import type { PanelToolset } from "../../src/project/tools";
 import { Workspace, type Message, type WorkspaceCallbacks } from "../../src/workspace/workspace";
@@ -271,6 +272,8 @@ function restart(ws: Workspace, host: SnapHost, tools: PanelToolset | null): voi
       attachSession(id: string, s: HostSessionHandle): (e: StreamEvent) => void;
     }
   ).attachSession.bind(ws);
+  // As the server stops every agent before it exits.
+  ws.abortAll("restart");
   for (const [id, entry] of ws.agents) {
     const session = host.restoreSession(id, entry.session.getState());
     session.setPanelTools?.(tools);
@@ -289,6 +292,7 @@ export async function replay(backend: Backend, rec: Recording, fixture: Fixture)
   const states: string[] = [];
   const limits: Replay["limits"] = [];
   const seen = new Set<HostSessionHandle>();
+  const wrapped = new Set<(e: StreamEvent) => void>();
   const attach = () => {
     for (const s of host.created) {
       if (seen.has(s)) continue;
@@ -298,6 +302,17 @@ export async function replay(backend: Backend, rec: Recording, fixture: Fixture)
       s.on("rateLimit", (info: Replay["limits"][number]) => limits.push(info));
       // Where the workspace starts the reply to a steered message.
       s.on("steered", () => events.push({ kind: "steered" as StreamEvent["kind"], content: "" }));
+    }
+    // What the workspace adds itself (a wake-up's banner) goes to the
+    // clients as the sessions' events do.
+    for (const entry of ws.agents.values()) {
+      if (wrapped.has(entry.handler)) continue;
+      const handler = entry.handler;
+      entry.handler = (e: StreamEvent) => {
+        events.push(JSON.parse(JSON.stringify(e)) as StreamEvent);
+        handler(e);
+      };
+      wrapped.add(entry.handler);
     }
   };
 
@@ -348,7 +363,7 @@ export async function replay(backend: Backend, rec: Recording, fixture: Fixture)
         return player.connect();
       },
       mcpServer: () => ({ name: "panel", command: "node", args: [], env: [] }),
-      idleTimers: false,
+      timers: false,
       // The subagents' conversations as the recorder found them, in order.
       findSubagent: (callId) => (found.get(callId)?.shift() as string | null | undefined) ?? null,
     };
@@ -545,12 +560,13 @@ class CursorPlayer {
   }
 }
 
-const AGY_CONTROLS = new Set(["idleCheck", "logActivity", "toolAnswer"]);
+const AGY_CONTROLS = new Set(["release", "toolAnswer", "taskBackground", "taskEnd"]);
 
 // A codex or agy recording through the workspace: each step as the panel
 // takes it, without waiting on what it starts (the answers are later lines).
-// An agy session's look at what agy did while idle comes where the recorder's
-// did: its timers do not run here.
+// An agy session's timers do not run here: it ends its turn on a prompt agy
+// holds where the recorder's did, and its panel tasks go to the background
+// and end where the recorder's did.
 async function replayRpc(
   rec: Recording,
   ws: Workspace,
@@ -582,9 +598,12 @@ async function replayRpc(
     } else if ("control" in e && AGY_CONTROLS.has(e.control.op)) {
       const session = host.created.at(-1);
       if (!(session instanceof AgySession)) throw new Error(`${e.control.op} outside agy`);
-      if (e.control.op === "idleCheck") session.checkIdle();
-      else if (e.control.op === "logActivity") session.logActivity();
-      else {
+      if (e.control.op === "release") session.checkHeld();
+      else if (e.control.op === "taskBackground") {
+        session.backgroundTask(e.control.response as BackgroundRun);
+      } else if (e.control.op === "taskEnd") {
+        session.taskEnded(e.control.taskId ?? "", e.control.response as TaskEnd);
+      } else {
         const answer = e.control.response as { args: unknown; text: string; isError: boolean };
         session.noteToolAnswer(e.control.taskId ?? "", answer.args, answer.text, answer.isError);
       }

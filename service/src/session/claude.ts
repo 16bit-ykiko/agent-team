@@ -2023,7 +2023,7 @@ function formatDelay(seconds: number): string {
   return `${seconds}s`;
 }
 
-function formatClock(at: number): string {
+export function formatClock(at: number): string {
   return new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 

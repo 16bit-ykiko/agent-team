@@ -1,7 +1,12 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { spawn } from "node:child_process";
 import * as fs from "node:fs";
-import { AGY_INSTRUCTIONS, AgySession, IDLE_TIMINGS } from "../../src/session/agy";
+import * as os from "node:os";
+import * as path from "node:path";
+import { AGY_INSTRUCTIONS, AGY_TIMINGS, AgySession } from "../../src/session/agy";
+import { logTail } from "../../src/session/agy-tasks";
+import { HostRegistry, LocalHost } from "../../src/session/host";
+import { Workspace } from "../../src/workspace/workspace";
 import type { RpcMessage, Transport } from "../../src/session/codex-rpc";
 import type { StreamEvent } from "../../src/session/claude";
 
@@ -9,7 +14,7 @@ type Params = Record<string, unknown>;
 type Update = Record<string, unknown>;
 
 // An in-memory `agy acp`: answers the session's requests from per-method
-// handlers (a throw is a JSON-RPC error), keeps the conversation a load
+// handlers (a throw is a JSON-RPC error), keeps the conversations a load
 // replays, and lets a test stream updates into a running prompt. The
 // recorded behaviour lives in tests/snap/agy; these are the cases no
 // recording shows, or only with real time.
@@ -34,13 +39,16 @@ class FakeAgy {
       p.configId === "model"
         ? { configOptions: options(p.value as string, "medium") }
         : { configOptions: options("gemini-3.8-flash", p.value as string) },
-    "session/load": async (p) => {
+    "session/load": (p) => {
       const id = p.sessionId as string;
-      if (id !== "s1") await this.childLoad?.();
       for (const u of id === "s1" ? this.stored : (this.children.get(id) ?? [])) this.update(u, id);
       return {};
     },
-    "session/prompt": () => new Promise((r) => (this.prompt = r)),
+    // agy (1.5.15+) ends the prompt it still holds when the next comes.
+    "session/prompt": () => {
+      this.prompt?.({ stopReason: "end_turn", usage: { inputTokens: 7 } });
+      return new Promise((r) => (this.prompt = r));
+    },
   };
 
   transport(pid?: number): Transport {
@@ -72,55 +80,38 @@ class FakeAgy {
     for (const cb of listeners) cb(reply);
   }
 
-  // The next load waits for the call returned; later ones answer at once.
-  holdNextLoad(): () => void {
-    const load = this.handlers["session/load"];
-    let release: () => void = () => {};
-    this.handlers["session/load"] = (p) => {
-      this.handlers["session/load"] = load;
-      return new Promise((r) => (release = () => r(load(p))));
-    };
-    return () => release();
-  }
-
-  // The next load finds agy mid model call: it replays the conversation,
-  // then streams `live` before it answers (agy/idle-stream), `ms` later
-  // (a test that sets it fakes Date).
-  busyNextLoad(live: Update[], ms = 0): void {
-    const load = this.handlers["session/load"];
-    this.handlers["session/load"] = async (p) => {
-      this.handlers["session/load"] = load;
-      const res = await load(p);
-      for (const u of live) this.update(u);
-      if (ms) vi.setSystemTime(Date.now() + ms);
-      return res;
-    };
-  }
-
-  // A subagent's conversation, by its id, and what a load of one waits on.
+  // A subagent's conversation, by its id.
   children = new Map<string, Update[]>();
-  childLoad: (() => Promise<void>) | null = null;
 
   update(update: Update, sessionId = "s1"): void {
     for (const cb of this.listeners)
       cb({ method: "session/update", params: { sessionId, update } });
   }
 
-  // Streams updates into the running prompt (and the stored conversation),
-  // then ends it. agy (1.5.13) stores the prompt but does not echo it.
+  // Streams updates into the running prompt, then ends it.
   turn(
     updates: Update[],
     stopReason = "end_turn",
     usage: Record<string, number> = { inputTokens: 100, outputTokens: 5 },
   ): void {
-    for (const u of updates) {
-      if (u.sessionUpdate !== "user_message_chunk") this.update(u);
-      const same = this.stored.findIndex((x) => x.toolCallId && x.toolCallId === u.toolCallId);
-      if (same >= 0) this.stored[same] = u;
-      else this.stored.push(u);
-    }
+    for (const u of updates) this.update(u);
+    this.end(stopReason, usage);
+  }
+
+  // Ends the running prompt with no more updates.
+  end(stopReason = "end_turn", usage: Record<string, number> = { inputTokens: 100 }): void {
     this.prompt?.({ stopReason, usage });
     this.prompt = null;
+  }
+
+  // Answers the running prompt with a JSON-RPC error.
+  fail(message: string): void {
+    this.prompt?.(Promise.reject(new Error(message)));
+    this.prompt = null;
+  }
+
+  get prompting(): boolean {
+    return this.prompt !== null;
   }
 
   exit(): void {
@@ -147,10 +138,6 @@ const agent = (text: string) => ({
   sessionUpdate: "agent_message_chunk",
   content: { type: "text", text },
 });
-const thought = (text: string) => ({
-  sessionUpdate: "agent_thought_chunk",
-  content: { type: "text", text },
-});
 const command = (id: string, line: string, status: string, output?: string) => ({
   sessionUpdate: "tool_call",
   toolCallId: id,
@@ -164,10 +151,19 @@ const command = (id: string, line: string, status: string, output?: string) => (
     content: [{ type: "content", content: { type: "text", text: output } }],
   }),
 });
+const used = (n: number) => ({ sessionUpdate: "usage_update", used: n, size: 1000 });
 
 async function flush(): Promise<void> {
   for (let i = 0; i < 8; i++) await new Promise((r) => setImmediate(r));
 }
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const until = async (cond: () => boolean, ms = 5_000) => {
+  const deadline = Date.now() + ms;
+  while (!cond()) {
+    if (Date.now() > deadline) throw new Error("timed out");
+    await sleep(10);
+  }
+};
 
 let fake: FakeAgy;
 beforeEach(() => {
@@ -175,7 +171,7 @@ beforeEach(() => {
   AgySession.hooks = {
     transport: () => fake.transport(),
     mcpServer: () => ({ name: "panel", command: "node", args: [], env: [] }),
-    idleTimers: false,
+    timers: false,
   };
 });
 afterEach(() => {
@@ -183,7 +179,7 @@ afterEach(() => {
 });
 
 function session(model = "agy/gemini-3.8-flash", effort: string | undefined = "low") {
-  const s = new AgySession({ cwd: "/tmp/x", backend: "agy", model, effort });
+  const s = new AgySession({ cwd: "/tmp", backend: "agy", model, effort });
   const events: StreamEvent[] = [];
   const states: string[] = [];
   s.on("event", (e: StreamEvent) => events.push(e));
@@ -200,70 +196,35 @@ describe("AgySession", () => {
       ["model", "gemini-3.8-flash"],
       ["thought_level", "low"],
     ]);
-    fake.turn([user("hi"), agent("hel"), agent("lo")]);
+    fake.turn([agent("hel"), agent("lo")]);
     await flush();
     expect(events.map((e) => e.kind)).toEqual(["text_delta", "text_delta", "result"]);
     expect(events.at(-1)).toMatchObject({ effort: "low" });
     expect(s.sessionId).toBe("s1");
     expect(s.usage.input_tokens).toBe(100);
-    // The conversation as stored, for what agy does while idle.
-    expect(fake.sent("session/load")).toHaveLength(1);
+    // The panel shows what agy streams: no load.
+    expect(fake.sent("session/load")).toEqual([]);
   });
 
-  it("shows a background command's end and agy's wake-up turn found by a load", async () => {
-    const { s, events, states } = session();
+  it("gives every session the panel's tools and their instructions, its project's after", async () => {
+    const { s } = session();
+    s.setPanelTools({
+      instructions: "Be brief.",
+      tools: [{ name: "report", description: "", shape: {}, handler: () => Promise.resolve("") }],
+    });
     void s.send("go");
     await flush();
-    fake.turn([user("go"), command("c1", "sleep 5", "in_progress"), agent("started")]);
-    // How the load after the turn lists it (agy/background).
-    fake.stored = [command("c1", "sleep 5", "in_progress"), user("go"), agent("started")];
-    await flush();
-    expect(s.runState).toBe("waiting");
-    expect(s.backgroundTaskList.map((t) => t.description)).toEqual(["sleep 5"]);
-    const card = events.find((e) => e.kind === "subagent_start");
-    expect(card?.subagent).toMatchObject({
-      taskId: "c1",
-      taskType: "local_bash",
-      status: "running",
+    expect(fake.sent("session/new")[0]).toMatchObject({
+      mcpServers: [{ name: "panel" }],
+      _meta: { antigravity: { systemPrompt: { append: `${AGY_INSTRUCTIONS}\n\nBe brief.` } } },
     });
-
-    // A load lists a command still running ahead of everything; once it
-    // ended, in its place. agy woke meanwhile and replied.
-    fake.stored = [
-      user("go"),
-      command(
-        "c1",
-        "sleep 5",
-        "completed",
-        "Command exited with code 0.\n\nCommand output:\nbg-finished\r\n",
-      ),
-      agent("started"),
-    ];
-    fake.stored.push(agent("It finished."));
-    events.length = 0;
-    s.checkIdle();
-    await flush();
-    expect(events.map((e) => e.kind)).toEqual([
-      "tool_result",
-      "subagent_done",
-      "notice",
-      "text_delta",
-      "result",
+    expect(s.toolset.tools.map((t) => t.name)).toEqual([
+      "run",
+      "task_output",
+      "task_stop",
+      "report",
     ]);
-    expect(events[0]).toMatchObject({ toolUseId: "c1", content: "bg-finished" });
-    expect(events[2]).toMatchObject({
-      level: "wakeup",
-      content: "`sleep 5` finished",
-    });
-    expect(events[3].content).toBe("It finished.");
-    expect(s.runState).toBe("idle");
-    expect(states.slice(-3)).toEqual(["waiting", "working", "idle"]);
-
-    // Nothing new: nothing shown.
-    events.length = 0;
-    s.checkIdle();
-    await flush();
-    expect(events).toEqual([]);
+    expect(AGY_INSTRUCTIONS).toContain("`run` tool, not run_command");
   });
 
   it("cancels the running prompt on Stop and closes its open calls", async () => {
@@ -285,7 +246,7 @@ describe("AgySession", () => {
   it("resumes the conversation in a new process, and loads it when agy cannot resume it", async () => {
     const restored = AgySession.fromState({
       sessionId: "s1",
-      config: { cwd: "/tmp/x", backend: "agy", model: "agy/gemini-3.8-flash", effort: "low" },
+      config: { cwd: "/tmp", backend: "agy", model: "agy/gemini-3.8-flash", effort: "low" },
       usage: {
         input_tokens: 0,
         output_tokens: 0,
@@ -304,23 +265,50 @@ describe("AgySession", () => {
     void restored.send("again");
     await flush();
     expect(fake.sent("session/new")).toEqual([]);
-    // The load instead of the resume; agy did nothing since: none before the
-    // prompt.
     expect(fake.sent("session/load")).toHaveLength(1);
     expect(fake.sent("session/prompt")).toHaveLength(1);
-    expect(events.filter((e) => e.kind === "notice")).toEqual([]);
+    // The replay is the past, not this turn's.
+    fake.turn([agent("ok")]);
+    await flush();
+    expect(events.map((e) => [e.kind, e.content])).toEqual([
+      ["text_delta", "ok"],
+      ["result", ""],
+    ]);
+  });
+
+  it("warns when agy no longer has the conversation it loads", async () => {
+    const restored = AgySession.fromState({
+      sessionId: "s1",
+      config: { cwd: "/tmp", backend: "agy", model: "agy/gemini-3.8-flash", effort: "low" },
+      usage: {
+        input_tokens: 0,
+        output_tokens: 0,
+        cache_read_tokens: 0,
+        cache_creation_tokens: 0,
+        turns: 0,
+        duration_ms: 0,
+      },
+    });
+    const events: StreamEvent[] = [];
+    restored.on("event", (e: StreamEvent) => events.push(e));
+    fake.handlers["session/resume"] = () => {
+      throw new Error("Failed to read session s1; retry, or load it with session/load");
+    };
+    void restored.send("again");
+    await flush();
+    expect(events[0]).toMatchObject({ kind: "notice", level: "warning" });
   });
 
   it("fails the turn when agy exits mid-turn and starts it again on the next message", async () => {
     const { s, events } = session();
     void s.send("go");
     await flush();
+    fake.update(command("c2", "make", "in_progress"));
     fake.exit();
     await flush();
-    expect(events.at(-1)).toMatchObject({
-      kind: "error",
-      content: "[agy error] agy acp exited (1)",
-    });
+    expect(events.map((e) => e.kind)).toEqual(["tool_use", "tool_result", "error"]);
+    expect(events[1]).toMatchObject({ toolUseId: "c2", content: "(stopped)", isError: true });
+    expect(events.at(-1)).toMatchObject({ content: "[agy error] agy acp exited (1)" });
     expect(s.isRunning).toBe(false);
     void s.send("again");
     await flush();
@@ -328,79 +316,14 @@ describe("AgySession", () => {
     expect(fake.sent("session/resume")).toEqual([expect.objectContaining({ sessionId: "s1" })]);
   });
 
-  it("shows what a load finds first in the reply of a message that waited on it", async () => {
-    const { s, events } = session();
-    void s.send("go");
-    await flush();
-    fake.turn([user("go"), command("c1", "sleep 5", "in_progress"), agent("started")]);
-    fake.stored = [command("c1", "sleep 5", "in_progress"), user("go"), agent("started")];
-    await flush();
-    // agy woke while idle; a load is under way when the next message comes.
-    fake.stored = [user("go"), command("c1", "sleep 5", "completed", "x"), agent("started")];
-    fake.stored.push(agent("It finished."));
-    const release = fake.holdNextLoad();
-    s.checkIdle();
-    await flush();
-    void s.send("next");
-    await flush();
-    expect(fake.sent("session/prompt")).toHaveLength(1);
-    events.length = 0;
-    release();
-    await flush();
-    expect(fake.sent("session/prompt")).toHaveLength(2);
-    fake.turn([user("next"), agent("ok")]);
-    await flush();
-    expect(events.map((e) => e.kind)).toEqual([
-      "tool_result",
-      "subagent_done",
-      "notice",
-      "text_delta",
-      "text_delta",
-      "result",
-    ]);
-    expect(events[3].content).toBe("It finished.");
-    expect(events[4].content).toBe("\n\nok");
-  });
-
-  it("shows each reply once when turns follow one another in one agy", async () => {
-    const { s, events } = session();
-    void s.send("one");
-    await flush();
-    fake.turn([user("one"), agent("first")]);
-    await flush();
-    void s.send("two");
-    await flush();
-    fake.turn([user("two"), agent("sec"), agent("ond")]);
-    // As agy stores it: each message once, whole.
-    fake.stored = [user("one"), agent("first"), user("two"), agent("second")];
-    await flush();
-    void s.send("three");
-    await flush();
-    fake.turn([user("three"), agent("third")]);
-    await flush();
-    expect(events.map((e) => [e.kind, e.content])).toEqual([
-      ["text_delta", "first"],
-      ["result", ""],
-      ["text_delta", "sec"],
-      ["text_delta", "ond"],
-      ["result", ""],
-      ["text_delta", "third"],
-      ["result", ""],
-    ]);
-  });
-
   it("puts the panel's MCP answer on the call, as agy's update carries none", async () => {
     const { s, events } = session();
     s.setPanelTools({
-      instructions: "Be brief.",
+      instructions: "",
       tools: [{ name: "report", description: "", shape: {}, handler: () => Promise.resolve("") }],
     });
     void s.send("go");
     await flush();
-    expect(fake.sent("session/new")[0]).toMatchObject({
-      mcpServers: [{ name: "panel" }],
-      _meta: { antigravity: { systemPrompt: { append: `${AGY_INSTRUCTIONS}\n\nBe brief.` } } },
-    });
     const call = {
       sessionUpdate: "tool_call",
       toolCallId: "m1",
@@ -425,6 +348,10 @@ describe("AgySession", () => {
 
   it("drops a stopped process's open calls and panel answers: the next turn sends none to the background", async () => {
     const { s, events } = session();
+    s.setPanelTools({
+      instructions: "",
+      tools: [{ name: "report", description: "", shape: {}, handler: () => Promise.resolve("") }],
+    });
     void s.send("go");
     await flush();
     fake.update(command("c1", "sleep 30", "in_progress"));
@@ -452,52 +379,6 @@ describe("AgySession", () => {
     ]);
   });
 
-  it("closes a background command that ended before the load after its turn", async () => {
-    const { s, events } = session();
-    void s.send("go");
-    await flush();
-    fake.turn([user("go"), command("c1", "sleep 1", "in_progress"), agent("started")]);
-    fake.stored = [user("go"), command("c1", "sleep 1", "completed", "x"), agent("started")];
-    await flush();
-    expect(s.runState).toBe("idle");
-    expect(events.find((e) => e.kind === "subagent_done")?.subagent?.status).toBe("completed");
-  });
-
-  it("loads before the next prompt once agy streams text while idle, and shows it once", async () => {
-    const { s, events } = session();
-    void s.send("go");
-    await flush();
-    fake.turn([user("go"), agent("one")]);
-    await flush();
-    // agy streams what it does by itself as it happens (agy/background),
-    // each model call ending with a usage_update.
-    fake.update(agent("Woke up."));
-    fake.stored.push(agent("Woke up."));
-    fake.update({ sessionUpdate: "usage_update", used: 9, size: 99 });
-    void s.send("two");
-    await flush();
-    expect(fake.sent("session/load")).toHaveLength(2);
-    fake.turn([user("two"), agent("ok")]);
-    await flush();
-    expect(events.slice(2).map((e) => [e.kind, e.content])).toEqual([
-      ["notice", "agy carried on by itself"],
-      ["text_delta", "Woke up."],
-      ["text_delta", "\n\nok"],
-      ["result", ""],
-    ]);
-  });
-
-  it("closes the turn's open calls when agy exits mid-turn", async () => {
-    const { s, events } = session();
-    void s.send("go");
-    await flush();
-    fake.update(command("c2", "make", "in_progress"));
-    fake.exit();
-    await flush();
-    expect(events.map((e) => e.kind)).toEqual(["tool_use", "tool_result", "error"]);
-    expect(events[1]).toMatchObject({ toolUseId: "c2", content: "(stopped)", isError: true });
-  });
-
   it("keeps a session id only from the process it still talks to", async () => {
     const { s } = session();
     let answer: (v: unknown) => void = () => {};
@@ -512,112 +393,6 @@ describe("AgySession", () => {
     first({ sessionId: "stale", configOptions: [] });
     await flush();
     expect(s.sessionId).toBe("s1");
-  });
-
-  it("does not let a load left on a stopped process take a new process's replay", async () => {
-    const { s, events } = session();
-    void s.send("go");
-    await flush();
-    fake.turn([user("go"), agent("a")]);
-    await flush();
-    // A load agy never answers before it is stopped.
-    const load = fake.handlers["session/load"];
-    let stuck: () => void = () => {};
-    fake.handlers["session/load"] = () => {
-      fake.handlers["session/load"] = load;
-      return new Promise<unknown>((r) => (stuck = () => r({})));
-    };
-    s.checkIdle();
-    await flush();
-    s.abort();
-    fake.handlers["session/resume"] = () => {
-      throw new Error("Failed to read session s1; retry, or load it with session/load");
-    };
-    const replayed = fake.holdNextLoad();
-    void s.send("next");
-    await flush();
-    stuck();
-    await flush();
-    replayed();
-    await flush();
-    expect(events.filter((e) => e.kind === "notice")).toEqual([]);
-    expect(fake.sent("session/prompt")).toHaveLength(2);
-  });
-
-  it("loads before a prompt while a background command may have ended unseen", async () => {
-    const { s, events } = session();
-    void s.send("go");
-    await flush();
-    fake.turn([user("go"), command("c1", "sleep 5", "in_progress"), agent("started")]);
-    fake.stored = [command("c1", "sleep 5", "in_progress"), user("go"), agent("started")];
-    await flush();
-    // It ended and agy replied; no load has seen it when the next message comes.
-    fake.stored = [user("go"), command("c1", "sleep 5", "completed", "x"), agent("started")];
-    fake.stored.push(agent("It finished."));
-    events.length = 0;
-    void s.send("next");
-    await flush();
-    fake.turn([user("next"), agent("ok")]);
-    await flush();
-    expect(events.map((e) => [e.kind, e.content])).toEqual([
-      ["tool_result", "x"],
-      ["subagent_done", "x"],
-      ["notice", "`sleep 5` finished"],
-      ["text_delta", "It finished."],
-      ["text_delta", "\n\nok"],
-      ["result", ""],
-    ]);
-  });
-
-  it("shows what agy stored during a turn past the turn's own reply, after it", async () => {
-    const { s, events } = session();
-    void s.send("one");
-    await flush();
-    fake.turn([user("one"), agent("a")]);
-    await flush();
-    void s.send("two");
-    await flush();
-    events.length = 0;
-    fake.turn([user("two"), agent("he"), agent("re")]);
-    // agy's own turn, going on meanwhile, replied after the prompt's.
-    fake.stored = [user("one"), agent("a"), user("two"), agent("here"), agent("woken")];
-    await flush();
-    expect(events.map((e) => [e.kind, e.content])).toEqual([
-      ["text_delta", "he"],
-      ["text_delta", "re"],
-      ["result", ""],
-      ["notice", "agy carried on by itself"],
-      ["text_delta", "woken"],
-      ["result", ""],
-    ]);
-  });
-
-  it("closes a background card once a load no longer lists its command", async () => {
-    const { s, events } = session();
-    void s.send("go");
-    await flush();
-    fake.turn([user("go"), command("c1", "sleep 99", "in_progress"), agent("started")]);
-    fake.stored = [command("c1", "sleep 99", "in_progress"), user("go"), agent("started")];
-    await flush();
-    expect(s.runState).toBe("waiting");
-    fake.stored = [user("Summary of the conversation so far.")];
-    s.checkIdle();
-    await flush();
-    expect(s.runState).toBe("idle");
-    expect(events.find((e) => e.kind === "subagent_done")?.subagent?.status).toBe("failed");
-  });
-
-  it("takes an empty message agy stores for nothing new", async () => {
-    const { s, events } = session();
-    void s.send("go");
-    await flush();
-    fake.turn([user("go"), agent("one"), agent("")]);
-    await flush();
-    s.checkIdle();
-    await flush();
-    s.checkIdle();
-    await flush();
-    expect(events.filter((e) => e.kind === "notice")).toEqual([]);
   });
 
   it("shows the reply to a slash command", async () => {
@@ -651,7 +426,6 @@ describe("AgySession", () => {
     void s.send("go");
     await flush();
     fake.turn([
-      user("go"),
       command("c1", "sleep 31", "in_progress"),
       command("c2", "sleep 33 && echo late", "in_progress"),
       agent("started"),
@@ -668,440 +442,6 @@ describe("AgySession", () => {
       lone.child.kill();
       list.child.kill();
     }
-  });
-
-  it("starts a message sent during a turn with no copy of that turn's reply", async () => {
-    const { s, events } = session();
-    void s.send("one");
-    await flush();
-    fake.turn([user("one"), agent("first reply")]);
-    // The queue sends the next message while the load after the turn runs.
-    const release = fake.holdNextLoad();
-    await new Promise((r) => setImmediate(r));
-    void s.send("two");
-    await flush();
-    release();
-    await flush();
-    fake.turn([user("two"), agent("second")]);
-    await flush();
-    expect(events.filter((e) => e.kind === "text_delta").map((e) => e.content)).toEqual([
-      "first reply",
-      "second",
-    ]);
-    expect(events.some((e) => e.kind === "notice")).toBe(false);
-  });
-
-  it("takes Stop during the load before the prompt: no prompt goes out", async () => {
-    const { s, events } = session();
-    void s.send("one");
-    await flush();
-    fake.turn([user("one"), agent("a")]);
-    await flush();
-    s.logActivity();
-    const release = fake.holdNextLoad();
-    void s.send("two");
-    await flush();
-    expect(await s.interrupt()).toBe(true);
-    release();
-    await flush();
-    expect(fake.sent("session/prompt")).toHaveLength(1);
-    expect(fake.sent("session/cancel")).toEqual([]);
-    expect(events.at(-1)).toMatchObject({ kind: "result", interrupted: true });
-    expect(s.interruptPending).toBe(false);
-  });
-
-  it("loads before a prompt only when agy may have worked since the last load", async () => {
-    const { s } = session();
-    const loads = () => fake.sent("session/load").length;
-    void s.send("one");
-    await flush();
-    fake.turn([user("one"), agent("a")]);
-    await flush();
-    expect(loads()).toBe(1);
-    // Nothing since the load after that turn: the prompt goes out at once.
-    void s.send("two");
-    await flush();
-    expect(loads()).toBe(1);
-    fake.turn([user("two"), agent("b")]);
-    await flush();
-    expect(loads()).toBe(2);
-    // agy's log showed a model call while idle.
-    s.logActivity();
-    void s.send("three");
-    await flush();
-    expect(loads()).toBe(3);
-    fake.turn([user("three"), agent("c")]);
-    await flush();
-    // That load cleared it.
-    void s.send("four");
-    await flush();
-    expect(loads()).toBe(4);
-  });
-
-  // The turn's thoughts, stored after the prompt or before it; a thought
-  // stored before it that the turn never streamed is agy's own.
-  it.each([
-    ["after the prompt", [user("two"), thought("Weighing it."), agent("ok")]],
-    ["before the prompt", [thought("Weighing it."), user("two"), agent("ok")]],
-  ])("takes a thought the turn streamed, stored %s, for the turn's own", async (_, stored) => {
-    const { s, events } = session();
-    void s.send("go");
-    await flush();
-    fake.turn([user("go"), agent("one")]);
-    await flush();
-    void s.send("two");
-    await flush();
-    events.length = 0;
-    fake.turn([thought("Weighing it."), agent("ok")]);
-    fake.stored = [user("go"), agent("one"), ...stored];
-    await flush();
-    expect(events.map((e) => [e.kind, e.content])).toEqual([
-      ["thinking_delta", "Weighing it."],
-      ["thinking", "Weighing it."],
-      ["text_delta", "ok"],
-      ["result", ""],
-    ]);
-  });
-
-  it("tells agy's own thought from the turn's by text", async () => {
-    const { s, events } = session();
-    void s.send("go");
-    await flush();
-    fake.turn([user("go"), agent("one")]);
-    await flush();
-    void s.send("two");
-    await flush();
-    events.length = 0;
-    fake.turn([thought("Mine."), agent("ok")]);
-    fake.stored = [
-      user("go"),
-      agent("one"),
-      thought("Its own."),
-      user("two"),
-      thought("Mine."),
-      agent("ok"),
-    ];
-    await flush();
-    expect(events.map((e) => [e.kind, e.content])).toEqual([
-      ["thinking_delta", "Mine."],
-      ["thinking", "Mine."],
-      ["text_delta", "ok"],
-      ["result", ""],
-      ["notice", "agy carried on by itself"],
-      ["thinking_delta", "Its own."],
-      ["thinking", "Its own."],
-      ["result", ""],
-    ]);
-  });
-
-  it("shows a thought stored before the prompt that the turn never streamed as agy's own", async () => {
-    const { s, events } = session();
-    void s.send("go");
-    await flush();
-    fake.turn([user("go"), agent("one")]);
-    await flush();
-    void s.send("two");
-    await flush();
-    events.length = 0;
-    fake.turn([agent("ok")]);
-    fake.stored = [user("go"), agent("one"), thought("Unseen."), user("two"), agent("ok")];
-    await flush();
-    expect(events.map((e) => [e.kind, e.content])).toEqual([
-      ["text_delta", "ok"],
-      ["result", ""],
-      ["notice", "agy carried on by itself"],
-      ["thinking_delta", "Unseen."],
-      ["thinking", "Unseen."],
-      ["result", ""],
-    ]);
-  });
-
-  it.each([
-    ["text", agent("Woke up."), 2],
-    ["a thought", thought("Hm."), 2],
-    ["a call", command("c5", "ls", "in_progress"), 2],
-    ["a plan", { sessionUpdate: "plan", entries: [] }, 2],
-    ["a usage update", { sessionUpdate: "usage_update", used: 9, size: 99 }, 1],
-    ["a title", { sessionUpdate: "session_info_update", title: "T" }, 1],
-  ])(
-    "loads before the next prompt for work agy streams while idle, not for any update: %s",
-    async (_, u, n) => {
-      const { s } = session();
-      void s.send("go");
-      await flush();
-      fake.turn([user("go"), agent("one")]);
-      await flush();
-      fake.update(u);
-      fake.update({ sessionUpdate: "usage_update", used: 9, size: 99 });
-      void s.send("two");
-      await flush();
-      expect(fake.sent("session/load")).toHaveLength(n);
-    },
-  );
-
-  it("takes a call a prompt streams for the turn's own, stored before the prompt", async () => {
-    const { s, events } = session();
-    void s.send("go");
-    await flush();
-    fake.turn([user("go"), agent("one")]);
-    await flush();
-    void s.send("two");
-    await flush();
-    events.length = 0;
-    const ls = command(
-      "c9",
-      "ls",
-      "completed",
-      "Command exited with code 0.\n\nCommand output:\na.txt\r\n",
-    );
-    fake.turn([ls, agent("ok")]);
-    fake.stored = [user("go"), agent("one"), ls, user("two"), agent("ok")];
-    await flush();
-    expect(events.map((e) => [e.kind, e.content])).toEqual([
-      ["tool_use", "**Bash**\n```bash\nls\n```"],
-      ["tool_result", "a.txt"],
-      ["text_delta", "ok"],
-      ["result", ""],
-    ]);
-  });
-
-  describe("a message agy streams while idle", () => {
-    const texts = (events: StreamEvent[]) =>
-      events.filter((e) => e.kind === "text_delta").map((e) => e.content);
-    // A model call's end (agy/idle-stream).
-    const callEnd = { sessionUpdate: "usage_update", used: 10287, size: 1048576 };
-
-    it("is loaded once the model call ended, whole", async () => {
-      const { s, events } = session();
-      void s.send("go");
-      await flush();
-      fake.turn([user("go"), agent("one")]);
-      await flush();
-      fake.update(agent("All tests "));
-      s.checkIdle();
-      await flush();
-      expect(fake.sent("session/load")).toHaveLength(1);
-      fake.update(agent("passed."));
-      fake.stored.push(agent("All tests passed."));
-      fake.update(callEnd);
-      s.checkIdle();
-      await flush();
-      expect(fake.sent("session/load")).toHaveLength(2);
-      expect(texts(events)).toEqual(["one", "All tests passed."]);
-    });
-
-    it("holds the next prompt until the model call ended, and opens its reply", async () => {
-      const { s, events } = session();
-      void s.send("go");
-      await flush();
-      fake.turn([user("go"), agent("one")]);
-      await flush();
-      fake.update(agent("Building"));
-      void s.send("two");
-      await flush();
-      expect(fake.sent("session/load")).toHaveLength(1);
-      expect(fake.sent("session/prompt")).toHaveLength(1);
-      fake.stored.push(agent("Building now."));
-      fake.update(callEnd);
-      await flush();
-      expect(fake.sent("session/load")).toHaveLength(2);
-      expect(fake.sent("session/prompt")).toHaveLength(2);
-      fake.turn([user("two"), agent("here")]);
-      await flush();
-      expect(events.slice(2).map((e) => [e.kind, e.content])).toEqual([
-        ["notice", "agy carried on by itself"],
-        ["text_delta", "Building now."],
-        ["text_delta", "\n\nhere"],
-        ["result", ""],
-      ]);
-    });
-
-    it("stops holding the prompt on Stop", async () => {
-      const { s, events } = session();
-      void s.send("go");
-      await flush();
-      fake.turn([user("go"), agent("one")]);
-      await flush();
-      fake.update(agent("Building"));
-      void s.send("two");
-      await flush();
-      expect(await s.interrupt()).toBe(true);
-      await flush();
-      expect(fake.sent("session/prompt")).toHaveLength(1);
-      expect(events.at(-1)).toMatchObject({ kind: "result", interrupted: true });
-    });
-
-    it("streamed during a load that came first shows in pieces, never twice", async () => {
-      const { s, events } = session();
-      void s.send("go");
-      await flush();
-      fake.turn([user("go"), command("c1", "sleep 5", "in_progress"), agent("started")]);
-      fake.stored = [command("c1", "sleep 5", "in_progress"), user("go"), agent("started")];
-      await flush();
-      fake.stored = [user("go"), command("c1", "sleep 5", "completed", "done"), agent("started")];
-      fake.busyNextLoad([agent("It "), agent("fini")]);
-      s.checkIdle();
-      await flush();
-      expect(events.find((e) => e.kind === "subagent_done")?.subagent?.status).toBe("completed");
-      fake.update(agent("shed."));
-      fake.stored.push(agent("It finished."), agent("\n\nNext."));
-      fake.update(callEnd);
-      s.checkIdle();
-      await flush();
-      expect(texts(events)).toEqual(["started", "It ", "fini", "shed.", "\n\nNext."]);
-    });
-
-    describe("with Date faked", () => {
-      beforeEach(() => vi.useFakeTimers({ toFake: ["Date"] }));
-      afterEach(() => vi.useRealTimers());
-
-      it("caught by a load that found agy mid call, holds the next load till the call's end", async () => {
-        const { s, events } = session();
-        void s.send("go");
-        await flush();
-        fake.turn([user("go"), agent("one")]);
-        await flush();
-        fake.busyNextLoad([agent("It ")], 2_000);
-        s.checkIdle();
-        await flush();
-        void s.send("two");
-        await flush();
-        expect(fake.sent("session/load")).toHaveLength(2);
-        fake.update(agent("fini"));
-        fake.update(agent("shed."));
-        fake.stored.push(agent("It finished."));
-        fake.update(callEnd);
-        await flush();
-        expect(fake.sent("session/load")).toHaveLength(3);
-        fake.turn([user("two"), agent("here")]);
-        await flush();
-        expect(texts(events)).toEqual(["one", "It ", "finished.", "\n\nhere"]);
-      });
-
-      it("knows the call ended when its usage_update comes within a load", async () => {
-        const { s } = session();
-        void s.send("go");
-        await flush();
-        fake.turn([user("go"), agent("one")]);
-        await flush();
-        fake.busyNextLoad([agent("It finished."), callEnd], 2_000);
-        s.checkIdle();
-        await flush();
-        fake.stored.push(agent("It finished."));
-        s.logActivity();
-        void s.send("two");
-        await flush();
-        expect(fake.sent("session/prompt")).toHaveLength(2);
-      });
-    });
-
-    it("stopped while it held the prompt, loads at the call's end, not before", async () => {
-      const { s, events } = session();
-      void s.send("go");
-      await flush();
-      fake.turn([user("go"), agent("one")]);
-      await flush();
-      fake.update(agent("Building "));
-      void s.send("two");
-      await flush();
-      await s.interrupt();
-      await flush();
-      expect(fake.sent("session/load")).toHaveLength(1);
-      fake.update(agent("the app."));
-      fake.stored.push(agent("Building the app."));
-      fake.update(callEnd);
-      s.checkIdle();
-      await flush();
-      expect(fake.sent("session/load")).toHaveLength(2);
-      expect(texts(events)).toEqual(["one", "Building the app."]);
-    });
-
-    it("streamed during the load after a turn is agy's own, not the turn's", async () => {
-      const { s, events } = session();
-      void s.send("one");
-      await flush();
-      fake.turn([user("one"), agent("first")]);
-      await flush();
-      void s.send("two");
-      await flush();
-      fake.busyNextLoad([agent("Also ")]);
-      fake.turn([user("two"), agent("second")]);
-      await flush();
-      fake.stored.push(agent("Also done."));
-      fake.update(callEnd);
-      s.checkIdle();
-      await flush();
-      expect(texts(events)).toEqual(["first", "second", "Also ", "done."]);
-    });
-  });
-
-  it("takes all a prompt streams for the turn's own, stored before the prompt or after it", async () => {
-    const { s, events } = session();
-    void s.send("go");
-    await flush();
-    fake.turn([user("go"), agent("one")]);
-    await flush();
-    void s.send("two");
-    await flush();
-    events.length = 0;
-    fake.turn([agent("Still checking. "), agent("ok")]);
-    fake.stored = [user("go"), agent("one"), agent("Still checking. "), user("two"), agent("ok")];
-    await flush();
-    expect(events.map((e) => [e.kind, e.content])).toEqual([
-      ["text_delta", "Still checking. "],
-      ["text_delta", "ok"],
-      ["result", ""],
-    ]);
-  });
-
-  it("loads before a prompt while a panel call agy made while idle is open", async () => {
-    const { s, events } = session();
-    void s.send("go");
-    await flush();
-    fake.turn([user("go"), agent("one")]);
-    await flush();
-    const call = {
-      sessionUpdate: "tool_call",
-      toolCallId: "m1",
-      name: "mcp_panel_report",
-      args: { text: "built" },
-      status: "in_progress",
-    };
-    fake.stored.push(call);
-    s.checkIdle();
-    await flush();
-    s.noteToolAnswer("report", { text: "built" }, "Reported to the lead.", false);
-    fake.stored = [user("go"), agent("one"), { ...call, status: "completed" }];
-    void s.send("two");
-    await flush();
-    expect(fake.sent("session/load")).toHaveLength(3);
-    expect(events.find((e) => e.kind === "tool_result")).toMatchObject({
-      toolUseId: "m1",
-      content: "Reported to the lead.",
-    });
-  });
-
-  it("loads before a prompt when the load after the last turn failed", async () => {
-    const { s, events } = session();
-    void s.send("one");
-    await flush();
-    fake.turn([user("one"), agent("a")]);
-    await flush();
-    void s.send("two");
-    await flush();
-    const load = fake.handlers["session/load"];
-    fake.handlers["session/load"] = () => {
-      fake.handlers["session/load"] = load;
-      throw new Error("busy");
-    };
-    fake.turn([user("two"), agent("second reply")]);
-    await flush();
-    void s.send("three");
-    await flush();
-    fake.turn([user("three"), agent("third")]);
-    await flush();
-    expect(events.some((e) => e.kind === "notice")).toBe(false);
-    expect(events.filter((e) => e.content === "second reply")).toHaveLength(1);
   });
 
   it("counts a turn's input apart from its cached reads, as agy reports them", async () => {
@@ -1138,53 +478,14 @@ describe("AgySession", () => {
     expect(await s.getContextUsage()).toMatchObject({ totalTokens: 9079, maxTokens: 1048576 });
   });
 
-  it("gives a subagent a card of its own, filled from its conversation, done once it reported back", async () => {
-    let finds = 0;
-    AgySession.hooks = {
-      ...AgySession.hooks,
-      findSubagent: (callId) => (callId === "sa1" && ++finds > 2 ? "child1" : null),
-    };
-    const { s, events } = session();
-    void s.send("/teamwork make it");
-    await flush();
-    const invoke = {
+  describe("a subagent's card", () => {
+    const invoke = (status: string) => ({
       sessionUpdate: "tool_call",
       toolCallId: "sa1",
       name: "invoke_subagent",
       args: { Prompt: "make it", Role: "Team Coordinator", TypeName: "teamwork" },
-      status: "in_progress",
-    };
-    fake.turn([invoke, { ...invoke, status: "completed" }, agent("Handed off.")]);
-    await flush();
-    const card = events.find((e) => e.kind === "subagent_start");
-    expect(card).toMatchObject({
-      toolUseId: "sa1",
-      subagent: {
-        taskId: "sa1",
-        agentType: "teamwork",
-        description: "Team Coordinator",
-        prompt: "make it",
-      },
+      status,
     });
-    expect(s.runState).toBe("waiting");
-    expect(s.backgroundTaskList).toMatchObject([{ id: "sa1", type: "local_agent" }]);
-    // Its conversation is found on a later look, then loaded.
-    const write = { ...command("w1", "echo hi > hi.txt", "in_progress") };
-    fake.children.set("child1", [agent("Starting."), write]);
-    events.length = 0;
-    s.checkIdle();
-    await flush();
-    expect(fake.sent("session/load").map((p) => p.sessionId)).not.toContain("child1");
-    s.checkIdle();
-    await flush();
-    const inner = () =>
-      events
-        .filter((e) => e.kind === "subagent_progress")
-        .map((e) => [e.subagent!._innerEvent!.kind, e.subagent!._innerEvent!.content]);
-    expect(inner()).toEqual([
-      ["text", "Starting."],
-      ["tool_use", "**Bash**\n```bash\necho hi > hi.txt\n```"],
-    ]);
     const report = {
       sessionUpdate: "tool_call",
       toolCallId: "r1",
@@ -1192,75 +493,76 @@ describe("AgySession", () => {
       args: { Message: "hi.txt is written.", Recipient: "s1" },
       status: "completed",
     };
-    const done = command(
-      "w1",
-      "echo hi > hi.txt",
-      "completed",
-      "Command exited with code 0.\n\nCommand output:\n",
-    );
-    // Quiet a long while without a report: still running.
-    fake.children.set("child1", [agent("Starting."), done, agent("Written.")]);
-    events.length = 0;
-    s.checkIdle();
-    await flush();
-    expect(inner()).toEqual([
-      ["tool_result", "(no output)"],
-      ["text", "Written."],
-    ]);
-    expect(events.some((e) => e.kind === "subagent_done")).toBe(false);
-    expect(s.runState).toBe("waiting");
-    // Its report back here, and its turn's end: done, the report its summary.
-    fake.children.set("child1", [
-      agent("Starting."),
-      done,
-      agent("Written."),
-      report,
-      agent("Reported."),
-    ]);
-    events.length = 0;
-    s.checkIdle();
-    await flush();
-    expect(inner()).toEqual([
-      ["tool_use", "**SendMessage**\n\n> hi.txt is written."],
-      ["tool_result", "done"],
-      ["text", "Reported."],
-    ]);
-    expect(events.find((e) => e.kind === "subagent_done")?.subagent).toMatchObject({
-      status: "completed",
-      summary: "hi.txt is written.",
-    });
-    expect(s.runState).toBe("idle");
-  });
+    const done = (events: StreamEvent[]) => events.find((e) => e.kind === "subagent_done");
+    const inner = (events: StreamEvent[]) =>
+      events
+        .filter((e) => e.kind === "subagent_progress")
+        .map((e) => [e.subagent!._innerEvent!.kind, e.subagent!._innerEvent!.content]);
 
-  describe("a subagent's card", () => {
-    const invoke = (status: string) => ({
-      sessionUpdate: "tool_call",
-      toolCallId: "sa1",
-      name: "invoke_subagent",
-      args: { Prompt: "do it", Role: "Helper", TypeName: "self" },
-      status,
-    });
-    const report = {
-      sessionUpdate: "tool_call",
-      toolCallId: "r1",
-      name: "send_message",
-      args: { Message: "Halfway.", Recipient: "s1" },
-      status: "completed",
-    };
+    // agy holds the prompt while its subagent runs; the panel's turn ended
+    // on it (checkHeld, where the timers would).
     const started = async () => {
       AgySession.hooks = { ...AgySession.hooks, findSubagent: () => "child1" };
       const t = session();
-      void t.s.send("go");
+      void t.s.send("/teamwork make it");
       await flush();
-      fake.turn([invoke("in_progress"), invoke("completed"), agent("Started it.")]);
+      fake.update(invoke("in_progress"));
+      fake.update(invoke("completed"));
+      fake.update(agent("Handed off."));
+      fake.update(used(10));
+      t.s.checkHeld();
       await flush();
       return t;
     };
-    const check = async (s: AgySession) => {
-      s.checkIdle();
+
+    it("is filled from its conversation once agy answers the prompt it held, and done", async () => {
+      const { s, events } = await started();
+      expect(events.find((e) => e.kind === "subagent_start")).toMatchObject({
+        toolUseId: "sa1",
+        subagent: { taskId: "sa1", agentType: "teamwork", description: "Team Coordinator" },
+      });
+      expect(s.runState).toBe("waiting");
+      expect(s.backgroundTaskList).toMatchObject([{ id: "sa1", type: "local_agent" }]);
+      // Nothing loads while agy holds the prompt: a load would cancel it.
+      expect(fake.sent("session/load")).toEqual([]);
+      fake.children.set("child1", [
+        agent("Starting."),
+        command("w1", "echo hi > hi.txt", "completed", "Command output:\n"),
+        report,
+        agent("Reported."),
+      ]);
+      // agy wakes on the report, in the prompt it holds, and ends it.
+      events.length = 0;
+      fake.update(agent("It is written."));
+      fake.update(used(20));
+      fake.end();
       await flush();
-    };
-    const done = (events: StreamEvent[]) => events.find((e) => e.kind === "subagent_done");
+      expect(events[0]).toMatchObject({ level: "wakeup", content: "A subagent reported back" });
+      expect(fake.sent("session/load").map((p) => p.sessionId)).toEqual(["child1"]);
+      expect(inner(events)).toEqual([
+        ["text", "Starting."],
+        ["tool_use", "**Bash**\n```bash\necho hi > hi.txt\n```"],
+        ["tool_result", "(no output)"],
+        ["tool_use", "**SendMessage**\n\n> hi.txt is written."],
+        ["tool_result", "done"],
+        ["text", "Reported."],
+      ]);
+      expect(done(events)?.subagent).toMatchObject({
+        status: "completed",
+        summary: "hi.txt is written.",
+      });
+      expect(s.runState).toBe("idle");
+    });
+
+    it("loads before the next prompt goes in", async () => {
+      const { s } = await started();
+      fake.end();
+      await flush();
+      void s.send("next");
+      await flush();
+      const methods = fake.written.map((m) => m.method).filter(Boolean);
+      expect(methods.slice(-2)).toEqual(["session/load", "session/prompt"]);
+    });
 
     it("gets none for a failed call, and ends as failed when its call fails", async () => {
       const { s, events } = session();
@@ -1279,51 +581,6 @@ describe("AgySession", () => {
       expect(s.backgroundTaskList).toEqual([]);
     });
 
-    it("stays open on a report sent mid-work, found while the subagent was mid model call", async () => {
-      const { s, events } = await started();
-      fake.children.set("child1", [agent("Working."), report]);
-      // The load answers late: agy was mid model call for the subagent.
-      fake.childLoad = async () => {
-        vi.setSystemTime(Date.now() + 2_000);
-        await Promise.resolve();
-      };
-      vi.useFakeTimers({ toFake: ["Date"] });
-      try {
-        await check(s);
-      } finally {
-        vi.useRealTimers();
-      }
-      fake.childLoad = null;
-      expect(done(events)).toBeUndefined();
-      // At rest after its report: done.
-      fake.children.set("child1", [agent("Working."), report, agent("All done.")]);
-      await check(s);
-      expect(done(events)?.subagent).toMatchObject({ status: "completed", summary: "Halfway." });
-    });
-
-    it("ends without a report once two loads in a row found it at rest on a message", async () => {
-      const { s, events } = await started();
-      fake.children.set("child1", [agent("I did it.")]);
-      await check(s);
-      await check(s);
-      expect(done(events)).toBeUndefined();
-      await check(s);
-      expect(done(events)?.subagent?.status).toBe("completed");
-      expect(s.runState).toBe("idle");
-    });
-
-    it("shows its text past what was shown, however agy cut it into chunks", async () => {
-      const { s, events } = await started();
-      fake.children.set("child1", [agent("I found"), agent(" the file a.")]);
-      await check(s);
-      fake.children.set("child1", [agent("I found the file a."), agent("It holds x.")]);
-      await check(s);
-      const texts = events
-        .filter((e) => e.kind === "subagent_progress" && e.subagent?._innerEvent?.kind === "text")
-        .map((e) => e.subagent!._innerEvent!.content);
-      expect(texts).toEqual(["I found", "the file a.", "It holds x."]);
-    });
-
     it("stops following it on the card's Stop, as agy cannot stop it", async () => {
       const { s, events } = await started();
       await s.stopTask("sa1");
@@ -1336,8 +593,6 @@ describe("AgySession", () => {
   it("shows agy's questions with their options, and sends the answer to a new agy process", async () => {
     const { s, events } = session();
     void s.send("go");
-    await flush();
-    fake.turn([user("go"), agent("ok")]);
     await flush();
     const ask = {
       sessionUpdate: "tool_call",
@@ -1355,9 +610,7 @@ describe("AgySession", () => {
       },
       status: "pending",
     };
-    fake.stored.push(ask);
-    events.length = 0;
-    s.checkIdle();
+    fake.turn([ask]);
     await flush();
     const use = events.find((e) => e.kind === "tool_use");
     expect(use?.toolName).toBe("AskQuestion");
@@ -1365,7 +618,6 @@ describe("AgySession", () => {
       "**AskQuestion**\n\n**1. Purpose?**\n- (Recommended) Test\n- Production\n\n**2. Which?** *(any of)*\n- A\n- B",
     );
     expect(events.find((e) => e.kind === "tool_result")?.content).toBe("Answer in a message.");
-    // Nothing of it stays open.
     expect(s.runState).toBe("idle");
     // agy waits on it in this process, where a prompt would only get it back:
     // the answer goes to a new one, which resumes the conversation.
@@ -1382,11 +634,11 @@ describe("AgySession", () => {
     const { s } = session();
     void s.send("one");
     await flush();
-    fake.turn([user("one"), agent("a")]);
+    fake.turn([agent("a")]);
     await flush();
     void s.send("two");
     await flush();
-    fake.turn([user("two"), agent("b")]);
+    fake.turn([agent("b")]);
     await flush();
     expect(fake.sent("session/set_config_option")).toHaveLength(2);
     s.setModel("agy/gemini-4-hydrogen", "xhigh");
@@ -1404,92 +656,1065 @@ describe("AgySession", () => {
   });
 });
 
-describe("AgySession while idle, on real timers", () => {
-  const saved = { ...IDLE_TIMINGS };
-  let log = "";
+describe("AgySession on real timers", () => {
+  const saved = { ...AGY_TIMINGS };
   beforeEach(() => {
-    Object.assign(IDLE_TIMINGS, { settleMs: 150, followUpMs: 200, pollMs: 250 });
+    Object.assign(AGY_TIMINGS, { heldMs: 100, quietMs: 200 });
     AgySession.hooks = {
-      transport: (_s, args) => {
-        log = args[args.indexOf("--log-file") + 1];
-        fs.writeFileSync(log, "");
-        return fake.transport();
-      },
+      transport: () => fake.transport(),
       mcpServer: () => ({ name: "panel", command: "node", args: [], env: [] }),
     };
   });
   afterEach(() => {
-    Object.assign(IDLE_TIMINGS, saved);
-    fs.rmSync(log, { force: true });
+    Object.assign(AGY_TIMINGS, saved);
   });
-  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-  const until = async (cond: () => boolean, ms = 5_000) => {
-    const deadline = Date.now() + ms;
-    while (!cond()) {
-      if (Date.now() > deadline) throw new Error("timed out");
-      await sleep(10);
-    }
-  };
-  const loads = () => fake.sent("session/load").length;
-  const modelCall = () =>
-    fs.appendFileSync(
-      log,
-      "I1113 04:00:00.000000 1 http_helpers.go:658] URL: https://x/v1internal:streamGenerateContent?alt=sse\n",
+
+  describe("a prompt agy holds open for its own background command", () => {
+    // agy's reply to a prompt that started a background command, the prompt
+    // left open (agy/background).
+    const started = async () => {
+      const it = session();
+      void it.s.send("go");
+      await flush();
+      fake.update(used(10));
+      fake.update(command("c1", "sleep 5", "in_progress"));
+      fake.update(agent("started"));
+      fake.update(used(20));
+      await until(() => it.events.some((e) => e.kind === "result"));
+      return it;
+    };
+
+    it("ends the panel's turn once only that command is left, and shows its end as a wake-up", async () => {
+      const { s, events } = await started();
+      expect(fake.prompting).toBe(true);
+      expect(s.runState).toBe("waiting");
+      expect(events.find((e) => e.kind === "subagent_start")?.subagent?.status).toBe("running");
+      events.length = 0;
+      // The command ends and agy replies, live in the prompt it held.
+      fake.update(command("c1", "sleep 5", "completed", "x"));
+      fake.update(agent("It finished."));
+      fake.update(used(30));
+      fake.end("end_turn", { inputTokens: 40, outputTokens: 3 });
+      await until(() => events.some((e) => e.kind === "result"));
+      expect(events.map((e) => e.kind)).toEqual([
+        "tool_result",
+        "subagent_done",
+        "notice",
+        "text_delta",
+        "result",
+      ]);
+      expect(events[2]).toMatchObject({ level: "wakeup", content: "`sleep 5` finished" });
+      expect(s.usage.input_tokens).toBe(40);
+      expect(s.runState).toBe("idle");
+      // Never a load: it would cancel the prompt and the command.
+      await sleep(300);
+      expect(fake.sent("session/load")).toEqual([]);
+      s.abort();
+    });
+
+    it("sends the next message with no load first, and counts the prompt agy ended for it", async () => {
+      const { s, events } = await started();
+      events.length = 0;
+      void s.send("next");
+      await until(() => fake.sent("session/prompt").length === 2);
+      fake.update(agent("ok"));
+      fake.update(used(25));
+      await until(() => events.some((e) => e.kind === "result"));
+      expect(events.filter((e) => e.kind === "notice")).toEqual([]);
+      expect(events.find((e) => e.kind === "text_delta")?.content).toBe("ok");
+      expect(s.usage.input_tokens).toBe(7);
+      expect(fake.sent("session/load")).toEqual([]);
+      s.abort();
+    });
+
+    it("keeps the turn while a foreground command runs, started after the model call ended", async () => {
+      const { s, events } = session();
+      void s.send("go");
+      await flush();
+      fake.update(used(10));
+      fake.update(command("c1", "make", "in_progress"));
+      await sleep(300);
+      expect(events.some((e) => e.kind === "result")).toBe(false);
+      expect(s.runState).toBe("working");
+      s.abort();
+    });
+
+    it("ends the wake-up turn of the prompt agy holds when the next message stopped before its prompt", async () => {
+      const { s, events } = await started();
+      let release: (v: unknown) => void = () => {};
+      fake.handlers["session/set_config_option"] = () => new Promise((r) => (release = r));
+      s.setEffort("high");
+      void s.send("next");
+      await flush();
+      expect(await s.interrupt()).toBe(true);
+      release({ configOptions: options("gemini-3.8-flash", "high") });
+      await until(() => !s.isRunning);
+      events.length = 0;
+      fake.update(command("c1", "sleep 5", "completed", "x"));
+      fake.update(agent("It finished."));
+      fake.update(used(30));
+      fake.end();
+      await until(() => events.some((e) => e.kind === "result"));
+      expect(s.isRunning).toBe(false);
+      expect(fake.sent("session/prompt")).toHaveLength(1);
+      s.abort();
+    });
+
+    it("ends it too after the next message failed before its prompt", async () => {
+      const { s, events } = await started();
+      fake.handlers["session/set_config_option"] = () => {
+        throw new Error("bad level");
+      };
+      s.setEffort("high");
+      void s.send("next");
+      await until(() => events.some((e) => e.kind === "error"));
+      events.length = 0;
+      fake.update(command("c1", "sleep 5", "completed", "x"));
+      fake.update(agent("It finished."));
+      fake.update(used(30));
+      fake.end();
+      await until(() => events.some((e) => e.kind === "result"));
+      expect(s.isRunning).toBe(false);
+      s.abort();
+    });
+
+    it("lets the next message's turn run on when agy answers the held prompt before it went in", async () => {
+      const { s, events } = await started();
+      let release: (v: unknown) => void = () => {};
+      fake.handlers["session/set_config_option"] = () => new Promise((r) => (release = r));
+      s.setEffort("high");
+      void s.send("next");
+      await flush();
+      fake.end();
+      await flush();
+      expect(s.isRunning).toBe(true);
+      events.length = 0;
+      release({ configOptions: options("gemini-3.8-flash", "high") });
+      await until(() => fake.sent("session/prompt").length === 2);
+      fake.update(agent("ok"));
+      fake.end();
+      await until(() => events.some((e) => e.kind === "result"));
+      expect(events.find((e) => e.kind === "text_delta")?.content).toBe("ok");
+      s.abort();
+    });
+
+    it("settles when the prompt agy holds fails while the panel is idle", async () => {
+      const { s } = await started();
+      expect(s.runState).toBe("waiting");
+      fake.fail("internal error");
+      await flush();
+      // A command's end later closes its card: no turn waits on an answer.
+      fake.update(command("c1", "sleep 5", "completed", "x"));
+      fake.update(agent("Done."));
+      await sleep(400);
+      expect(s.isRunning).toBe(false);
+      expect(s.runState).toBe("idle");
+      s.abort();
+    });
+
+    it("stops agy's wake-up turn with session/cancel, as any turn", async () => {
+      const { s, events } = await started();
+      events.length = 0;
+      fake.update(command("c1", "sleep 5", "completed", "x"));
+      fake.update(agent("Looking"));
+      await until(() => s.isRunning);
+      expect(await s.interrupt()).toBe(true);
+      expect(fake.sent("session/cancel")).toHaveLength(1);
+      fake.end("cancelled");
+      await until(() => !s.isRunning);
+      expect(events.at(-1)).toMatchObject({ kind: "result", interrupted: true });
+      s.abort();
+    });
+  });
+
+  it("ends the panel's turn on a prompt agy holds for its timer, sleeps, and shows the timer's wake-up", async () => {
+    const { s, events, states } = session();
+    const activity: Array<string | null> = [];
+    s.on("activity", (a: string | null) => activity.push(a));
+    void s.send("go");
+    await flush();
+    const timer = {
+      sessionUpdate: "tool_call",
+      toolCallId: "t1",
+      name: "schedule",
+      args: { DurationSeconds: 60, Prompt: "Check back" },
+      status: "in_progress",
+    };
+    fake.update(used(10));
+    fake.update(timer);
+    fake.update(agent("Waiting."));
+    fake.update(used(20));
+    await until(() => events.some((e) => e.kind === "result"));
+    expect(events.find((e) => e.kind === "tool_use")?.content).toBe(
+      "**schedule** in 60 s: Check back",
     );
-
-  it("loads once agy's log shows a model call while idle and has been quiet", async () => {
-    const { s, events } = session();
-    void s.send("go");
-    await flush();
-    fake.turn([user("go"), agent("a")]);
-    await until(() => loads() === 1);
-    // Nothing runs in the background: no polling.
-    await sleep(400);
-    expect(loads()).toBe(1);
-    fake.stored.push(agent("Scheduled check done."));
-    modelCall();
-    await sleep(30);
-    modelCall();
-    expect(loads()).toBe(1);
-    await until(() => loads() === 2);
-    expect(events.filter((e) => e.kind === "notice").map((e) => e.content)).toEqual([
-      "agy carried on by itself",
+    expect(events.find((e) => e.kind === "tool_result")).toMatchObject({
+      toolUseId: "t1",
+      content: "Wakes agy in 60 s.",
+    });
+    expect(s.runState).toBe("sleeping");
+    expect(activity.at(-1)).toMatch(/^sleeping until /);
+    events.length = 0;
+    // It fires: agy's wake-up model call follows in the prompt it holds.
+    fake.update({ ...timer, sessionUpdate: "tool_call_update", status: "completed" });
+    expect(s.isRunning).toBe(true);
+    fake.update(agent("Checked."));
+    fake.update(used(30));
+    fake.end();
+    await until(() => events.some((e) => e.kind === "result"));
+    expect(events.map((e) => [e.kind, e.content])).toEqual([
+      ["notice", "Timer `Check back` fired"],
+      ["text_delta", "Checked."],
+      ["result", ""],
     ]);
-    expect(events.some((e) => e.content === "Scheduled check done.")).toBe(true);
+    expect(states.slice(-3)).toEqual(["sleeping", "working", "idle"]);
+    expect(activity.at(-1)).toBeNull();
+    expect(fake.sent("session/load")).toEqual([]);
     s.abort();
   });
 
-  it("keeps looking for agy's reply to a background command's end for a while", async () => {
+  it("shows what agy streams outside any prompt live, as a wake-up turn ended once it is quiet", async () => {
     const { s, events } = session();
     void s.send("go");
     await flush();
-    fake.turn([user("go"), command("c1", "sleep 5", "in_progress"), agent("started")]);
-    fake.stored = [command("c1", "sleep 5", "in_progress"), user("go"), agent("started")];
-    await until(() => loads() === 1);
-    fake.stored = [user("go"), command("c1", "sleep 5", "completed", "x"), agent("started")];
-    modelCall();
-    await until(() => s.runState === "idle");
-    // The reply is stored well after the command's end was seen.
-    await sleep(300);
-    fake.stored.push(agent("It is done."));
-    await until(() => events.some((e) => e.content === "It is done."));
+    fake.turn([agent("one")]);
+    await flush();
+    events.length = 0;
+    fake.update(agent("Woke up."));
+    fake.update(used(9));
+    expect(s.isRunning).toBe(true);
+    await until(() => !s.isRunning);
+    expect(events.map((e) => [e.kind, e.content])).toEqual([
+      ["notice", "agy carried on by itself"],
+      ["text_delta", "Woke up."],
+      ["result", ""],
+    ]);
+    expect(s.runState).toBe("idle");
+    s.abort();
+  });
+});
+
+describe("the panel's tasks", () => {
+  // agy's call of the panel's `run`, as it streams it, then what the
+  // panel's MCP server does with it: the handler's answer, noted.
+  const run = async (s: AgySession, id: string, args: Record<string, unknown>) => {
+    fake.update({
+      sessionUpdate: "tool_call",
+      toolCallId: id,
+      name: "mcp_panel_run",
+      args: { ...args, toolSummary: "Run it" },
+      status: "in_progress",
+    });
+    const tool = s.toolset.tools.find((t) => t.name === "run")!;
+    const text = await tool.handler(args);
+    s.noteToolAnswer("run", args, text, false);
+    fake.update({
+      sessionUpdate: "tool_call_update",
+      toolCallId: id,
+      name: "mcp_panel_run",
+      args,
+      status: "completed",
+    });
+    return text;
+  };
+  const tool = (s: AgySession, name: string) => s.toolset.tools.find((t) => t.name === name)!;
+  const prompts = () =>
+    fake.sent("session/prompt").map((p) => (p.prompt as Array<{ text: string }>)[0].text);
+  const taskId = (text: string) => /as task (\S+),/.exec(text)![1];
+
+  it("answers a command that ends within its wait with its output: no card", async () => {
+    const { s, events } = session();
+    void s.send("go");
+    await flush();
+    const text = await run(s, "r1", { command: "echo hi; echo oops >&2; exit 3", wait_seconds: 5 });
+    expect(text).toMatch(/^The command exited with code 3 after \d+ s\./);
+    expect(text).toContain("hi\noops");
+    expect(events.find((e) => e.kind === "tool_use")).toMatchObject({
+      toolName: "Bash",
+      content: "**Bash**\n```bash\necho hi; echo oops >&2; exit 3\n```",
+    });
+    expect(events.find((e) => e.kind === "tool_result")?.content).toBe(text);
+    expect(events.some((e) => e.kind === "subagent_start")).toBe(false);
     s.abort();
   });
 
-  it("polls while a background command runs, and stops once it ended", async () => {
+  it("leaves one still running in the background with a card, and wakes agy with its end", async () => {
+    const { s, events } = session();
+    const due: boolean[] = [];
+    s.on("wakeDue", () => due.push(s.wakeDue));
+    void s.send("go");
+    await flush();
+    const text = await run(s, "r1", {
+      command: "sleep 0.3; echo bg-finished",
+      description: "A short wait",
+      wait_seconds: 0,
+    });
+    const id = /as task (\S+),/.exec(text)![1];
+    expect(text).toContain("do not poll it");
+    const card = events.find((e) => e.kind === "subagent_start");
+    expect(card).toMatchObject({
+      toolUseId: "r1",
+      subagent: { taskId: id, taskType: "local_bash", description: "A short wait" },
+    });
+    fake.turn([agent("started")]);
+    await flush();
+    expect(s.runState).toBe("waiting");
+    expect(s.backgroundTaskList).toMatchObject([{ id, type: "local_bash" }]);
+    await until(() => due.length > 0);
+    expect(events.find((e) => e.kind === "subagent_done")?.subagent).toMatchObject({
+      taskId: id,
+      status: "completed",
+      summary: "bg-finished",
+    });
+    expect(s.runState).toBe("idle");
+    // As the workspace sends it once its queue is empty.
+    const wake = s.takeWake()!;
+    expect(wake.banner).toBe("`sleep 0.3; echo bg-finished` finished");
+    expect(wake.prompt).toMatch(
+      new RegExp(
+        `^\\[agent-team panel\\] Background task ${id} \\(\`sleep 0.3; echo bg-finished\`\\) exited with code 0 after \\d+ s\\.\\nOutput .*\\nbg-finished$`,
+      ),
+    );
+    expect(s.wakeDue).toBe(false);
+    expect(s.takeWake()).toBeNull();
+    s.abort();
+  });
+
+  it("takes a task's end that came during a turn along with the next message", async () => {
+    const { s, events } = session();
+    void s.send("go");
+    await flush();
+    const text = await run(s, "r1", { command: "exit 1", wait_seconds: 0 });
+    const id = /as task (\S+),/.exec(text)![1];
+    // It ends while the turn still runs: no wake-up now.
+    await until(() => events.some((e) => e.kind === "subagent_done"));
+    expect(s.wakeDue).toBe(false);
+    expect(events.find((e) => e.kind === "subagent_done")?.subagent).toMatchObject({
+      status: "failed",
+      summary: "(exit code 1)",
+    });
+    fake.turn([agent("started")]);
+    await flush();
+    // The turn's end: the workspace takes the wake-up, unless a message
+    // waits; that one takes the end along.
+    expect(s.wakeDue).toBe(true);
+    events.length = 0;
+    void s.send("next");
+    await flush();
+    expect(prompts().at(-1)).toMatch(
+      new RegExp(
+        `^\\[agent-team panel\\] Background task ${id} \\(\`exit 1\`\\) exited with code 1 after \\d+ s\\.[\\s\\S]*\\n\\nnext$`,
+      ),
+    );
+    expect(events[0]).toMatchObject({
+      kind: "notice",
+      level: "wakeup",
+      content: "`exit 1` finished",
+    });
+    expect(s.wakeDue).toBe(false);
+    s.abort();
+  });
+
+  it("stops a task on its card's Stop, and tells agy with the next message only", async () => {
+    const { s, events } = session();
+    const due: boolean[] = [];
+    s.on("wakeDue", () => due.push(true));
+    void s.send("go");
+    await flush();
+    const text = await run(s, "r1", { command: "sleep 30", wait_seconds: 0 });
+    const id = /as task (\S+),/.exec(text)![1];
+    fake.turn([agent("started")]);
+    await flush();
+    await s.stopTask(id);
+    await until(() => events.some((e) => e.kind === "subagent_done"));
+    expect(events.find((e) => e.kind === "subagent_done")?.subagent?.status).toBe("stopped");
+    expect(due).toEqual([]);
+    expect(s.wakeDue).toBe(false);
+    expect(s.runState).toBe("idle");
+    await expect(s.stopTask(id)).rejects.toThrow("No such command");
+    void s.send("next");
+    await flush();
+    expect(prompts().at(-1)).toContain(`Background task ${id} (\`sleep 30\`) was stopped`);
+    // No banner for a stop.
+    expect(events.filter((e) => e.kind === "notice")).toEqual([]);
+    s.abort();
+  });
+
+  it("shows a task's output so far, and its end to a task_output that comes first", async () => {
     const { s } = session();
     void s.send("go");
     await flush();
-    fake.turn([user("go"), command("c1", "sleep 5", "in_progress"), agent("started")]);
-    fake.stored = [command("c1", "sleep 5", "in_progress"), user("go"), agent("started")];
-    await until(() => loads() >= 3);
-    fake.stored = [user("go"), command("c1", "sleep 5", "completed", "x"), agent("started")];
-    await until(() => s.runState === "idle");
-    // A few follow-ups wait for agy's reply to it, then nothing more.
-    await sleep(1_600);
-    const settled = loads();
-    await sleep(600);
-    expect(loads()).toBe(settled);
+    const text = await run(s, "r1", { command: "echo early; sleep 0.3", wait_seconds: 0 });
+    const id = /as task (\S+),/.exec(text)![1];
+    await sleep(100);
+    expect(await tool(s, "task_output").handler({ task_id: id })).toMatch(
+      new RegExp(`^Task ${id} is still running[\\s\\S]*\\nearly$`),
+    );
+    await until(() => s.backgroundTaskList.length === 0);
+    expect(await tool(s, "task_output").handler({ task_id: id })).toContain("exited with code 0");
+    fake.turn([agent("done")]);
+    await flush();
+    // Told already: nothing goes with the next prompt.
+    expect(s.wakeDue).toBe(false);
+    await expect(tool(s, "task_output").handler({ task_id: "t9-x" })).rejects.toThrow("No task");
+    expect(await tool(s, "task_stop").handler({ task_id: id })).toBe(
+      `Task ${id} has already ended.`,
+    );
     s.abort();
+  });
+
+  it("waits for the end of a command whose call agy's stream does not show (a subagent's)", async () => {
+    const { s, events } = session();
+    void s.send("go");
+    await flush();
+    const text = await tool(s, "run").handler({ command: "sleep 0.2; echo sub", wait_seconds: 0 });
+    expect(text).toMatch(/^The command exited with code 0[\s\S]*\nsub$/);
+    expect(events.some((e) => e.kind === "subagent_start")).toBe(false);
+    s.abort();
+  });
+
+  it("ends a command its `run` waits on when the turn is stopped", async () => {
+    const { s } = session();
+    void s.send("go");
+    await flush();
+    fake.update({
+      sessionUpdate: "tool_call",
+      toolCallId: "r1",
+      name: "mcp_panel_run",
+      args: { command: "sleep 30" },
+      status: "in_progress",
+    });
+    const answer = tool(s, "run").handler({ command: "sleep 30" });
+    await sleep(100);
+    await s.interrupt();
+    expect(await answer).toMatch(/^The command was stopped after \d+ s\./);
+    s.abort();
+  });
+
+  it("ends its tasks with the session, their cards at once", async () => {
+    const { s, events } = session();
+    void s.send("go");
+    await flush();
+    const text = await run(s, "r1", { command: "sleep 30", wait_seconds: 0 });
+    const log = /its output in (\S+)\./.exec(text)![1];
+    expect(fs.existsSync(log)).toBe(true);
+    s.abort();
+    // The workspace may drop the session's listeners right after.
+    expect(events.find((e) => e.kind === "subagent_done")?.subagent?.status).toBe("stopped");
+    expect(s.backgroundTaskList).toEqual([]);
+    await sleep(200);
+    expect(events.filter((e) => e.kind === "subagent_done")).toHaveLength(1);
+  });
+
+  it("kills what a stopped task started that ignores SIGTERM, once its shell is gone", async () => {
+    const { s, events } = session();
+    void s.send("go");
+    await flush();
+    const text = await run(s, "r1", {
+      command: "( trap '' TERM; echo ready; exec sleep 30 ) & echo pid=$!; wait",
+      wait_seconds: 0,
+    });
+    const id = taskId(text);
+    const log = /its output in (\S+)\./.exec(text)![1];
+    // Its trap is set.
+    await until(() => /ready/.test(fs.readFileSync(log, "utf8")));
+    const child = Number(/pid=(\d+)/.exec(fs.readFileSync(log, "utf8"))![1]);
+    const alive = () => {
+      try {
+        process.kill(child, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    await s.stopTask(id);
+    await until(() => events.some((e) => e.kind === "subagent_done"));
+    expect(alive()).toBe(true);
+    await until(() => !alive(), 6_000);
+    s.abort();
+  }, 10_000);
+  it("ends what a command left running in its group with the session", async () => {
+    const { s } = session();
+    void s.send("go");
+    await flush();
+    const text = await run(s, "r1", {
+      command: "( exec sleep 60 ) & echo pid=$!",
+      wait_seconds: 5,
+    });
+    const child = Number(/pid=(\d+)/.exec(text)![1]);
+    const alive = () => {
+      try {
+        process.kill(child, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    expect(alive()).toBe(true);
+    s.abort();
+    await until(() => !alive());
+  });
+
+  it("drops a task's end the abort came for while its wake-up prompt waited on agy", async () => {
+    const { s } = session();
+    void s.send("go");
+    await flush();
+    await run(s, "r1", { command: "sleep 0.1; echo a", wait_seconds: 0 });
+    fake.turn([agent("started")]);
+    await flush();
+    fake.exit();
+    await flush();
+    await until(() => s.wakeDue);
+    let init: (v: unknown) => void = () => {};
+    const ok = fake.handlers.initialize;
+    fake.handlers.initialize = () => new Promise((r) => (init = r));
+    void s.send(s.takeWake()!.prompt);
+    await flush();
+    s.abort();
+    init({ protocolVersion: 1 });
+    await flush();
+    fake.handlers.initialize = ok;
+    void s.send("fresh");
+    await until(() => prompts().length === 2);
+    expect(prompts().at(-1)).toBe("fresh");
+    s.abort();
+  });
+
+  it("keeps a task's end for the next prompt when the one carrying it failed", async () => {
+    const { s, events } = session();
+    void s.send("go");
+    await flush();
+    await run(s, "r1", { command: "exit 1", wait_seconds: 0 });
+    await until(() => events.some((e) => e.kind === "subagent_done"));
+    fake.turn([agent("started")]);
+    await flush();
+    const ok = fake.handlers["session/prompt"];
+    fake.handlers["session/prompt"] = () => {
+      throw new Error("RESOURCE_EXHAUSTED");
+    };
+    void s.send("next");
+    await until(() => events.some((e) => e.kind === "error"));
+    // Not to wake agy after the error.
+    expect(s.wakeDue).toBe(false);
+    fake.handlers["session/prompt"] = ok;
+    void s.send("again");
+    await until(() => prompts().length === 3);
+    expect(prompts().at(-1)).toMatch(/^\[agent-team panel\] Background task [\s\S]*\n\nagain$/);
+    s.abort();
+  });
+
+  it("keeps the ends a wake-up carried when its prompt failed, or agy exited on it", async () => {
+    const { s, events } = session();
+    void s.send("go");
+    await flush();
+    await run(s, "r1", { command: "echo a", wait_seconds: 0 });
+    await until(() => events.some((e) => e.kind === "subagent_done"));
+    fake.turn([agent("started")]);
+    await flush();
+    const ok = fake.handlers["session/prompt"];
+    fake.handlers["session/prompt"] = () => {
+      throw new Error("RESOURCE_EXHAUSTED");
+    };
+    void s.send(s.takeWake()!.prompt);
+    await until(() => events.some((e) => e.kind === "error"));
+    fake.handlers["session/prompt"] = () => new Promise(() => {});
+    void s.send("again");
+    await until(() => prompts().length === 3);
+    expect(prompts().at(-1)).toMatch(/exited with code 0[\s\S]*\n\nagain$/);
+    // agy exits on it before it streamed anything: the next takes them.
+    fake.exit();
+    await until(() => !s.isRunning);
+    fake.handlers["session/prompt"] = ok;
+    void s.send("third");
+    await until(() => prompts().length === 4);
+    expect(prompts().at(-1)).toMatch(/exited with code 0[\s\S]*\n\nthird$/);
+    s.abort();
+  });
+
+  it("wakes no one with a task that ends after a Stop, before its turn ended", async () => {
+    const { s, events } = session();
+    void s.send("go");
+    await flush();
+    const id = taskId(await run(s, "r1", { command: "sleep 0.2", wait_seconds: 0 }));
+    await s.interrupt();
+    await until(() => events.some((e) => e.kind === "subagent_done" && e.subagent?.taskId === id));
+    fake.end("cancelled");
+    await until(() => !s.isRunning);
+    expect(s.wakeDue).toBe(false);
+    s.abort();
+  });
+
+  it("ends its commands' groups at once with the session, its logs too, and leaves an empty group alone", async () => {
+    const { s } = session();
+    void s.send("go");
+    await flush();
+    const quick = await run(s, "r0", { command: "echo pgid=$$", wait_seconds: 5 });
+    const empty = Number(/pgid=(\d+)/.exec(quick)![1]);
+    const text = await run(s, "r1", {
+      command: "( trap '' TERM; echo ready; exec sleep 60 ) & echo pid=$!; wait",
+      wait_seconds: 0,
+    });
+    const log = /its output in (\S+)\./.exec(text)![1];
+    await until(() => /ready/.test(fs.readFileSync(log, "utf8")));
+    const child = Number(/pid=(\d+)/.exec(fs.readFileSync(log, "utf8"))![1]);
+    const kill = vi.spyOn(process, "kill");
+    try {
+      s.abort();
+      expect(kill.mock.calls.some(([pid]) => pid === -empty)).toBe(false);
+      expect(fs.existsSync(path.dirname(log))).toBe(false);
+    } finally {
+      kill.mockRestore();
+    }
+    await until(() => {
+      try {
+        process.kill(child, 0);
+        return false;
+      } catch {
+        return true;
+      }
+    }, 1_000);
+  });
+
+  it("matches agy's call with a property the run tool lacks", async () => {
+    const { s, events } = session();
+    void s.send("go");
+    await flush();
+    const text = await run(s, "r1", { command: "sleep 30", wait_seconds: 0, timeout: 60 });
+    expect(text).toMatch(/goes on in the background as task/);
+    expect(events.find((e) => e.kind === "subagent_start")?.toolUseId).toBe("r1");
+    s.abort();
+  });
+
+  it("wakes no one with a task's end after Stop of the turn it ended in", async () => {
+    const { s, events } = session();
+    void s.send("go");
+    await flush();
+    await run(s, "r1", { command: "echo a", wait_seconds: 0 });
+    await until(() => events.some((e) => e.kind === "subagent_done"));
+    await s.interrupt();
+    fake.end("cancelled");
+    await until(() => events.some((e) => e.kind === "result"));
+    expect(s.wakeDue).toBe(false);
+    void s.send("next");
+    await flush();
+    expect(prompts().at(-1)).toMatch(/exited with code 0[\s\S]*\n\nnext$/);
+    s.abort();
+  });
+
+  it("closes a call agy left open when it answered: nothing of it runs on", async () => {
+    const { s, events } = session();
+    void s.send("go");
+    await flush();
+    fake.turn([
+      {
+        sessionUpdate: "tool_call",
+        toolCallId: "x1",
+        name: "browser",
+        status: "in_progress",
+      },
+      agent("done"),
+    ]);
+    await flush();
+    expect(events.find((e) => e.kind === "tool_result")).toMatchObject({
+      toolUseId: "x1",
+      content: "(no result)",
+    });
+    expect(s.runState).toBe("idle");
+  });
+
+  it("keeps a task's end out of a slash command's prompt, for the prompt after it", async () => {
+    const { s, events } = session();
+    void s.send("go");
+    await flush();
+    const id = taskId(await run(s, "r1", { command: "sleep 30", wait_seconds: 0 }));
+    fake.turn([agent("started")]);
+    await flush();
+    await s.stopTask(id);
+    await until(() => events.some((e) => e.kind === "subagent_done"));
+    void s.send("/compact");
+    await flush();
+    expect(prompts().at(-1)).toBe("/compact");
+    fake.turn([agent("Compacted.")]);
+    await flush();
+    void s.send("next");
+    await flush();
+    expect(prompts().at(-1)).toMatch(/was stopped[\s\S]*\n\nnext$/);
+    s.abort();
+  });
+
+  it("finds agy's call for a run whose MCP request came first", async () => {
+    const { s, events } = session();
+    void s.send("go");
+    await flush();
+    const args = { command: "sleep 30", wait_seconds: 0 };
+    const answer = tool(s, "run").handler(args);
+    await sleep(150);
+    fake.update({
+      sessionUpdate: "tool_call",
+      toolCallId: "r1",
+      name: "mcp_panel_run",
+      args,
+      status: "in_progress",
+    });
+    expect(await answer).toMatch(/goes on in the background as task/);
+    expect(events.find((e) => e.kind === "subagent_start")?.toolUseId).toBe("r1");
+    s.abort();
+  });
+
+  it("names how many tasks it waits on as they end", async () => {
+    const { s } = session();
+    const activity: Array<string | null> = [];
+    s.on("activity", (a: string | null) => activity.push(a));
+    void s.send("go");
+    await flush();
+    const a = taskId(await run(s, "r1", { command: "sleep 30", wait_seconds: 0 }));
+    await run(s, "r2", { command: "sleep 31", wait_seconds: 0 });
+    fake.turn([agent("started")]);
+    await flush();
+    expect(activity.at(-1)).toBe("waiting on 2 background tasks");
+    await s.stopTask(a);
+    await until(() => s.backgroundTaskList.length === 1);
+    expect(activity.at(-1)).toBe("waiting on sleep 31");
+    s.abort();
+    expect(activity.at(-1)).toBeNull();
+  });
+
+  it("tells no later prompt of a task the session's end stopped, nor a new conversation", async () => {
+    const { s, events } = session();
+    void s.send("go");
+    await flush();
+    await run(s, "r1", { command: "sleep 30", wait_seconds: 0 });
+    fake.turn([agent("started")]);
+    await flush();
+    // As Workspace.clearContext does.
+    s.abort();
+    s.sessionId = null;
+    await until(() => events.some((e) => e.kind === "subagent_done"));
+    void s.send("fresh start");
+    await flush();
+    expect(fake.sent("session/new")).toHaveLength(2);
+    expect(prompts().at(-1)).toBe("fresh start");
+    s.abort();
+  });
+
+  it("leaves a command in the background once its wait runs out; agy's task_stop ends it", async () => {
+    const { s, events } = session();
+    const due: boolean[] = [];
+    s.on("wakeDue", () => due.push(true));
+    void s.send("go");
+    await flush();
+    const t0 = Date.now();
+    const text = await run(s, "r1", { command: "sleep 30", wait_seconds: 1 });
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(900);
+    expect(text).toMatch(/^Still running after 1 s: it goes on in the background as task \S+,/);
+    const id = taskId(text);
+    expect(events.find((e) => e.kind === "subagent_start")).toMatchObject({
+      toolUseId: "r1",
+      subagent: { taskId: id, taskType: "local_bash" },
+    });
+    expect(await tool(s, "task_stop").handler({ task_id: id })).toBe(
+      `Task ${id} is being stopped.`,
+    );
+    await until(() => events.some((e) => e.kind === "subagent_done"));
+    expect(events.find((e) => e.kind === "subagent_done")?.subagent?.status).toBe("stopped");
+    fake.turn([agent("stopped it")]);
+    await flush();
+    expect(due).toEqual([]);
+    expect(s.wakeDue).toBe(false);
+    expect(s.runState).toBe("idle");
+    await expect(tool(s, "task_stop").handler({ task_id: "t99-x" })).rejects.toThrow("No task");
+    s.abort();
+  });
+
+  it("tells agy of several ends in one prompt, the banner naming those that finished", async () => {
+    const { s, events } = session();
+    void s.send("go");
+    await flush();
+    const a = taskId(await run(s, "r1", { command: "sleep 0.3; echo aaa", wait_seconds: 0 }));
+    const b = taskId(await run(s, "r2", { command: "sleep 30", wait_seconds: 0 }));
+    fake.turn([agent("started")]);
+    await flush();
+    expect(s.backgroundTaskList.map((t) => t.id)).toEqual([a, b]);
+    await s.stopTask(b);
+    await until(() => events.filter((e) => e.kind === "subagent_done").length === 2);
+    const wake = s.takeWake()!;
+    expect(wake.banner).toBe("`sleep 0.3; echo aaa` finished");
+    expect(wake.prompt).toContain(
+      `Background task ${a} (\`sleep 0.3; echo aaa\`) exited with code 0`,
+    );
+    expect(wake.prompt).toContain(`Background task ${b} (\`sleep 30\`) was stopped`);
+    expect(s.takeWake()).toBeNull();
+    s.abort();
+  });
+
+  it("says a command could not start, in the foreground and on a card", async () => {
+    const s = new AgySession({
+      cwd: path.join(os.tmpdir(), "agy-no-such-folder"),
+      backend: "agy",
+      model: "agy/gemini-3.8-flash",
+      effort: "low",
+    });
+    const events: StreamEvent[] = [];
+    s.on("event", (e: StreamEvent) => events.push(e));
+    void s.send("go");
+    await flush();
+    const fg = await run(s, "r1", { command: "echo hi", wait_seconds: 5 });
+    expect(fg).toMatch(/^The command could not start after \d+ s\.[\s\S]*ENOENT/);
+    await run(s, "r2", { command: "echo hi", wait_seconds: 0 });
+    await until(() => events.some((e) => e.kind === "subagent_done"));
+    expect(events.find((e) => e.kind === "subagent_done")?.subagent).toMatchObject({
+      status: "failed",
+      summary: "spawn bash ENOENT\n(did not start)",
+    });
+    s.abort();
+  });
+
+  it("keeps a task through agy's exit, and sends its end to a new agy, resumed", async () => {
+    const { s } = session();
+    const due: boolean[] = [];
+    s.on("wakeDue", () => due.push(true));
+    void s.send("go");
+    await flush();
+    const id = taskId(await run(s, "r1", { command: "sleep 0.3; echo late", wait_seconds: 0 }));
+    fake.turn([agent("started")]);
+    await flush();
+    fake.exit();
+    await flush();
+    expect(s.backgroundTaskList.map((t) => t.id)).toEqual([id]);
+    expect(s.runState).toBe("waiting");
+    await until(() => due.length > 0);
+    void s.send(s.takeWake()!.prompt);
+    await flush();
+    expect(fake.connections).toBe(2);
+    expect(fake.sent("session/resume")).toHaveLength(1);
+    expect(prompts().at(-1)).toContain("late");
+    s.abort();
+  });
+
+  it("keeps a task's end for the next message when Stop came before its wake-up went in", async () => {
+    const { s, events } = session();
+    void s.send("go");
+    await flush();
+    await run(s, "r1", { command: "sleep 0.2; echo late", wait_seconds: 0 });
+    fake.turn([agent("started")]);
+    await flush();
+    fake.exit();
+    await flush();
+    await until(() => s.wakeDue);
+    // The wake-up waits on a new agy when Stop comes.
+    let resumed: (v: unknown) => void = () => {};
+    fake.handlers["session/resume"] = () => new Promise((r) => (resumed = r));
+    void s.send(s.takeWake()!.prompt);
+    await flush();
+    expect(await s.interrupt()).toBe(true);
+    resumed({ configOptions: options("gemini-3.8-flash", "low") });
+    await flush();
+    expect(events.at(-1)).toMatchObject({ kind: "result", interrupted: true });
+    expect(prompts()).toHaveLength(1);
+    // Not woken again, after a Stop; told with the next message.
+    expect(s.wakeDue).toBe(false);
+    void s.send("next");
+    await flush();
+    expect(prompts().at(-1)).toMatch(/^\[agent-team panel\] Background task [\s\S]*late\n\nnext$/);
+    s.abort();
+  });
+
+  it("wakes agy with a task's end in a new prompt while it holds one for its own command", async () => {
+    const { s, events } = session();
+    void s.send("go");
+    await flush();
+    fake.update(used(10));
+    fake.update(command("c1", "sleep 50", "in_progress"));
+    const id = taskId(await run(s, "r1", { command: "sleep 0.3; echo panel", wait_seconds: 0 }));
+    fake.update(agent("started"));
+    fake.update(used(20));
+    s.checkHeld();
+    await flush();
+    expect(fake.prompting).toBe(true);
+    expect(s.backgroundTaskList.map((t) => t.id).sort()).toEqual(["c1", id].sort());
+    await until(() => s.wakeDue);
+    events.length = 0;
+    void s.send(s.takeWake()!.prompt);
+    await flush();
+    expect(prompts()).toHaveLength(2);
+    fake.update(agent("noted"));
+    fake.update(used(30));
+    fake.end();
+    await flush();
+    expect(events.map((e) => [e.kind, e.content])).toEqual([
+      ["text_delta", "noted"],
+      ["result", ""],
+    ]);
+    expect(s.backgroundTaskList.map((t) => t.id)).toEqual(["c1"]);
+    expect(s.runState).toBe("waiting");
+    s.abort();
+  });
+
+  it("lets a command a subagent's run waits on go on through Stop of the main turn", async () => {
+    const { s } = session();
+    void s.send("go");
+    await flush();
+    // A subagent's call: agy's stream here does not show it.
+    let answered = false;
+    const answer = tool(s, "run")
+      .handler({ command: "sleep 0.4; echo sub", wait_seconds: 0 })
+      .finally(() => (answered = true));
+    await sleep(100);
+    await s.interrupt();
+    await sleep(50);
+    expect(answered).toBe(false);
+    expect(await answer).toMatch(/^The command exited with code 0[\s\S]*\nsub$/);
+    s.abort();
+  });
+
+  it("stops a turn whose prompt waits on a subagent's load: no prompt goes out", async () => {
+    AgySession.hooks = { ...AgySession.hooks, findSubagent: () => "child1" };
+    const { s, events } = session();
+    void s.send("/teamwork make it");
+    await flush();
+    const invoke = (status: string) => ({
+      sessionUpdate: "tool_call",
+      toolCallId: "sa1",
+      name: "invoke_subagent",
+      args: { Prompt: "make it", Role: "R", TypeName: "teamwork" },
+      status,
+    });
+    fake.update(invoke("in_progress"));
+    fake.update(invoke("completed"));
+    fake.update(agent("Handed off."));
+    fake.update(used(10));
+    s.checkHeld();
+    await flush();
+    let release: () => void = () => {};
+    fake.handlers["session/load"] = () => new Promise((r) => (release = () => r({})));
+    fake.end();
+    await flush();
+    expect(fake.sent("session/load")).toHaveLength(1);
+    void s.send("next");
+    await flush();
+    expect(await s.interrupt()).toBe(true);
+    release();
+    await flush();
+    expect(fake.sent("session/prompt")).toHaveLength(1);
+    expect(fake.sent("session/cancel")).toEqual([]);
+    expect(events.at(-1)).toMatchObject({ kind: "result", interrupted: true });
+    expect(s.interruptPending).toBe(false);
+  });
+});
+
+describe("a task's output tail", () => {
+  it("keeps at most 40 lines and 8 KB, cut at a line, a long last line and a progress meter's last state", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agy-tail-"));
+    try {
+      const f = path.join(dir, "a.log");
+      fs.writeFileSync(f, Array.from({ length: 100 }, (_, i) => `line ${i + 1}`).join("\n") + "\n");
+      const t = logTail(f).split("\n");
+      expect(t).toHaveLength(40);
+      expect([t[0], t.at(-1)]).toEqual(["line 61", "line 100"]);
+      fs.writeFileSync(
+        f,
+        Array.from({ length: 30 }, (_, i) => `${i}`.padEnd(999, "y")).join("\n") + "\n",
+      );
+      const big = logTail(f);
+      expect(Buffer.byteLength(big)).toBeLessThanOrEqual(8192);
+      expect(big.split("\n").every((l) => l.length === 999)).toBe(true);
+      fs.writeFileSync(f, "x".repeat(10_000) + "\n");
+      expect(logTail(f)).toBe("x".repeat(8191));
+      fs.writeFileSync(f, Array.from({ length: 2000 }, (_, i) => `${i}%`).join("\r") + "\rdone\n");
+      expect(logTail(f)).toBe("done");
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("the workspace and an agy agent's tasks", () => {
+  const workspace = () => {
+    const registry = new HostRegistry();
+    registry.register(new LocalHost("local", "Local"));
+    const ws = new Workspace("ws-agy", "t", "p", "local", "/tmp", registry, {
+      onNewMessage: () => {},
+      onStreamEvent: () => {},
+      onMessageDone: () => {},
+    });
+    const info = ws.addAgent("A", "agy/gemini-3.8-flash", "a", "#888", {
+      backend: "agy",
+      effort: "low",
+    });
+    return { ws, s: ws.agents.get(info.id)!.session as unknown as AgySession };
+  };
+  const prompts = () =>
+    fake.sent("session/prompt").map((p) => (p.prompt as Array<{ text: string }>)[0].text);
+  const run = async (s: AgySession, id: string, args: Record<string, unknown>) => {
+    fake.update({
+      sessionUpdate: "tool_call",
+      toolCallId: id,
+      name: "mcp_panel_run",
+      args,
+      status: "in_progress",
+    });
+    const text = await s.toolset.tools.find((t) => t.name === "run")!.handler(args);
+    s.noteToolAnswer("run", args, text, false);
+    fake.update({
+      sessionUpdate: "tool_call_update",
+      toolCallId: id,
+      name: "mcp_panel_run",
+      args,
+      status: "completed",
+    });
+    return /as task (\S+),/.exec(text)![1];
+  };
+
+  it("sends a message queued during the turn with a task's end ahead of it: no wake-up of its own", async () => {
+    const { ws, s } = workspace();
+    void ws.sendMessage("go");
+    await flush();
+    const id = await run(s, "r1", { command: "sleep 0.2; echo built", wait_seconds: 0 });
+    await until(() => !s.backgroundTaskList.length);
+    void ws.sendMessage("next");
+    await flush();
+    expect(ws.messages.find((m) => m.content === "next")?.status).toBe("queued");
+    fake.turn([agent("started")]);
+    await until(() => prompts().length === 2);
+    expect(prompts()[1]).toMatch(
+      new RegExp(`^\\[agent-team panel\\] Background task ${id} [\\s\\S]*built\\n\\nnext$`),
+    );
+    expect(ws.messages.at(-1)!.events?.[0]).toMatchObject({
+      kind: "notice",
+      level: "wakeup",
+      content: "`sleep 0.2; echo built` finished",
+    });
+    fake.turn([agent("ok")]);
+    await sleep(50);
+    expect(prompts()).toHaveLength(2);
+    const first = ws.messages.filter((m) => m.kind === "agent")[0];
+    expect(first.events?.find((e) => e.kind === "subagent_start")?.subagent).toMatchObject({
+      taskId: id,
+      status: "completed",
+    });
+    ws.dispose();
+  });
+
+  it("wakes the free agent with a task's end under its banner, and one ending meanwhile after", async () => {
+    const { ws, s } = workspace();
+    void ws.sendMessage("go");
+    await flush();
+    await run(s, "r1", { command: "sleep 0.3; echo a", wait_seconds: 0 });
+    await run(s, "r2", { command: "sleep 0.6; echo b", wait_seconds: 0 });
+    fake.turn([agent("started")]);
+    await until(() => prompts().length === 2);
+    expect(prompts()[1]).toContain("echo a");
+    expect(ws.messages.filter((m) => m.kind === "user")).toHaveLength(1);
+    await until(() => !s.backgroundTaskList.length);
+    fake.turn([agent("one")]);
+    await until(() => prompts().length === 3);
+    expect(prompts()[2]).toContain("echo b");
+    expect(ws.messages.at(-1)!.events?.[0]).toMatchObject({
+      level: "wakeup",
+      content: "`sleep 0.6; echo b` finished",
+    });
+    fake.turn([agent("two")]);
+    await sleep(30);
+    ws.dispose();
   });
 });

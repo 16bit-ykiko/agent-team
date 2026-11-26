@@ -12,6 +12,7 @@ import {
   StreamEvent,
   UsageStats,
   fenced,
+  formatClock,
   formatToolUse,
 } from "./claude";
 import { AppServerClient, RpcRequestError, type Transport } from "./codex-rpc";
@@ -20,13 +21,24 @@ import {
   spawnAgy,
   type ConfigOption,
   type PromptResponse,
+  type PromptUsage,
   type SessionResponse,
   type SessionUpdate,
   type ToolCall,
 } from "./acp";
 import { PanelMcpSocket, type StdioServer } from "./panel-mcp";
 import { findSubagentConversation } from "./agy-store";
-import type { PanelToolset } from "../project/tools";
+import {
+  ShellTask,
+  TASK_INSTRUCTIONS,
+  WAIT_DEFAULT_S,
+  endedText,
+  finishedText,
+  logTail,
+  taskTools,
+  type TaskEnd,
+} from "./agy-tasks";
+import type { PanelTool, PanelToolset } from "../project/tools";
 import { agyModelId, defaultEffortForModel, effortLevelsForModel } from "../config/presets";
 
 type Obj = Record<string, unknown>;
@@ -44,28 +56,24 @@ const RESUME_FAILED = /failed to read session/i;
 // the question back and is dropped, the next nothing (probed with /teamwork,
 // whose interview asks so). A new
 // agy process has no question waiting: the session restarts it to send
-// the answer.
+// the answer. Long commands run in the panel (agy-tasks.ts).
 export const AGY_INSTRUCTIONS =
-  "You run in the agent-team panel, which cannot answer the ask_question tool: never call it. Ask the user in plain text in your reply instead and end your turn; their next message is the answer.";
+  "You run in the agent-team panel, which cannot answer the ask_question tool: never call it. Ask the user in plain text in your reply instead and end your turn; their next message is the answer.\n\n" +
+  TASK_INSTRUCTIONS;
 
-// agy works on while no prompt runs (it wakes when a background command
-// ends); session/load replays the conversation, what it did meanwhile
-// included (snap fixture agy/background), and the panel shows that work
-// from loads. What agy streams while idle (1.5.13) and the model calls its
-// log names as they end only tell it is at work: once one comes, a load
-// follows when both have been quiet `settleMs`; a load that found
-// something is followed by another after `followUpMs`, and while
-// background work runs a load comes every `pollMs` in case neither says
-// anything.
-// A load that takes longer found agy mid model call (agy answers it as the
-// call ends, or in 2 s; at rest in ~0.1 s, a 2.6 MB conversation too).
-const BUSY_LOAD_MS = 1_000;
-// How long a load waits for the end of a message agy is streaming.
-const MESSAGE_WAIT_MS = 30_000;
+// agy (1.5.15+) holds a prompt open while a command it sent to the
+// background or a subagent runs: the panel's turn ends once a model call
+// left only that work, and nothing came for `heldMs` (a call the model
+// makes arrives within milliseconds of the usage_update ending its model
+// call). What agy streams outside any prompt has no answer to end it: it
+// ends `quietMs` after the last of it.
+export const AGY_TIMINGS = { heldMs: 2_000, quietMs: 5_000 };
+// How long a `run` looks for agy's call before it takes it for a
+// subagent's, which agy's stream does not show.
+const MATCH_TRIES = 20;
+const MATCH_RETRY_MS = 100;
 
-export const IDLE_TIMINGS = { settleMs: 3_000, followUpMs: 10_000, pollMs: 60_000 };
-const MODEL_CALL = /streamGenerateContent/;
-const IDLE_WORK = new Set<SessionUpdate["sessionUpdate"]>([
+const WORK = new Set<SessionUpdate["sessionUpdate"]>([
   "agent_message_chunk",
   "agent_thought_chunk",
   "tool_call",
@@ -73,28 +81,23 @@ const IDLE_WORK = new Set<SessionUpdate["sessionUpdate"]>([
   "plan",
 ]);
 
-// The conversation as session/load replays it: one entry per stored
-// message (a reply's text comes whole, not in its streamed pieces) and per
-// tool call, in its latest state.
+// A conversation as session/load replays it: one entry per stored message
+// (a reply's text comes whole, not in its streamed pieces) and per tool
+// call, in its latest state.
 type Item = { kind: "user" | "agent" | "thought"; text: string } | { kind: "tool"; call: ToolCall };
 
-// What a turn streamed of its own, by message kind.
-type Own = { agent: string; thought: string };
-
-// A subagent agy started (invoke_subagent): a card of the call's, its
-// conversation, once found, loaded with the main one's.
+// A subagent agy started (invoke_subagent): a card of the call's, filled
+// from its conversation once agy's work is over.
 interface Child {
   startedAt: number;
   description: string;
   conversation: string | null;
   calls: Map<string, { startedAt: number; done: boolean }>;
-  // Its messages shown so far, when a load last found something new, and
-  // what it reported back.
+  // Its messages' text shown so far, when it last showed something new,
+  // and what it reported back.
   shown: number;
   changedAt: number;
   report: string;
-  // Loads in a row that found it idle with nothing new.
-  idleLoads: number;
   done: boolean;
 }
 
@@ -102,17 +105,51 @@ interface Call {
   startedAt: number;
   name: string;
   command?: string;
+  // A panel call's tool and arguments, as its MCP request names them.
+  key?: string;
+  // The panel task a `run` call left in the background.
+  task?: string;
+  // agy's timer (`schedule`): when it fires, and the call shown as set.
+  timer?: { at: number; prompt: string; set: boolean };
   background: boolean;
   done: boolean;
+}
+
+// A command the panel's `run` left in the background: its card is the
+// call's, its process here (none in a replay), its end told to agy.
+interface PanelTask {
+  command: string;
+  callId: string;
+  startedAt: number;
+  log: string;
+  shell: ShellTask | null;
+  end: TaskEnd | null;
+}
+
+// What `run` left in the background, as the recorder tapes it.
+export interface BackgroundRun {
+  id: string;
+  args: Obj;
+  log: string;
+}
+
+// A task's end agy has not been told yet; `wake`: one that wakes it.
+interface Note {
+  id: string;
+  command: string;
+  end: TaskEnd;
+  wake: boolean;
 }
 
 // An agy session is one long-lived `agy acp` process (ACP over stdio, see
 // acp.ts) holding one conversation, started on the first message and
 // resumed by id after a restart. A turn is one session/prompt; Stop is
 // session/cancel. agy runs with every tool permitted, as Claude and Codex
-// agents do, the panel's tools reach it as an MCP server (panel-mcp.ts) and
-// its instructions as an appended system prompt. Every case below has a
-// recording in tests/snap/agy.
+// agents do; the panel's tools, its own long commands among them, reach
+// it as an MCP server (panel-mcp.ts), and its instructions as an appended
+// system prompt. The panel shows only what agy streams: it loads a
+// conversation to restore one agy cannot resume, and a subagent's to fill
+// its card. Every case below has a recording in tests/snap/agy.
 export class AgySession extends EventEmitter {
   sessionId: string | null = null;
   config: SessionConfig;
@@ -126,65 +163,55 @@ export class AgySession extends EventEmitter {
   };
 
   // Replaced by the tests and the recorder: the connection a session opens,
-  // the panel's MCP server it names, whether it watches agy's log and runs
-  // the idle timers (the snap replay calls logActivity() and checkIdle()
-  // where the recording did), and a call each time the log shows agy at
-  // work while idle and each time the session checks.
+  // the panel's MCP server it names, whether it runs its timers (the snap
+  // replay calls checkHeld(), backgroundTask() and taskEnded() where the
+  // recording did), and a call each time it ends its turn on a prompt agy
+  // holds, finds a subagent's conversation, has a panel answer, leaves a
+  // task in the background and sees one end.
   static hooks: {
     transport?: (session: AgySession, args: string[]) => Transport;
     mcpServer?: (session: AgySession) => StdioServer;
-    idleTimers?: boolean;
-    onIdleCheck?: (session: AgySession) => void;
-    onLogActivity?: (session: AgySession) => void;
+    timers?: boolean;
+    onRelease?: (session: AgySession) => void;
     // The conversation of the subagent a call started (agy-store.ts).
     findSubagent?: (callId: string, since: number) => string | null;
     onToolAnswer?: (tool: string, args: unknown, text: string, isError: boolean) => void;
+    onTaskBackground?: (run: BackgroundRun) => void;
+    onTaskEnd?: (id: string, end: TaskEnd) => void;
   } | null = null;
 
   private client: AppServerClient | null = null;
   private connecting: Promise<AppServerClient> | null = null;
   private mcp: PanelMcpSocket | null = null;
   private panelTools: PanelToolset | null = null;
-  private logFile: string | null = null;
-  private logWatch: fs.FSWatcher | null = null;
-  private logOffset = 0;
-  // agy's log showed a model call while idle since the last load began.
-  private idleActivity = false;
-  // agy streams a message while idle and has not ended the model call yet
-  // (each ends with a usage_update): a load now would replay pieces of it
-  // among the stored messages (agy/idle-stream), so loads wait for the end.
-  private midMessage = false;
-  private messageAt = 0;
-  private messageWaiters: Array<() => void> = [];
-  // A model call ended while a load ran.
-  private callEndedInLoad = false;
   private agyPid: number | undefined;
   // When this agy process started: a subagent of its was created after.
   private startedAt = 0;
   // The model and thought level agy's session has now.
   private applied: { model?: string; effort?: string } = {};
+  // The generation of the prompt agy still holds once the panel's turn
+  // ended on it, and the commands open when a model call of the turn ended
+  // (one the model went on past runs in the background).
+  private heldPrompt = 0;
+  private openAtCallEnd: string[] = [];
+  private heldTimer: NodeJS.Timeout | null = null;
+  // A wake-up turn of what agy streams outside any prompt.
+  private outside = false;
+  private quietTimer: NodeJS.Timeout | null = null;
+  // What ended of agy's own background work before any turn showed it,
+  // for the banner of the one that does.
+  private endedUnshown: string[] = [];
 
   private busy = false;
   private generation = 0;
   private turnStartedAt = 0;
   private interruptRequested = false;
   private prompting = false;
-  private promptSent = false;
-  // Follow-up loads still owed to a background command whose end a load
-  // showed before agy's reply to it.
-  private awaitReply = 0;
-  // Background commands a load showed ending before anything agy did after:
-  // the wake-up that shows it names them, up to the load that settles the
-  // next turn.
-  private endedUnshown: string[] = [];
-  // The text and thoughts the running turn streamed, as agy sent them; at
-  // its end, for the load after it, which finds all that stored and must
-  // not take it for idle work (kept until a load succeeds).
-  private ownText = "";
-  private ownThought = "";
-  private ownTurn: Own | null = null;
-  // A load before this turn's prompt showed what agy did meanwhile.
+  // The running turn opened with a wake-up banner; agy streamed any of it.
   private wokeInline = false;
+  private streamed = false;
+  // The held prompt whose stream the running wake-up turn shows.
+  private wakeOf = 0;
   private textEmitted = false;
   private afterText = false;
   private thinking = "";
@@ -205,15 +232,26 @@ export class AgySession extends EventEmitter {
   // arguments: agy's update for the call carries no result (agy/turn).
   private answers: Array<{ key: string; text: string; isError: boolean }> = [];
   private state: RunState = "idle";
-
-  // A load in flight collects the replayed updates here; `known` is the
-  // conversation as the last load showed it (null: a turn ran since).
+  private activity: string | null = null;
+  // The main conversation's load (a resume agy could not do) collects its
+  // replay here; a subagents' load in flight.
   private replay: SessionUpdate[] | null = null;
   private loading: Promise<void> | null = null;
-  private known: Item[] | null = null;
-  private settleTimer: NodeJS.Timeout | null = null;
-  private followUpTimer: NodeJS.Timeout | null = null;
-  private pollTimer: NodeJS.Timeout | null = null;
+
+  // The panel's tasks: `run` calls still waiting on their command, the
+  // tasks they left in the background, and the ends agy has not been told.
+  private waiting = new Map<ShellTask, string>();
+  private tasks = new Map<string, PanelTask>();
+  // Every command's process group: what one left running (`server &`)
+  // ends with the session.
+  private spawned: ShellTask[] = [];
+  private notes: Note[] = [];
+  // The ends takeWake() handed the workspace for the next prompt: back to
+  // the notes, not to wake agy again, if that prompt never goes in (Stop).
+  private waking: Note[] | null = null;
+  private taskCount = 0;
+  private readonly taskTag = randomBytes(2).toString("hex");
+  private tasksDir: string | null = null;
 
   constructor(config: SessionConfig) {
     super();
@@ -278,6 +316,20 @@ export class AgySession extends EventEmitter {
     this.panelTools = tools;
   }
 
+  // Every agy session's panel tools: its tasks', and its project's.
+  get toolset(): PanelToolset {
+    const tasks = taskTools({
+      run: (args) => this.runTask(args),
+      output: (id) => this.taskOutput(id),
+      stop: (id) => this.taskStop(id),
+    });
+    const project = this.panelTools;
+    return {
+      instructions: [AGY_INSTRUCTIONS, project?.instructions].filter(Boolean).join("\n\n"),
+      tools: [...tasks, ...(project?.tools ?? [])],
+    };
+  }
+
   getState(): SessionState {
     return { sessionId: this.sessionId, config: { ...this.config }, usage: { ...this.usage } };
   }
@@ -319,11 +371,7 @@ export class AgySession extends EventEmitter {
   }
 
   private async open(): Promise<AppServerClient> {
-    const logFile = path.join(
-      os.tmpdir(),
-      `agent-team-agy-${process.pid}-${randomBytes(6).toString("hex")}.log`,
-    );
-    const args = ["--dangerously-skip-permissions", "--log-file", logFile];
+    const args = ["--dangerously-skip-permissions"];
     const transport =
       AgySession.hooks?.transport?.(this, args) ?? spawnAgy({ cwd: this.config.cwd, args });
     const client: AppServerClient = new AppServerClient(transport, {
@@ -339,8 +387,6 @@ export class AgySession extends EventEmitter {
     this.client = client;
     this.agyPid = transport.pid;
     this.startedAt = Date.now();
-    this.logFile = logFile;
-    this.logOffset = 0;
     try {
       await client.request("initialize", {
         protocolVersion: 1,
@@ -374,21 +420,17 @@ export class AgySession extends EventEmitter {
       else client.close();
       throw e;
     }
-    this.watchLog();
     return client;
   }
 
   // What session/new, resume and load are given: the panel's tools as an
   // MCP server and its instructions appended to agy's system prompt.
   private async sessionParams(): Promise<{ mcpServers: StdioServer[]; _meta: Obj }> {
-    const tools = this.panelTools;
-    const append = (text: string) => ({ antigravity: { systemPrompt: { append: text } } });
-    if (!tools) return { mcpServers: [], _meta: append(AGY_INSTRUCTIONS) };
     let server = AgySession.hooks?.mcpServer?.(this);
     if (!server) {
       if (!this.mcp) {
         const mcp: PanelMcpSocket = new PanelMcpSocket(
-          () => this.panelTools,
+          () => this.toolset,
           (tool, args, text, isError) => {
             if (this.mcp !== mcp) return;
             AgySession.hooks?.onToolAnswer?.(tool, args, text, isError);
@@ -402,12 +444,12 @@ export class AgySession extends EventEmitter {
     }
     return {
       mcpServers: [server],
-      _meta: append(`${AGY_INSTRUCTIONS}\n\n${tools.instructions}`),
+      _meta: { antigravity: { systemPrompt: { append: this.toolset.instructions } } },
     };
   }
 
-  // The conversation loaded instead of resumed: its replay is the baseline
-  // idle work shows against, and an empty one means agy lost it.
+  // The conversation loaded instead of resumed: an empty one means agy
+  // lost it.
   private async reload(client: AppServerClient, params: Obj): Promise<SessionResponse> {
     const updates: SessionUpdate[] = [];
     this.replay = updates;
@@ -420,9 +462,7 @@ export class AgySession extends EventEmitter {
     } finally {
       if (this.replay === updates) this.replay = null;
     }
-    const items = conversation(updates);
-    this.known = items;
-    if (!items.some((i) => i.kind === "user")) {
+    if (!conversation(updates).some((i) => i.kind === "user")) {
       this.emit("event", {
         kind: "notice",
         level: "warning",
@@ -433,25 +473,24 @@ export class AgySession extends EventEmitter {
     return res;
   }
 
+  // The panel's tasks outlive the process; a `run` call waiting on its
+  // command ends with agy's.
   private closeProcess(): void {
     const client = this.client;
     this.client = null;
     this.connecting = null;
-    this.stopIdleWatch();
     this.mcp?.close();
     this.mcp = null;
-    if (this.logFile) fs.rm(this.logFile, { force: true }, () => {});
-    this.logFile = null;
     this.replay = null;
     this.loading = null;
-    this.known = null;
-    this.ownTurn = null;
-    this.idleActivity = false;
-    this.messageEnded();
     this.childReplay.clear();
     this.questionPending = false;
-    this.awaitReply = 0;
+    this.heldPrompt = 0;
+    this.outside = false;
     this.endedUnshown = [];
+    this.cancelHeld();
+    this.cancelQuiet();
+    for (const shell of this.waiting.keys()) shell.stop();
     this.stopCalls();
     this.calls.clear();
     this.answers = [];
@@ -515,56 +554,46 @@ export class AgySession extends EventEmitter {
 
   // --- turns -----------------------------------------------------------------
 
+  // The ends of tasks agy has not been told go in ahead of the message.
   async send(message: string): Promise<void> {
     if (this.busy) throw new Error("Session is busy");
     this.generation++;
     const generation = this.generation;
+    // Ends handed out for this prompt (takeWake) and taken for it here: back
+    // to the notes if it never reaches agy, not to wake it again.
+    const waking = this.waking;
+    this.waking = null;
+    let notes: Note[] = [];
+    let sent = false;
     this.busy = true;
     this.turnStartedAt = Date.now();
     this.interruptRequested = false;
-    this.ownText = "";
-    this.ownThought = "";
     this.wokeInline = false;
-    this.promptSent = false;
+    this.outside = false;
+    this.endedUnshown = [];
+    this.cancelQuiet();
     this.resetTurn();
-    this.stopIdleTimers();
     this.setState("working");
     try {
       let client = await this.connect();
-      // A load still replaying: its updates are not this turn's.
-      while (this.loading) await this.loading;
+      // A subagents' load still replaying: its updates are not this turn's.
+      await this.loaded();
       if (generation !== this.generation) return;
       await this.applyConfig(client);
-      if (generation !== this.generation) return;
-      if (this.interruptRequested) {
-        this.endTurn({ kind: "result", content: "", interrupted: true });
-        return;
-      }
-      // What agy did since the last load comes first, when it may have done
-      // anything: its log showed it at work, a command of its runs, a reply
-      // to one is awaited, or there is no log to tell. The load after this
-      // turn tells the turn's own items from the rest by the last one.
-      // Subagents' cards wait for the loads after it.
-      if (this.known && this.mayHaveWorked()) {
-        await this.untilMessageEnds();
-        if (generation !== this.generation) return;
-        if (this.interruptRequested) {
-          this.endTurn({ kind: "result", content: "", interrupted: true });
-          return;
-        }
-        await this.startLoad(false);
-      }
       if (generation !== this.generation) return;
       // agy waits on a question in this process: the answer goes to a new
       // one, unless that would end work still running here (agy then only
       // asks again).
-      if (this.questionPending && !this.background.size && !this.runningChildren) {
+      const agyBackground = [...this.calls.values()].some((c) => c.background && !c.done);
+      if (this.questionPending && !agyBackground && !this.runningChildren) {
         this.closeProcess();
         client = await this.connect();
         if (generation !== this.generation) return;
         await this.applyConfig(client);
         if (generation !== this.generation) return;
       }
+      await this.loaded();
+      if (generation !== this.generation) return;
       if (this.interruptRequested) {
         this.endTurn({ kind: "result", content: "", interrupted: true });
         return;
@@ -572,27 +601,72 @@ export class AgySession extends EventEmitter {
       // A panel answer no call of agy's took by now (a subagent's, in a
       // conversation of its own) is no later call's.
       this.answers = [];
+      // A slash command must lead its prompt: the ends wait for the next.
+      notes = message.startsWith("/") ? [] : this.notes.splice(0);
+      const told = notes.map((n) => endedText(n.id, n.command, n.end)).join("\n\n");
+      const banner = bannerOf(notes);
+      if (banner) {
+        this.wokeInline = true;
+        this.emit("event", { kind: "notice", level: "wakeup", content: banner });
+      }
+      const text = !told ? message : waking ? `${message}\n\n${told}` : `${told}\n\n${message}`;
+      // agy ends the prompt it holds as this one goes in.
+      this.heldPrompt = 0;
       this.prompting = true;
-      this.promptSent = true;
+      this.streamed = false;
+      sent = true;
       const res = await client.request<PromptResponse>("session/prompt", {
         sessionId: this.sessionId,
-        prompt: [{ type: "text", text: message }],
+        prompt: [{ type: "text", text }],
       });
+      // A held prompt's usage sums its wake-ups too, and it answers late:
+      // when its work ended, or the next prompt went in (then no longer
+      // held). A turn started since that sent no prompt is not its.
+      if (client === this.client) this.countUsage(res.usage);
+      if (this.heldPrompt === generation) {
+        this.heldEnded(res, generation);
+        return;
+      }
       if (generation !== this.generation) return;
       this.completeTurn(res);
     } catch (e) {
-      if (generation === this.generation && this.busy) {
-        this.failTurn(`[agy error] ${e instanceof Error ? e.message : String(e)}`);
+      const error = `[agy error] ${e instanceof Error ? e.message : String(e)}`;
+      // The prompt agy held failed: nothing holds it now.
+      if (this.heldPrompt === generation) {
+        this.heldPrompt = 0;
+        if (this.busy && this.wakeOf === generation) this.failTurn(error);
+        else if (!this.busy) this.settleState();
+        return;
       }
+      if (generation !== this.generation) return;
+      // A prompt agy streamed nothing of (it failed, or agy exited): the
+      // ends it carried go with the next.
+      if (sent && !this.streamed) this.keepNotes([...(waking ?? []), ...notes]);
+      if (this.busy) this.failTurn(error);
+    } finally {
+      if (!sent && waking && generation === this.generation) this.keepNotes(waking);
     }
   }
 
-  // A background command's card stopped: its process group is ended, and
-  // agy reports it over like any command that exited. agy runs each command
-  // as `bash -c <command>` leading a group of its own, but bash execs a
-  // lone command (and a list's last) in place: a group whose argv is not
-  // that is told by start order, when there are as many as commands open.
+  private async loaded(): Promise<void> {
+    while (this.loading) await this.loading;
+  }
+
+  // A background card stopped. A panel task's process group is ended; an
+  // agy command's too, and agy reports it over like any command that
+  // exited. agy runs each command as `bash -c <command>` leading a group of
+  // its own, but bash execs a lone command (and a list's last) in place: a
+  // group whose argv is not that is told by start order, when there are as
+  // many as commands open.
   stopTask(taskId: string): Promise<void> {
+    const task = this.tasks.get(taskId);
+    if (task) {
+      if (task.end || !task.shell) {
+        return Promise.reject(new Error("No such command running in the background."));
+      }
+      task.shell.stop();
+      return Promise.resolve();
+    }
     // agy offers no way to stop a subagent: its card stops following it.
     const child = this.children.get(taskId);
     if (child && !child.done) {
@@ -625,22 +699,32 @@ export class AgySession extends EventEmitter {
     return Promise.resolve();
   }
 
-  // Stops the running turn; the process lives on. False when none runs.
+  // Stops the running turn and a command a `run` of it waits on (not a
+  // subagent's); the process and the background tasks live on. False when
+  // none runs.
   interrupt(): Promise<boolean> {
     if (!this.busy) return Promise.resolve(false);
     this.interruptRequested = true;
-    for (const done of this.messageWaiters.splice(0)) done();
+    // Ends agy has yet to hear of wait for the next message, not wake it.
+    this.notes = this.notes.map((n) => ({ ...n, wake: false }));
+    const open = new Set([...this.calls.values()].filter((c) => !c.done).map((c) => c.key));
+    for (const [shell, key] of this.waiting) if (open.has(key)) shell.stop();
+    if (this.outside) {
+      this.endOutside(true);
+      return Promise.resolve(true);
+    }
     if (this.prompting && this.client) {
       this.client.notify("session/cancel", { sessionId: this.sessionId });
     }
     return Promise.resolve(true);
   }
 
-  // Ends the process and with it the turn, which gets no terminal event: the
-  // workspace closes its message itself.
+  // Ends the process, the panel's tasks and the turn, which gets no
+  // terminal event: the workspace closes its message itself.
   abort(): void {
     this.generation++;
     this.closeProcess();
+    this.stopTasks();
     if (this.busy) this.endTurn();
   }
 
@@ -650,80 +734,239 @@ export class AgySession extends EventEmitter {
     this.thinking = "";
   }
 
+  // What the agent waits on shows as its activity, kept up to date while
+  // the state stays.
   private setState(next: RunState): void {
-    if (next === this.state) return;
-    const prev = this.state;
-    this.state = next;
-    if (next === "waiting") {
-      const tasks = this.backgroundTaskList;
-      const label = tasks.length === 1 ? tasks[0].description : `${tasks.length} background tasks`;
-      this.emit("activity", `waiting on ${label}`);
-    } else if (prev === "waiting") {
-      this.emit("activity", null);
+    const tasks = this.backgroundTaskList;
+    const at = this.nextTimer()?.at;
+    const activity =
+      next === "waiting"
+        ? `waiting on ${tasks.length === 1 ? tasks[0].description : `${tasks.length} background tasks`}`
+        : next === "sleeping" && at
+          ? `sleeping until ${formatClock(at)}`
+          : null;
+    if (activity !== this.activity && (activity || this.activity)) {
+      this.activity = activity;
+      this.emit("activity", activity);
     }
+    if (next === this.state) return;
+    this.state = next;
     this.emit("runState", next);
   }
 
   private settleState(): void {
     const waiting = this.background.size > 0 || this.runningChildren > 0;
-    this.setState(this.busy ? "working" : waiting ? "waiting" : "idle");
-    const poll = this.idleTimers() && !!this.client && this.state === "waiting";
-    if (poll && !this.pollTimer) {
-      this.pollTimer = setInterval(() => this.checkIdle(), IDLE_TIMINGS.pollMs);
-    } else if (!poll && this.pollTimer) {
-      clearInterval(this.pollTimer);
-      this.pollTimer = null;
+    const sleeping = !!this.nextTimer();
+    this.setState(this.busy ? "working" : waiting ? "waiting" : sleeping ? "sleeping" : "idle");
+  }
+
+  // agy's soonest timer the panel's turn ended on.
+  private nextTimer(): { at: number } | null {
+    let next: { at: number } | null = null;
+    for (const c of this.calls.values()) {
+      if (c.timer?.set && !c.done && (!next || c.timer.at < next.at)) next = c.timer;
     }
+    return next;
   }
 
   private completeTurn(res: PromptResponse): void {
     this.prompting = false;
-    // agy ends the model call it was in before it takes a prompt.
-    this.messageEnded();
     this.flushThought();
     const u = res.usage ?? {};
-    const input = u.inputTokens ?? 0;
-    const cached = u.cachedReadTokens ?? 0;
-    // A prompt's inputTokens leave out the cached reads (agy/turn: input,
-    // cached and output add up to totalTokens).
-    this.usage.input_tokens += input;
-    this.usage.output_tokens += u.outputTokens ?? 0;
-    this.usage.cache_read_tokens += cached;
-    this.usage.cache_creation_tokens += u.cachedWriteTokens ?? 0;
     const stopped = res.stopReason === "cancelled";
     if (stopped) this.closeOpen(this.interruptRequested ? "Interrupted" : "(stopped)");
-    else this.sendOpenToBackground();
-    if (stopped && !this.interruptRequested) {
-      this.endTurn({ kind: "error", content: "[agy error] The turn was cancelled." });
-      return;
-    }
-    if (res.stopReason === "refusal") {
-      this.endTurn({ kind: "error", content: "[agy error] The model refused to go on." });
-      return;
+    else {
+      this.sendOpenToBackground();
+      // Nothing else of agy's runs once it answers: a call it left open
+      // will not complete.
+      this.closeOpen("(no result)", false);
     }
     const notes: Record<string, string> = {
       max_tokens: "The reply hit the model's output limit.",
       max_turn_requests: "The turn hit agy's limit of model requests.",
     };
-    if (notes[res.stopReason]) {
-      this.emit("event", { kind: "notice", level: "warning", content: notes[res.stopReason] });
+    if (stopped && !this.interruptRequested) {
+      this.endTurn({ kind: "error", content: "[agy error] The turn was cancelled." });
+    } else if (res.stopReason === "refusal") {
+      this.endTurn({ kind: "error", content: "[agy error] The model refused to go on." });
+    } else {
+      if (notes[res.stopReason]) {
+        this.emit("event", { kind: "notice", level: "warning", content: notes[res.stopReason] });
+      }
+      this.endTurn({
+        kind: "result",
+        content: "",
+        ...(this.context && { context: this.context }),
+        ...(this.effectiveEffort && { effort: this.effectiveEffort }),
+        ...(u.thoughtTokens && {
+          thinking: { tokens: u.thoughtTokens, durationMs: this.thinkingMs },
+        }),
+        ...(stopped && { interrupted: true }),
+      });
     }
+    this.workEnded(stopped);
+  }
+
+  // A prompt's inputTokens leave out the cached reads (agy/turn: input,
+  // cached and output add up to totalTokens).
+  private countUsage(u: PromptUsage | undefined): void {
+    this.usage.input_tokens += u?.inputTokens ?? 0;
+    this.usage.output_tokens += u?.outputTokens ?? 0;
+    this.usage.cache_read_tokens += u?.cachedReadTokens ?? 0;
+    this.usage.cache_creation_tokens += u?.cachedWriteTokens ?? 0;
+  }
+
+  // A model call of the turn ended: if commands it went on past are still
+  // open, agy may hold the prompt for them alone (when no call follows in
+  // heldMs).
+  private callEnded(): void {
+    this.cancelHeld();
+    if (this.outside) {
+      this.armQuiet();
+      return;
+    }
+    this.openAtCallEnd = [...this.calls]
+      .filter(([, c]) => !c.done && (c.command || c.timer))
+      .map(([id]) => id);
+    if (!this.openAtCallEnd.length && !this.runningChildren) return;
+    if (!this.timers()) return;
+    this.heldTimer = setTimeout(() => {
+      this.heldTimer = null;
+      this.checkHeld();
+    }, AGY_TIMINGS.heldMs);
+  }
+
+  private cancelHeld(): void {
+    if (this.heldTimer) clearTimeout(this.heldTimer);
+    this.heldTimer = null;
+  }
+
+  // The prompt waits only on agy's background work: the panel's turn ends
+  // there, and what agy does about that work shows as its own turn
+  // (agy/background).
+  checkHeld(): void {
+    if (!this.busy || !this.prompting || this.outside || this.interruptRequested) return;
+    const waitedOn = this.openAtCallEnd.filter((id) => !this.calls.get(id)?.done);
+    if (!waitedOn.length && !this.runningChildren) return;
+    for (const [id, c] of this.calls) {
+      if (!c.done && !c.background && !this.openAtCallEnd.includes(id)) return;
+    }
+    AgySession.hooks?.onRelease?.(this);
+    this.heldPrompt = this.generation;
+    this.prompting = false;
+    this.flushThought();
+    this.sendOpenToBackground();
+    this.setTimers();
     this.endTurn({
       kind: "result",
       content: "",
       ...(this.context && { context: this.context }),
       ...(this.effectiveEffort && { effort: this.effectiveEffort }),
-      ...(u.thoughtTokens && {
-        thinking: { tokens: u.thoughtTokens, durationMs: this.thinkingMs },
-      }),
+    });
+  }
+
+  // The held prompt answered: agy's work is over, and so is the wake-up
+  // turn of its stream (not a turn whose prompt has yet to go in).
+  private heldEnded(res: PromptResponse, generation: number): void {
+    this.heldPrompt = 0;
+    if (this.busy && this.wakeOf === generation) {
+      this.completeTurn(res);
+      return;
+    }
+    if (!this.busy) this.settleState();
+    this.workEnded(res.stopReason === "cancelled");
+  }
+
+  // agy works on with no turn of the panel's: in the prompt it holds, or
+  // outside any (agy/background). The end of a background command closes
+  // its card, a timer's is over; agy's wake-up model call follows in a
+  // prompt it holds. What agy does is a turn of its own, or the start of
+  // the reply to a message about to go in.
+  private agyWork(u: SessionUpdate): void {
+    const tool = u.sessionUpdate === "tool_call" || u.sessionUpdate === "tool_call_update";
+    const call = tool ? this.calls.get(u.toolCallId) : undefined;
+    const over = !!call && !call.done && finished(u as ToolCall);
+    const ended = over && (call.background || !!call.timer?.set);
+    if (ended && call.background) {
+      this.endedUnshown.push(`\`${call.command ?? call.name}\` finished`);
+      this.finish(u as ToolCall, call);
+    } else if (ended) {
+      call.done = true;
+      this.endedUnshown.push(`Timer \`${call.timer?.prompt || "schedule"}\` fired`);
+    }
+    if (ended && !this.heldPrompt) {
+      if (!this.busy) this.settleState();
+      return;
+    }
+    this.wakeTurn();
+    if (!ended) this.onTurnUpdate(u);
+    if (this.outside) this.armQuiet();
+  }
+
+  // A wake-up turn for what agy does by itself, under a banner naming why.
+  private wakeTurn(): void {
+    if (this.busy && this.wokeInline) return;
+    const ended = this.endedUnshown.splice(0);
+    const why = ended.length
+      ? ended.join(", ")
+      : this.runningChildren
+        ? "A subagent reported back"
+        : "agy carried on by itself";
+    if (!this.busy) {
+      this.busy = true;
+      this.prompting = true;
+      this.outside = !this.heldPrompt;
+      this.wakeOf = this.heldPrompt;
+      this.wokeInline = true;
+      this.turnStartedAt = Date.now();
+      this.resetTurn();
+      this.setState("working");
+      this.emit("event", { kind: "notice", level: "wakeup", content: why });
+    } else {
+      this.wokeInline = true;
+      this.emit("event", { kind: "notice", level: "wakeup", content: why });
+    }
+  }
+
+  private armQuiet(): void {
+    this.cancelQuiet();
+    if (!this.timers()) return;
+    this.quietTimer = setTimeout(() => {
+      this.quietTimer = null;
+      this.endOutside(false);
+    }, AGY_TIMINGS.quietMs);
+  }
+
+  private cancelQuiet(): void {
+    if (this.quietTimer) clearTimeout(this.quietTimer);
+    this.quietTimer = null;
+  }
+
+  // What agy streamed outside any prompt is over (or stopped: agy has no
+  // prompt to cancel).
+  private endOutside(stopped: boolean): void {
+    if (!this.outside || !this.busy) return;
+    this.outside = false;
+    this.cancelQuiet();
+    this.prompting = false;
+    this.flushThought();
+    this.sendOpenToBackground();
+    this.endTurn({
+      kind: "result",
+      content: "",
+      ...(this.context && { context: this.context }),
       ...(stopped && { interrupted: true }),
     });
   }
 
   // busy clears before the terminal event: the workspace moves its queue on
-  // it and checks isRunning.
+  // it and checks isRunning (and wakeDue).
   private endTurn(terminal?: StreamEvent): void {
-    this.noteOwnTurn();
+    this.cancelHeld();
+    this.cancelQuiet();
+    this.openAtCallEnd = [];
+    this.outside = false;
+    this.wakeOf = 0;
     this.busy = false;
     this.prompting = false;
     this.interruptRequested = false;
@@ -732,7 +975,6 @@ export class AgySession extends EventEmitter {
     this.thinkingMs = 0;
     if (terminal) this.emit("event", terminal);
     this.settleState();
-    this.afterTurn();
   }
 
   private failTurn(content: string): void {
@@ -741,27 +983,25 @@ export class AgySession extends EventEmitter {
     this.endTurn({ kind: "error", content });
   }
 
-  // After every turn, the conversation as stored: what agy does later while
-  // idle shows against it.
-  private afterTurn(): void {
-    if (!this.client || !this.sessionId) return;
-    // Stopped while waiting on a message agy streams: its end loads.
-    if (this.streamingMessage()) return;
-    void this.startLoad();
-  }
-
-  // What the turn streamed itself, for the load after it (not set by a turn
-  // that never sent its prompt).
-  private noteOwnTurn(): void {
-    if (!this.promptSent) return;
-    this.promptSent = false;
-    // One a load has not taken yet (it failed) goes on with this one: the
-    // next load finds both turns.
-    const prev = this.ownTurn;
-    this.ownTurn = {
-      agent: (prev?.agent ?? "") + this.ownText,
-      thought: (prev?.thought ?? "") + this.ownThought,
-    };
+  // agy answered its latest prompt, so nothing of its runs on (1.5.15+
+  // holds the prompt while anything does): its subagents are done, and
+  // their conversations fill their cards.
+  private workEnded(stopped: boolean): void {
+    let timers = false;
+    for (const c of this.calls.values()) {
+      if (!c.timer?.set || c.done) continue;
+      c.done = true;
+      timers = true;
+    }
+    if (timers && !this.busy) this.settleState();
+    if (!this.runningChildren || !this.client) return;
+    const client = this.client;
+    const loading: Promise<void> = this.loadChildren(client, stopped ? "stopped" : "completed")
+      .catch(() => {})
+      .finally(() => {
+        if (this.loading === loading) this.loading = null;
+      });
+    this.loading = loading;
   }
 
   // --- updates ---------------------------------------------------------------
@@ -770,14 +1010,7 @@ export class AgySession extends EventEmitter {
     if (method !== "session/update") return;
     const u = params.update as SessionUpdate;
     if (this.sessionId && params.sessionId !== this.sessionId) {
-      const replay = this.childReplay.get(str(params.sessionId));
-      if (replay) replay.push(u);
-      // A loaded subagent's calls stream as they happen: it is at work.
-      else if (u.sessionUpdate === "tool_call" || u.sessionUpdate === "tool_call_update") {
-        if ([...this.children.values()].some((c) => c.conversation === params.sessionId)) {
-          this.idleWork();
-        }
-      }
+      this.childReplay.get(str(params.sessionId))?.push(u);
       return;
     }
     if (u.sessionUpdate === "config_option_update") {
@@ -791,64 +1024,30 @@ export class AgySession extends EventEmitter {
       // repeats the last.
       const callEnd = !!u.used && u.used !== this.context?.tokens;
       if (u.used && u.size) this.context = { tokens: u.used, window: u.size };
-      if (this.replay && callEnd) this.callEndedInLoad = true;
-      if (!this.prompting && this.midMessage && (callEnd || !this.replay)) {
-        this.messageEnded();
-        this.idleWork();
-      }
+      if (this.prompting && !this.replay && callEnd) this.callEnded();
       return;
     }
     if (this.replay) {
       this.replay.push(u);
       return;
     }
-    if (this.prompting) this.onTurnUpdate(u);
-    // What agy does while no prompt runs streams as it happens (1.5.13,
-    // agy/background), a sign it works as its log's model calls are; loads
-    // show it.
-    else if (IDLE_WORK.has(u.sessionUpdate)) {
-      if (u.sessionUpdate === "agent_message_chunk" || u.sessionUpdate === "agent_thought_chunk") {
-        this.midMessage = true;
-        this.messageAt = Date.now();
-      }
-      this.idleWork();
-    }
-  }
-
-  private streamingMessage(): boolean {
-    return this.midMessage && Date.now() - this.messageAt < MESSAGE_WAIT_MS;
-  }
-
-  private messageEnded(): void {
-    this.midMessage = false;
-    for (const done of this.messageWaiters.splice(0)) done();
-  }
-
-  // Until the message agy is streaming ends, Stop, or MESSAGE_WAIT_MS.
-  private untilMessageEnds(): Promise<void> {
-    if (!this.streamingMessage()) return Promise.resolve();
-    return new Promise((resolve) => {
-      const timer = setTimeout(done, MESSAGE_WAIT_MS - (Date.now() - this.messageAt));
-      function done() {
-        clearTimeout(timer);
-        resolve();
-      }
-      this.messageWaiters.push(done);
-    });
+    if (!WORK.has(u.sessionUpdate)) return;
+    if (this.prompting) {
+      this.cancelHeld();
+      if (this.outside) this.armQuiet();
+      this.onTurnUpdate(u);
+    } else this.agyWork(u);
   }
 
   // agy (1.5.13+) does not echo the prompt: all a prompt streams is its
   // turn's.
   private onTurnUpdate(u: SessionUpdate): void {
+    this.streamed = true;
     switch (u.sessionUpdate) {
-      case "agent_message_chunk": {
-        const text = str(u.content?.text);
-        this.ownText += text;
-        this.text(text);
+      case "agent_message_chunk":
+        this.text(str(u.content?.text));
         break;
-      }
       case "agent_thought_chunk":
-        this.ownThought += str(u.content?.text);
         this.thought(str(u.content?.text));
         break;
       case "tool_call":
@@ -907,10 +1106,13 @@ export class AgySession extends EventEmitter {
       this.flushThought();
       this.afterText = false;
       const use = toolUse(u, this.panelToolNames());
+      const panel = /^mcp_panel_(.+)$/.exec(u.name ?? "");
       call = {
         startedAt: Date.now(),
         name: use.toolName ?? "tool",
         command: commandOf(u),
+        ...(panel && { key: callKey(panel[1], u.args ?? u.rawInput) }),
+        ...(u.name === "schedule" && { timer: timerOf(u) }),
         background: false,
         done: false,
       };
@@ -942,7 +1144,6 @@ export class AgySession extends EventEmitter {
       shown: 0,
       changedAt: startedAt,
       report: "",
-      idleLoads: 0,
       done: false,
     });
     this.emit("event", {
@@ -967,9 +1168,7 @@ export class AgySession extends EventEmitter {
     call.done = true;
     const child = this.children.get(u.toolCallId);
     if (child && !child.done && u.status === "failed") this.endChild(u.toolCallId, child, "failed");
-    const panel = /^mcp_panel_(.+)$/.exec(u.name ?? "");
-    const key = panel && callKey(panel[1], u.args ?? u.rawInput);
-    const at = key ? this.answers.findIndex((a) => a.key === key) : -1;
+    const at = call.key ? this.answers.findIndex((a) => a.key === call.key) : -1;
     const answer = at >= 0 ? this.answers.splice(at, 1)[0] : undefined;
     // Stop fails the running call, its output empty (agy/interrupt).
     const stopped = this.interruptRequested && u.status === "failed";
@@ -997,9 +1196,9 @@ export class AgySession extends EventEmitter {
     this.emit("backgroundTasks", this.backgroundTaskList);
   }
 
-  // Commands still open when the turn ended run on in the background: each
-  // gets a card, as Claude's do, and the session waits on them. Another
-  // call left open stays so until a load shows it finished.
+  // Commands of agy's still open when the turn ended run on in its
+  // background: each gets a card, as Claude's do, and the session waits on
+  // them. Another call left open stays so until agy reports it.
   private sendOpenToBackground(): void {
     let added = false;
     for (const [id, call] of this.calls) {
@@ -1032,47 +1231,62 @@ export class AgySession extends EventEmitter {
     if (added) this.emit("backgroundTasks", this.backgroundTaskList);
   }
 
-  // The turn's open calls end with it; a panel answer for one of them is no
-  // later call's.
-  private closeOpen(content: string): void {
-    this.answers = [];
+  // agy's timers still to fire when the turn ended on its prompt: set, for
+  // the panel; their firing wakes agy (agy/subagent).
+  private setTimers(): void {
     for (const [id, call] of this.calls) {
-      if (call.done || call.background) continue;
-      call.done = true;
+      if (!call.timer || call.timer.set || call.done) continue;
+      call.timer.set = true;
+      const s = Math.max(0, Math.round((call.timer.at - Date.now()) / 1000));
       this.emit("event", {
         kind: "tool_result",
-        content,
+        content: `Wakes agy in ${s} s.`,
         toolUseId: id,
-        isError: true,
         durationMs: Date.now() - call.startedAt,
       });
     }
   }
 
-  // The process is gone, and every call it still ran with it.
-  private stopCalls(): void {
+  // The turn's open calls end with it; a panel answer for one of them is no
+  // later call's.
+  private closeOpen(content: string, isError = true): void {
+    this.answers = [];
     for (const [id, call] of this.calls) {
-      if (call.done || call.background) continue;
+      if (call.done || call.background || call.timer?.set) continue;
       call.done = true;
       this.emit("event", {
         kind: "tool_result",
-        content: "(stopped)",
+        content,
         toolUseId: id,
-        isError: true,
+        ...(isError && { isError: true }),
         durationMs: Date.now() - call.startedAt,
       });
     }
-    if (!this.background.size) {
-      if (this.runningChildren) {
-        this.stopChildren();
-        this.emit("backgroundTasks", this.backgroundTaskList);
-        this.settleState();
+  }
+
+  // The process is gone, and every call it still ran with it, its
+  // background commands and subagents too.
+  private stopCalls(): void {
+    let changed = false;
+    for (const [id, call] of this.calls) {
+      if (call.done) continue;
+      call.done = true;
+      if (call.timer?.set) {
+        changed = true;
+        continue;
       }
-      return;
-    }
-    for (const id of this.background.keys()) {
-      const call = this.calls.get(id);
-      if (call) call.done = true;
+      if (!call.background) {
+        this.emit("event", {
+          kind: "tool_result",
+          content: "(stopped)",
+          toolUseId: id,
+          isError: true,
+          durationMs: Date.now() - call.startedAt,
+        });
+        continue;
+      }
+      changed = true;
+      this.background.delete(id);
       this.emit("event", {
         kind: "subagent_done",
         content: "",
@@ -1081,21 +1295,14 @@ export class AgySession extends EventEmitter {
           taskId: id,
           description: "",
           status: "stopped",
-          ...(call && { durationMs: Date.now() - call.startedAt }),
+          durationMs: Date.now() - call.startedAt,
         },
       });
     }
-    this.background.clear();
-    this.stopChildren();
-    this.emit("backgroundTasks", []);
-    this.settleState();
-  }
-
-  // agy's subagents run in its process and end with it.
-  private stopChildren(): void {
     for (const [id, c] of this.children) {
       if (c.done) continue;
       c.done = true;
+      changed = true;
       this.emit("event", {
         kind: "subagent_done",
         content: "",
@@ -1108,234 +1315,43 @@ export class AgySession extends EventEmitter {
         },
       });
     }
+    if (!changed) return;
+    this.emit("backgroundTasks", this.backgroundTaskList);
+    this.settleState();
   }
 
-  // --- while idle ------------------------------------------------------------
+  // --- subagents -------------------------------------------------------------
 
-  private idleTimers(): boolean {
-    return AgySession.hooks?.idleTimers !== false;
-  }
-
-  // agy's log, read from where it was last read: a model call while no
-  // prompt runs means agy is at work by itself.
-  private watchLog(): void {
-    const file = this.logFile;
-    if (!file || !this.idleTimers() || this.logWatch) return;
-    try {
-      const watch = fs.watch(file, () => this.readLog());
-      watch.on("error", () => this.unwatchLog(watch));
-      this.logWatch = watch;
-    } catch {
-      this.logWatch = null;
-    }
-  }
-
-  // A watch that failed, or a log gone: no log to tell when agy works.
-  private unwatchLog(watch: fs.FSWatcher | null): void {
-    watch?.close();
-    if (this.logWatch === watch) this.logWatch = null;
-  }
-
-  private readLog(): void {
-    const file = this.logFile;
-    if (!file) return;
-    let added = "";
-    try {
-      const size = fs.statSync(file).size;
-      if (size < this.logOffset) this.logOffset = 0;
-      if (size === this.logOffset) return;
-      const fd = fs.openSync(file, "r");
-      try {
-        const buf = Buffer.alloc(size - this.logOffset);
-        fs.readSync(fd, buf, 0, buf.length, this.logOffset);
-        added = buf.toString("utf8");
-      } finally {
-        fs.closeSync(fd);
-      }
-      this.logOffset = size;
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === "ENOENT") this.unwatchLog(this.logWatch);
-      return;
-    }
-    if (!this.busy && MODEL_CALL.test(added)) this.logActivity();
-  }
-
-  logActivity(): void {
-    AgySession.hooks?.onLogActivity?.(this);
-    this.idleWork();
-  }
-
-  private idleWork(): void {
-    this.idleActivity = true;
-    if (!this.idleTimers()) return;
-    if (this.settleTimer) clearTimeout(this.settleTimer);
-    this.settleTimer = setTimeout(() => {
-      this.settleTimer = null;
-      this.checkIdle();
-    }, IDLE_TIMINGS.settleMs);
-  }
-
-  private stopIdleTimers(): void {
-    for (const t of [this.settleTimer, this.followUpTimer]) if (t) clearTimeout(t);
-    if (this.pollTimer) clearInterval(this.pollTimer);
-    this.settleTimer = this.followUpTimer = this.pollTimer = null;
-  }
-
-  private stopIdleWatch(): void {
-    this.stopIdleTimers();
-    this.logWatch?.close();
-    this.logWatch = null;
-  }
-
-  // What agy did since the last load, if anything: shown as a turn of its
-  // own, as a Claude wake-up is.
-  checkIdle(): void {
-    if (!this.client || !this.sessionId || this.busy || this.loading) return;
-    if (this.streamingMessage()) {
-      this.idleWork();
-      return;
-    }
-    AgySession.hooks?.onIdleCheck?.(this);
-    void this.startLoad();
-  }
-
-  // Also when a call of agy's is still open (a panel tool it ran while
-  // idle, whose answer is waiting), or the load after the last turn never
-  // landed.
-  private mayHaveWorked(): boolean {
-    return (
-      this.idleActivity ||
-      this.midMessage ||
-      this.awaitReply > 0 ||
-      this.answers.length > 0 ||
-      this.ownTurn !== null ||
-      [...this.calls.values()].some((c) => !c.done) ||
-      (this.idleTimers() && !this.logWatch)
-    );
-  }
-
-  private startLoad(children = true): Promise<void> {
-    const loading: Promise<void> = this.load(children).finally(() => {
-      if (this.loading === loading) this.loading = null;
-    });
-    this.loading = loading;
-    return loading;
-  }
-
-  // A load is not the turn's: a message sent meanwhile waits for it, and
-  // what it found comes first in that message's reply.
-  private async load(children: boolean): Promise<void> {
-    const client = this.client;
-    if (!client) return;
-    const updates: SessionUpdate[] = [];
-    this.idleActivity = false;
-    const params = {
-      sessionId: this.sessionId,
-      cwd: this.config.cwd,
-      ...(await this.sessionParams()),
-    };
-    if (client !== this.client) return;
-    this.replay = updates;
-    this.callEndedInLoad = false;
-    const asked = Date.now();
-    try {
-      await client.request("session/load", params);
-    } catch {
-      return;
-    } finally {
-      if (this.replay === updates) this.replay = null;
-    }
-    if (client !== this.client) return;
-    const items = conversation(updates);
-    const known = this.known;
-    this.known = items;
-    // One that found agy mid model call and ends on a message new to it
-    // may have caught a piece of one agy is still streaming: the next
-    // load waits for that call's end.
-    const last = items.at(-1);
-    const slow = Date.now() - asked >= BUSY_LOAD_MS;
-    if (slow && !this.callEndedInLoad && (last?.kind === "agent" || last?.kind === "thought")) {
-      if (messageCount(items) > messageCount(known ?? [])) {
-        this.midMessage = true;
-        this.messageAt = Date.now();
-      }
-    }
-    // Calls still open here that agy has finished, even before the load
-    // after their turn (that one is the baseline for the rest).
-    const completed: ToolCall[] = [];
-    for (const i of items) {
-      if (i.kind === "tool" && i.call.name === "ask_question" && finished(i.call)) {
-        if (this.calls.has(i.call.toolCallId)) this.questionPending = false;
-      }
-      if (i.kind !== "tool" || !finished(i.call)) continue;
-      const call = this.calls.get(i.call.toolCallId);
-      if (call && !call.done) completed.push(i.call);
-    }
-    let fresh = known ? diff(known, items) : [];
-    const own = this.ownTurn;
-    if (own) {
-      fresh = this.notOwn(fresh, own);
-      this.ownTurn = null;
-      // What agy did about a command's end by the turn's end was the turn's.
-      this.endedUnshown = [];
-    }
-    fresh = fresh.filter((i) => i.kind !== "tool" || !this.calls.has(i.call.toolCallId));
-    this.dropGone(items);
-    const said = fresh.some((i) => i.kind === "agent");
-    const ended = completed.some((c) => this.calls.get(c.toolCallId)?.background);
-    if (completed.length || fresh.length) this.showIdleWork(completed, fresh);
-    else if (!this.busy) this.settleState();
-    // agy answers a background command's end with a model call of its
-    // own, which a load may come before.
-    if (ended && !said) this.awaitReply = 6;
-    else if (said) this.awaitReply = 0;
-    const changed = children && (await this.loadChildren(client));
-    const again = changed || completed.length > 0 || fresh.length > 0 || this.awaitReply-- > 0;
-    if (again && this.idleTimers()) {
-      if (this.followUpTimer) clearTimeout(this.followUpTimer);
-      this.followUpTimer = setTimeout(() => {
-        this.followUpTimer = null;
-        this.checkIdle();
-      }, IDLE_TIMINGS.followUpMs);
-    }
-  }
-
-  // The running subagents' conversations, each loaded as the main one is:
-  // what they did since shows in their cards. One quiet for a poll's
-  // length after it last spoke is done. True when any changed.
-  private async loadChildren(client: AppServerClient): Promise<boolean> {
-    let changed = false;
+  // Each running subagent's conversation, loaded once its work is over:
+  // what it did shows in its card, which closes.
+  private async loadChildren(
+    client: AppServerClient,
+    status: "completed" | "stopped",
+  ): Promise<void> {
     const find = AgySession.hooks?.findSubagent ?? findSubagentConversation;
     for (const [id, child] of this.children) {
       if (child.done || client !== this.client) continue;
-      // The call may be seen only by a later load, well after it started.
       child.conversation ??= find(id, this.startedAt);
-      if (!child.conversation) continue;
-      const updates: SessionUpdate[] = [];
-      this.childReplay.set(child.conversation, updates);
-      const asked = Date.now();
-      try {
-        await client.request("session/load", {
-          sessionId: child.conversation,
-          cwd: this.config.cwd,
-          mcpServers: [],
-        });
-      } catch {
-        continue;
-      } finally {
-        this.childReplay.delete(child.conversation);
+      if (child.conversation) {
+        const updates: SessionUpdate[] = [];
+        this.childReplay.set(child.conversation, updates);
+        try {
+          await client.request("session/load", {
+            sessionId: child.conversation,
+            cwd: this.config.cwd,
+            mcpServers: [],
+          });
+          if (client === this.client && !child.done) {
+            this.showChildWork(id, child, conversation(updates));
+          }
+        } catch {
+          // shown as far as it got
+        } finally {
+          this.childReplay.delete(child.conversation);
+        }
       }
-      if (client !== this.client || child.done) continue;
-      // agy answers a load of a subagent mid model call in seconds, of one
-      // at rest at once (agy/subagent: ~2 s and ~0.1 s).
-      const idle = Date.now() - asked < BUSY_LOAD_MS;
-      const items = conversation(updates);
-      const shown = this.showChildWork(id, child, items);
-      if (shown) changed = true;
-      child.idleLoads = idle && !shown ? child.idleLoads + 1 : 0;
-      if (idle && this.childDone(child, items)) this.endChild(id, child, "completed");
+      if (client === this.client && !child.done) this.endChild(id, child, status);
     }
-    return changed;
   }
 
   private emitInner(taskId: string, inner: StreamEvent): void {
@@ -1349,9 +1365,9 @@ export class AgySession extends EventEmitter {
 
   // What the subagent's conversation holds that its card does not, in its
   // order: its messages' text past what was shown, its calls by id (its
-  // thoughts, which agy folds between loads, are left out). Its report is
-  // the message it sends this conversation.
-  private showChildWork(taskId: string, child: Child, items: Item[]): boolean {
+  // thoughts, which agy folds, are left out). Its report is the message it
+  // sends this conversation.
+  private showChildWork(taskId: string, child: Child, items: Item[]): void {
     let shown = false;
     // Its messages' text as one, however it was cut into chunks: what lies
     // past what was shown is new.
@@ -1395,20 +1411,6 @@ export class AgySession extends EventEmitter {
       }
     }
     if (shown) child.changedAt = Date.now();
-    return shown;
-  }
-
-  // Done, found at rest by a load, once it has reported back here, nothing
-  // of it open and its last step that report or a message after it
-  // (agy/subagent); one that reports nothing, at rest on a message for two
-  // loads in a row.
-  private childDone(child: Child, items: Item[]): boolean {
-    if ([...child.calls.values()].some((c) => !c.done)) return false;
-    const last = items.filter((i) => i.kind !== "thought").at(-1);
-    if (child.report) {
-      return last?.kind === "agent" || (last?.kind === "tool" && last.call.name === "send_message");
-    }
-    return last?.kind === "agent" && child.idleLoads >= 2;
   }
 
   private endChild(taskId: string, child: Child, status: "completed" | "failed" | "stopped"): void {
@@ -1429,111 +1431,214 @@ export class AgySession extends EventEmitter {
     if (!this.busy) this.settleState();
   }
 
-  // Of what the load after a turn has new, what is not the turn's own: its
-  // prompt (the first new user message), the calls it streamed, and the
-  // text and thoughts it streamed, stored whole per message in the order
-  // streamed (agy/idle-stream), on either side of the prompt (with no echo,
-  // the stream does not tell where agy took the prompt). A prompt agy
-  // stores no user message for (a slash command) leaves only the reply to
-  // tell.
-  private notOwn(fresh: Item[], turn: Own): Item[] {
-    const out: Item[] = [];
-    let prompt = !fresh.some((i) => i.kind === "user");
-    const own = { ...turn };
-    for (const item of fresh) {
-      if (item.kind === "tool") {
-        if (!this.calls.has(item.call.toolCallId)) out.push(item);
-        continue;
-      }
-      if (item.kind === "user" && !prompt) {
-        prompt = true;
-        continue;
-      }
-      if (item.kind === "user") {
-        out.push(item);
-        continue;
-      }
-      const left = own[item.kind];
-      if (left && left.startsWith(item.text)) own[item.kind] = left.slice(item.text.length);
-      else if (left && item.text.startsWith(left)) {
-        out.push({ kind: item.kind, text: item.text.slice(left.length) });
-        own[item.kind] = "";
-      } else out.push(item);
-    }
-    return out;
+  // --- the panel's tasks -----------------------------------------------------
+
+  private timers(): boolean {
+    return AgySession.hooks?.timers !== false;
   }
 
-  // A background command a load no longer lists (a rewritten, compacted
-  // conversation) is over as far as anything will tell.
-  private dropGone(items: Item[]): void {
-    const listed = new Set(items.flatMap((i) => (i.kind === "tool" ? [i.call.toolCallId] : [])));
-    for (const id of [...this.background.keys()]) {
-      if (listed.has(id)) continue;
-      const call = this.calls.get(id);
-      if (!call) continue;
-      this.finish(
-        {
-          toolCallId: id,
-          status: "failed",
-          rawOutput: { output: "No longer in agy's conversation." },
-        },
-        call,
-      );
+  private logPath(id: string): string {
+    this.tasksDir ??= fs.mkdtempSync(path.join(os.tmpdir(), "agent-team-agy-tasks-"));
+    return path.join(this.tasksDir, `${id}.log`);
+  }
+
+  // `run`: the command, waited on for a while; one still running goes on
+  // as a task of agy's call. A call agy's stream does not show (a
+  // subagent's) waits for its end.
+  private async runTask(args: Obj): Promise<string> {
+    const command = str(args.command);
+    if (!command.trim()) throw new Error("No command given.");
+    const waitS = typeof args.wait_seconds === "number" ? args.wait_seconds : WAIT_DEFAULT_S;
+    const id = `t${++this.taskCount}-${this.taskTag}`;
+    const log = this.logPath(id);
+    const shell = new ShellTask(id, command, this.config.cwd, log);
+    // An empty group's id may be another's later: none is kept.
+    this.spawned = this.spawned.filter((s) => s.groupAlive());
+    this.spawned.push(shell);
+    this.waiting.set(shell, callKey("run", args));
+    try {
+      if (waitS > 0) {
+        let timer: NodeJS.Timeout | undefined;
+        const waited = new Promise<null>((r) => (timer = setTimeout(() => r(null), waitS * 1000)));
+        const end = await Promise.race([shell.ended, waited]);
+        clearTimeout(timer);
+        if (end) return finishedText(end);
+      }
+      // agy's stream may show the call a moment after its MCP request.
+      let found = this.backgroundTask({ id, args, log }, shell);
+      for (let i = 0; !found && i < MATCH_TRIES && shell.running; i++) {
+        await new Promise((r) => setTimeout(r, MATCH_RETRY_MS));
+        found = this.backgroundTask({ id, args, log }, shell);
+      }
+      if (!found) return finishedText(await shell.ended);
+      return `Still running after ${waitS} s: it goes on in the background as task ${id}, its output in ${log}. The panel sends you its exit code and output in a new message when it ends; do not poll it or wait for it.`;
+    } finally {
+      this.waiting.delete(shell);
     }
   }
 
-  // A call agy finished closes where it was made; anything else agy did is
-  // a turn of its own, or the start of the reply to a message waiting on
-  // this load.
-  private showIdleWork(completed: ToolCall[], fresh: Item[]): void {
-    for (const u of completed) {
-      const call = this.calls.get(u.toolCallId);
-      if (!call || call.done) continue;
-      if (call.background) this.endedUnshown.push(call.command ?? call.name);
-      this.finish(u, call);
-    }
-    if (!fresh.some((i) => i.kind !== "user")) {
-      this.settleState();
-      return;
-    }
-    const ended = this.endedUnshown;
-    this.endedUnshown = [];
-    const inline = this.busy;
-    if (!inline) {
-      this.busy = true;
-      this.resetTurn();
-      this.setState("working");
-    }
-    const why = ended.length
-      ? `${ended.map((c) => `\`${c}\``).join(", ")} finished`
-      : "agy carried on by itself";
-    // Loads before one prompt can each find more: one banner says it.
-    if (ended.length || !this.wokeInline) {
-      this.emit("event", { kind: "notice", level: "wakeup", content: why });
-    }
-    if (inline) this.wokeInline = true;
-    for (const item of fresh) {
-      if (item.kind === "agent") {
-        this.text(item.text);
-      } else if (item.kind === "thought") {
-        this.thought(item.text);
-        this.flushThought();
-      } else if (item.kind === "tool") this.toolCall(item.call);
-    }
-    this.flushThought();
-    this.sendOpenToBackground();
-    if (inline) {
-      this.afterText = false;
-      return;
-    }
-    this.busy = false;
-    const context = this.context;
-    this.emit("event", { kind: "result", content: "", ...(context && { context }) });
+  // The `run` call still open in this turn with these arguments gets the
+  // task as its card. False when none is.
+  backgroundTask(run: BackgroundRun, shell: ShellTask | null = null): boolean {
+    const key = callKey("run", run.args);
+    const found = [...this.calls].find(([, c]) => !c.done && !c.task && c.key === key);
+    if (!found) return false;
+    AgySession.hooks?.onTaskBackground?.(run);
+    const [callId, call] = found;
+    call.task = run.id;
+    const command = str(run.args.command);
+    const description = str(run.args.description) || command;
+    this.tasks.set(run.id, {
+      command,
+      callId,
+      startedAt: call.startedAt,
+      log: run.log,
+      shell,
+      end: null,
+    });
+    this.background.set(run.id, {
+      id: run.id,
+      type: "local_bash",
+      description,
+      since: call.startedAt,
+    });
+    this.emit("event", {
+      kind: "subagent_start",
+      content: description,
+      toolUseId: callId,
+      subagent: {
+        taskId: run.id,
+        description,
+        prompt: fenced(command, "bash"),
+        agentType: "shell",
+        taskType: "local_bash",
+        status: "running",
+        events: [],
+      },
+    });
+    this.emit("backgroundTasks", this.backgroundTaskList);
+    if (shell) void shell.ended.then((end) => this.taskEnded(run.id, end));
+    return true;
+  }
+
+  // A task's command ended: its card closes, and agy is told, at once when
+  // it is free (wakeDue), else with the next prompt; a stopped one only
+  // with the next prompt.
+  taskEnded(id: string, end: TaskEnd): void {
+    const task = this.tasks.get(id);
+    if (!task || task.end) return;
+    AgySession.hooks?.onTaskEnd?.(id, end);
+    task.end = end;
+    task.shell = null;
+    this.background.delete(id);
+    const failed = !end.stopped && end.exitCode !== 0;
+    const summary = [tail(end.output), failed && `(${exitNote(end)})`].filter(Boolean).join("\n");
+    this.emit("event", {
+      kind: "subagent_done",
+      content: end.output,
+      toolUseId: task.callId,
+      subagent: {
+        taskId: id,
+        description: "",
+        status: end.stopped ? "stopped" : failed ? "failed" : "completed",
+        durationMs: end.durationMs,
+        summary,
+      },
+    });
+    this.emit("backgroundTasks", this.backgroundTaskList);
+    // After a Stop, not to wake agy right away.
+    this.notes.push({
+      id,
+      command: task.command,
+      end,
+      wake: !end.stopped && !this.interruptRequested,
+    });
+    if (this.busy) return;
     this.settleState();
+    if (this.wakeDue) this.emit("wakeDue");
+  }
+
+  private taskOutput(id: string): string {
+    const task = this.tasks.get(id);
+    if (!task) throw new Error(`No task ${id}.`);
+    if (task.end) {
+      // Told now: no prompt needs to.
+      this.notes = this.notes.filter((n) => n.id !== id);
+      return endedText(id, task.command, task.end);
+    }
+    const s = Math.round((Date.now() - task.startedAt) / 1000);
+    return `Task ${id} is still running (${s} s so far). Output so far (its last lines; all of it in ${task.log}):\n${logTail(task.log) || "(none yet)"}`;
+  }
+
+  private taskStop(id: string): string {
+    const task = this.tasks.get(id);
+    if (!task) throw new Error(`No task ${id}.`);
+    if (task.end || !task.shell) return `Task ${id} has already ended.`;
+    task.shell.stop();
+    return `Task ${id} is being stopped.`;
+  }
+
+  // Their cards close now (the session's listeners may be gone by the time
+  // the processes exit), and nothing of them is told.
+  private stopTasks(): void {
+    let closed = false;
+    for (const [id, task] of this.tasks) {
+      task.shell?.stop();
+      task.shell = null;
+      if (task.end) continue;
+      const durationMs = Date.now() - task.startedAt;
+      task.end = {
+        exitCode: null,
+        signal: null,
+        output: "",
+        log: task.log,
+        durationMs,
+        stopped: true,
+      };
+      this.background.delete(id);
+      closed = true;
+      this.emit("event", {
+        kind: "subagent_done",
+        content: "",
+        toolUseId: task.callId,
+        subagent: { taskId: id, description: "", status: "stopped", durationMs },
+      });
+    }
+    if (closed) {
+      this.emit("backgroundTasks", this.backgroundTaskList);
+      this.settleState();
+    }
+    // At once, with SIGKILL: no timer outlives a server that exits now.
+    for (const shell of this.spawned.splice(0)) shell.killGroup(true);
+    this.notes = [];
+    this.waking = null;
+    const dir = this.tasksDir;
+    this.tasksDir = null;
+    if (dir) fs.rmSync(dir, { recursive: true, force: true });
+  }
+
+  // Ends agy was not told after all, ahead of any since, to wake no one.
+  private keepNotes(notes: Note[]): void {
+    this.notes.unshift(...notes.map((n) => ({ ...n, wake: false })));
+  }
+
+  // A task ended while agy was free: the workspace sends it the end once
+  // its queue is empty (a queued message takes it along instead).
+  get wakeDue(): boolean {
+    return !this.busy && this.notes.some((n) => n.wake);
+  }
+
+  takeWake(): { prompt: string; reason: string; banner: string } | null {
+    if (!this.wakeDue) return null;
+    const notes = this.notes.splice(0);
+    this.waking = notes;
+    const banner = bannerOf(notes);
+    const prompt = notes.map((n) => endedText(n.id, n.command, n.end)).join("\n\n");
+    return { prompt, reason: banner, banner };
   }
 
   private panelToolNames(): Set<string> {
-    return new Set(this.panelTools?.tools.map((t) => t.name));
+    return new Set(this.toolset.tools.map((t: PanelTool) => t.name));
   }
 }
 
@@ -1550,7 +1655,6 @@ function conversation(updates: SessionUpdate[]): Item[] {
         else items.push({ kind: "user", text: str(u.content?.text) });
         break;
       }
-      // An empty one says nothing (and would match anything).
       case "agent_message_chunk":
         if (str(u.content?.text)) items.push({ kind: "agent", text: str(u.content?.text) });
         break;
@@ -1577,56 +1681,15 @@ function conversation(updates: SessionUpdate[]): Item[] {
 
 const finished = (c: ToolCall) => c.status === "completed" || c.status === "failed";
 
-const messageCount = (items: Item[]) => items.filter((i) => i.kind !== "tool").length;
-
-// What the second of two loads of one conversation has that the first had
-// not, in the second's order. Calls are matched by id, as a load lists a
-// background command still running ahead of everything (agy/background);
-// messages in order, the first's last one perhaps grown since (the rest of
-// it). Messages that do not match are a rewritten conversation (compacted):
-// nothing of it is new.
-function diff(before: Item[], after: Item[]): Item[] {
-  const calls = new Set<string>();
-  const messages: Array<Extract<Item, { kind: "user" | "agent" | "thought" }>> = [];
-  for (const b of before) {
-    if (b.kind === "tool") calls.add(b.call.toolCallId);
-    else messages.push(b);
-  }
-  const fresh: Item[] = [];
-  let next = 0;
-  for (const a of after) {
-    if (a.kind === "tool") {
-      if (!calls.has(a.call.toolCallId)) fresh.push(a);
-      continue;
-    }
-    const b = messages[next];
-    if (!b) {
-      fresh.push(a);
-      continue;
-    }
-    if (b.kind !== a.kind || !a.text.startsWith(b.text)) return [];
-    // The first's last messages may be pieces agy streamed of one during
-    // that load, which the second has whole (agy/idle-stream), or the
-    // first's last one grew since: the rest of it is new.
-    let joined = b.text;
-    let end = next + 1;
-    while (
-      end < messages.length &&
-      messages[end].kind === a.kind &&
-      a.text.startsWith(joined + messages[end].text)
-    ) {
-      joined += messages[end++].text;
-    }
-    if (end < messages.length) {
-      next++;
-      continue;
-    }
-    next = end;
-    if (a.text.length > joined.length)
-      fresh.push({ kind: a.kind, text: a.text.slice(joined.length) });
-  }
-  return fresh;
+// The wake-up banner for tasks' ends: those that finished (a stop wakes no
+// one).
+function bannerOf(notes: Note[]): string {
+  const woke = notes.filter((n) => n.wake).map((n) => `\`${n.command}\``);
+  return woke.length ? `${woke.join(", ")} finished` : "";
 }
+
+const exitNote = (end: TaskEnd) =>
+  end.exitCode !== null ? `exit code ${end.exitCode}` : (end.signal ?? "did not start");
 
 // A panel call as both its MCP request and agy's update name it; agy adds
 // a toolSummary of its own to the arguments of both.
@@ -1642,6 +1705,13 @@ function callKey(tool: string, args: unknown): string {
 
 function tail(text: string, lines = 6): string {
   return text.trimEnd().split("\n").slice(-lines).join("\n");
+}
+
+// agy's one-time timer: `schedule` {DurationSeconds, Prompt} (agy/subagent).
+function timerOf(u: ToolCall): { at: number; prompt: string; set: boolean } {
+  const args = obj(u.args ?? u.rawInput);
+  const s = typeof args.DurationSeconds === "number" ? args.DurationSeconds : 0;
+  return { at: Date.now() + s * 1000, prompt: str(args.Prompt), set: false };
 }
 
 function commandOf(u: ToolCall): string | undefined {
@@ -1663,6 +1733,9 @@ function toolUse(u: ToolCall, panel: Set<string>): StreamEvent {
   switch (name) {
     case "run_command":
       return claude("Bash", { command: str(args.CommandLine) });
+    // The panel's own command (agy-tasks.ts).
+    case "mcp_panel_run":
+      return claude("Bash", { command: str(args.command) });
     case "write_file":
       return claude("Write", { file_path: str(args.Path), content: str(args.Content) });
     case "edit_file":
@@ -1704,6 +1777,31 @@ function toolUse(u: ToolCall, panel: Set<string>): StreamEvent {
         kind: "tool_use",
         toolName: "AskQuestion",
         content: [`**AskQuestion**`, ...body].join("\n\n"),
+      };
+    }
+    // agy's checklist of the turn's steps (1.5.18), each call the whole list.
+    case "update_steps": {
+      const steps = Array.isArray(args.steps) ? args.steps.map(obj) : [];
+      const lines = steps.map((s) => {
+        const status = str(s.status);
+        const mark = status === "done" || status === "completed" ? "x" : " ";
+        const now = status === "in_progress" ? " *(in progress)*" : "";
+        return `- [${mark}] ${str(s.title)}${now}`;
+      });
+      return {
+        kind: "tool_use",
+        toolName: name,
+        content: ["**update_steps**", ...lines].join("\n"),
+      };
+    }
+    // agy's timer, which wakes it with its prompt (agy/subagent).
+    case "schedule": {
+      const s = typeof args.DurationSeconds === "number" ? ` in ${args.DurationSeconds} s` : "";
+      const prompt = str(args.Prompt);
+      return {
+        kind: "tool_use",
+        toolName: name,
+        content: `**schedule**${s}${prompt ? `: ${prompt}` : ""}`,
       };
     }
     // A background command's state, by its task id ("<conversation>/task-8").

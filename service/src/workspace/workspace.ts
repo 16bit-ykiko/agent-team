@@ -1472,6 +1472,7 @@ export class Workspace {
           kind: "notice",
           level: "wakeup",
           content:
+            wake.banner ??
             "Scheduled wake-up fired — sent by the panel: the CLI process that held it is gone.",
         });
       }
