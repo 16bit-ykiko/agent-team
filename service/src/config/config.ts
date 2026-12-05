@@ -51,6 +51,20 @@ export interface CursorConfig {
   api_key: string;
 }
 
+// Browser control via the bundled `chrome-devtools` CLI (~/.config/cd4a/config.json).
+// Absent means `agent-team` leaves cd4a untouched; an empty [browser] auto-connects
+// to the local Chrome (or Windows Chrome on WSL2).
+export interface BrowserConfig {
+  user_data_dir?: string;
+  // Remote Linux <- SSH -R Unix socket; bridged locally behind a per-boot token.
+  socket?: string;
+  ws_endpoint?: string;
+  token?: string;
+  background_new_pages: boolean;
+  redact_network_headers: boolean;
+  idle_timeout?: string;
+}
+
 export interface AppConfig {
   server: ServerConfig;
   workspace: WorkspaceConfig;
@@ -60,6 +74,7 @@ export interface AppConfig {
   providers: Record<string, ProviderConfig>;
   cursor: CursorConfig | null;
   projects: ProjectsConfig;
+  browser: BrowserConfig | null;
 }
 
 export function loadConfig(baseDir: string): AppConfig {
@@ -154,7 +169,48 @@ export function loadConfig(baseDir: string): AppConfig {
       rawProjects.effort && { effort: rawProjects.effort }),
   };
 
-  return { server, workspace, auth, hosts, providers, accounts, cursor, projects };
+  let browser: BrowserConfig | null = null;
+  const rawBrowser = parsed.browser as Record<string, unknown> | undefined;
+  if (rawBrowser && typeof rawBrowser === "object") {
+    const str = (k: string) =>
+      typeof rawBrowser[k] === "string" && rawBrowser[k].trim() ? rawBrowser[k].trim() : undefined;
+    const socket = str("socket");
+    const ws_endpoint = str("ws_endpoint");
+    const user_data_dir = str("user_data_dir");
+    const token = str("token");
+    const idle_timeout = str("idle_timeout");
+    const modes = [
+      socket && "socket",
+      ws_endpoint && "ws_endpoint",
+      user_data_dir && "user_data_dir",
+    ].filter(Boolean);
+    if (modes.length > 1) {
+      throw new Error(`[browser] ${modes.join(" and ")} are mutually exclusive`);
+    }
+    if (ws_endpoint && !/^wss?:\/\//.test(ws_endpoint)) {
+      throw new Error(`[browser] ws_endpoint must start with ws:// or wss://`);
+    }
+    if (token && !ws_endpoint) {
+      throw new Error(`[browser] token requires ws_endpoint`);
+    }
+    browser = {
+      ...(user_data_dir && { user_data_dir }),
+      ...(socket && { socket }),
+      ...(ws_endpoint && { ws_endpoint }),
+      ...(token && { token }),
+      background_new_pages:
+        typeof rawBrowser.background_new_pages === "boolean"
+          ? rawBrowser.background_new_pages
+          : true,
+      redact_network_headers:
+        typeof rawBrowser.redact_network_headers === "boolean"
+          ? rawBrowser.redact_network_headers
+          : true,
+      ...(idle_timeout && { idle_timeout }),
+    };
+  }
+
+  return { server, workspace, auth, hosts, providers, accounts, cursor, projects, browser };
 }
 
 // Which account a session should run on: an explicit per-agent account wins,

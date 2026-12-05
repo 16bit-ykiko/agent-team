@@ -41,6 +41,7 @@ import { GitScanner } from "../repo/scanner";
 import { HistoryService, sidebarHits, type SearchHit } from "../workspace/history-service";
 import { summarizeMessages } from "../workspace/summary";
 import { ProjectManager, type ProjectHost } from "../project/manager";
+import { BrowserController } from "../browser/setup";
 import { Auth } from "./auth";
 import { mergeLocalCommands } from "./commands";
 import { HttpHandler } from "./http";
@@ -95,6 +96,7 @@ export class Server {
   private git: GitScanner<Workspace>;
   private projects: ProjectManager;
   private history: HistoryService;
+  private browser: BrowserController;
 
   constructor(port: number, baseDir: string, webDir: string) {
     this.baseDir = baseDir;
@@ -124,6 +126,12 @@ export class Server {
         this.broadcastUI({ type: "workspace_git_update", workspaceId: w.id, git: w.git, pr: w.pr }),
     );
     this.projects = new ProjectManager(baseDir, this.projectHost());
+    this.browser = new BrowserController(baseDir, {
+      skipGlobalSideEffects: Boolean(process.env.VITEST),
+    });
+    void this.browser.init(this.config.browser).catch((e: unknown) => {
+      console.error("[browser] setup failed:", e instanceof Error ? e.message : String(e));
+    });
     this.watchConfig();
 
     this.http = new HttpHandler(
@@ -839,6 +847,9 @@ export class Server {
         this.broadcastUI({ type: "default_account", account: null });
       }
       this.reapplyAccountEnv();
+      void this.browser.apply(this.config.browser).catch((e: unknown) => {
+        console.error("[browser] reload failed:", e instanceof Error ? e.message : String(e));
+      });
       this.quota.invalidate();
       this.refreshQuotaIfStale();
       this.broadcastUI({
@@ -1421,6 +1432,7 @@ systemctl --user restart agent-team-server
 
   close(): void {
     if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
+    this.browser.close();
     this.projects.close();
     fs.unwatchFile(path.join(this.baseDir, "config.toml"));
     for (const t of this.retryTimers.values()) clearTimeout(t);

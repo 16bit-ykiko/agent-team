@@ -188,6 +188,9 @@ effort = "high"
 
 [cursor]                     # the cursor/ models
 api_key = "..."              # a Cursor user or service account key, billed to its plan
+
+[browser]                    # optional: live Chrome via bundled chrome-devtools CLI (see docs/browser-control.md)
+# socket = "~/.cache/agent-team/cdp.sock"   # remote Linux <- SSH -R <- macOS (browser-bridge.mjs)
 ```
 
 A provider name must be a prefix of the model ids routed to it, so
@@ -257,6 +260,7 @@ service/src/     Node server
   workspace/     message list, event aggregation, persistence, search
   project/       project leads, worker sessions, objectives, the panel's MCP tools
   config/        config.toml, agent + model lists (presets.ts, hand-maintained)
+  browser/       bundled chrome-devtools CLI setup, skill sync, Unix-socket CDP proxy
   repo/          git status, PR lookups, directory completion
 webview/src/     React UI (Vite)
   state/         WebSocket client and client-side aggregation
@@ -264,8 +268,9 @@ webview/src/     React UI (Vite)
   panels/        the side panels: agents, files, background work
   project/       the objectives board and dependency graph
   sidebar/ workspace/ viewport/ dev/ fonts/
-scripts/         start script, deferred deploy, SDK capture + smoke tests, demo seed,
-                 font and file-icon import
+scripts/         start script, deferred deploy, Mac->Linux browser bridge, SDK capture +
+                 smoke tests, demo seed, font and file-icon import
+skills/          skills bundled for agent sessions (browser-control)
 .claude/         CLAUDE.md + skills: the rules and playbooks agents load when working here
 ```
 

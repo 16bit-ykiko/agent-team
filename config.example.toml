@@ -55,3 +55,30 @@ type = "local"
 # [providers.deepseek]
 # api_key = "your-api-key"
 # base_url = "https://api.deepseek.com/anthropic"
+
+# Browser control (optional): drives your live Chrome via the bundled
+# `chrome-devtools` CLI (writes ~/.config/cd4a/config.json with mode 0600,
+# adds node_modules/.bin to PATH, and links skills/browser-control for all
+# backends). Omit this section if you manage cd4a/config.json yourself.
+#
+# Home WSL2 (networkingMode=mirrored) -> Windows Chrome 144+:
+# Enable chrome://inspect/#remote-debugging in Chrome; an empty [browser]
+# auto-detects /mnt/c/Users/*/AppData/Local/Google/Chrome/User Data.
+# [browser]
+# user_data_dir = "/mnt/c/Users/<you>/AppData/Local/Google/Chrome/User Data"
+#
+# Company remote Linux <- SSH -R <- macOS Chrome (see docs/browser-control.md):
+# Option A (recommended on multi-user Linux): reverse-forward a 0600 Unix socket
+# with `node browser-bridge.mjs --ssh <host> --remote-socket ~/.cache/agent-team/cdp.sock`
+# [browser]
+# socket = "~/.cache/agent-team/cdp.sock"
+#
+# Option B (fallback when sshd disables streamlocal forwarding): loopback TCP + token
+# [browser]
+# ws_endpoint = "ws://127.0.0.1:19222/cdp"
+# token = "replace-with-a-random-secret"
+#
+# Optional tuning (defaults shown):
+# background_new_pages = true
+# redact_network_headers = true
+# idle_timeout = "30m"

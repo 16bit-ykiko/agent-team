@@ -169,3 +169,70 @@ describe("auth config", () => {
     expect(loadConfig(dir).auth).toBeNull();
   });
 });
+
+describe("browser config", () => {
+  it("defaults to null when absent and applies defaults for an empty [browser] section", () => {
+    expect(loadConfig(dir).browser).toBeNull();
+    const d = writeConfig(`[browser]\n`);
+    try {
+      expect(loadConfig(d).browser).toEqual({
+        background_new_pages: true,
+        redact_network_headers: true,
+      });
+    } finally {
+      fs.rmSync(d, { recursive: true, force: true });
+    }
+  });
+
+  it("parses socket, ws_endpoint + token, and user_data_dir modes", () => {
+    const sock = writeConfig(
+      `[browser]\nsocket = "~/.cache/agent-team/cdp.sock"\nbackground_new_pages = false\nidle_timeout = "30m"\n`,
+    );
+    const ws = writeConfig(
+      `[browser]\nws_endpoint = "ws://127.0.0.1:19222/cdp"\ntoken = "secret"\nredact_network_headers = false\n`,
+    );
+    const local = writeConfig(
+      `[browser]\nuser_data_dir = "/mnt/c/Users/test/AppData/Local/Google/Chrome/User Data"\n`,
+    );
+    try {
+      expect(loadConfig(sock).browser).toEqual({
+        socket: "~/.cache/agent-team/cdp.sock",
+        background_new_pages: false,
+        redact_network_headers: true,
+        idle_timeout: "30m",
+      });
+      expect(loadConfig(ws).browser).toEqual({
+        ws_endpoint: "ws://127.0.0.1:19222/cdp",
+        token: "secret",
+        background_new_pages: true,
+        redact_network_headers: false,
+      });
+      expect(loadConfig(local).browser).toEqual({
+        user_data_dir: "/mnt/c/Users/test/AppData/Local/Google/Chrome/User Data",
+        background_new_pages: true,
+        redact_network_headers: true,
+      });
+    } finally {
+      fs.rmSync(sock, { recursive: true, force: true });
+      fs.rmSync(ws, { recursive: true, force: true });
+      fs.rmSync(local, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects conflicting or invalid [browser] combinations", () => {
+    const cases = [
+      `[browser]\nsocket = "/tmp/a.sock"\nws_endpoint = "ws://127.0.0.1:19222/cdp"\n`,
+      `[browser]\nsocket = "/tmp/a.sock"\nuser_data_dir = "/tmp/chrome"\n`,
+      `[browser]\nws_endpoint = "http://127.0.0.1:19222"\n`,
+      `[browser]\ntoken = "orphan"\n`,
+    ];
+    for (const toml of cases) {
+      const d = writeConfig(toml);
+      try {
+        expect(() => loadConfig(d)).toThrow(/\[browser\]/);
+      } finally {
+        fs.rmSync(d, { recursive: true, force: true });
+      }
+    }
+  });
+});

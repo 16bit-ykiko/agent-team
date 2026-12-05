@@ -14,6 +14,7 @@
     "@cursor/sdk": "^1.2.0",
     "@iarna/toml": "^2.2.5",
     "@openai/codex": "0.153.4",
+    "chrome-devtools-mcp": "^1.15.0",
     "ws": "^8.20.0",
     "zod": "^4.6.5"
   },
