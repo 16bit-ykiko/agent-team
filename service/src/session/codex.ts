@@ -286,6 +286,7 @@ export class CodexSession extends EventEmitter {
         });
       }
     }
+    this.context = undefined;
     const res = await client.request<{ thread: CodexThread }>("thread/start", {
       ...this.threadParams(),
       ...(this.panelTools && {
@@ -938,11 +939,13 @@ export class CodexSession extends EventEmitter {
     this.usage.output_tokens += last.outputTokens;
     this.usage.cache_read_tokens += last.cachedInputTokens;
     this.usage.cache_creation_tokens += last.cacheWriteInputTokens;
-    if (usage.modelContextWindow) {
+    const tokens = last.totalTokens - last.reasoningOutputTokens;
+    if (usage.modelContextWindow && tokens > 0) {
       this.context = {
-        tokens: last.totalTokens - last.reasoningOutputTokens,
+        tokens,
         window: usage.modelContextWindow,
       };
+      this.emit("context", this.context);
     }
   }
 

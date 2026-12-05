@@ -1403,6 +1403,15 @@ systemctl --user restart agent-team-server
       onAgentActivity: (wsId, agentId, activity) => {
         this.broadcastUI({ type: "agent_activity", workspaceId: wsId, agentId, activity });
       },
+      onAgentContext: (wsId, agentId, context, messageId) => {
+        this.broadcastUI({
+          type: "agent_context",
+          workspaceId: wsId,
+          agentId,
+          context,
+          ...(messageId ? { messageId } : {}),
+        });
+      },
       onUnhandled: (wsId, agentId, msg) => {
         appendLog(this.baseDir, wsId, { timestamp: Date.now(), agentId, unhandled: msg });
       },

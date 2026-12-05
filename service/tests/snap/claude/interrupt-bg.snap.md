@@ -2,7 +2,7 @@
   text "🤖 **A** joined the team"
 ## 2 user done
   text "Do exactly these three things, in order, each as its own tool call, and do not poll or check on anything: 1. Run `sleep 300; echo bg-done` with the Bash tool with run_in_background set to true. 2. Sta…"
-## 3 agent done
+## 3 agent done ctx 19444/1000000
   text "*\\[interrupted\\]*"
   tool Bash "**Bash** ```bash sleep 300; echo bg-done ```" → "Command running in background with ID: bux1cy51x. Output is being written to: /t…" 34ms
   card shell/local_bash stopped 20657ms "```bash sleep 300; echo bg-done ```"

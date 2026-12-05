@@ -571,6 +571,8 @@ describe("codex app-server session", () => {
     expect(server.sent("turn/start")).toEqual([]);
     expect(server.sent("thread/compact/start")).toEqual([{ threadId: "thr_1" }]);
     server.startTurn("turn_c");
+    const live: Array<{ tokens: number; window: number }> = [];
+    session.on("context", (c: { tokens: number; window: number }) => live.push(c));
     server.item("started", { type: "contextCompaction", id: "k" });
     server.item("completed", { type: "contextCompaction", id: "k" });
     server.notify("thread/tokenUsage/updated", {
@@ -596,6 +598,7 @@ describe("codex app-server session", () => {
         modelContextWindow: 258400,
       },
     });
+    expect(live).toEqual([{ tokens: 4800, window: 258400 }]);
     server.completeTurn("completed", null, "turn_c");
     expect(events.map((e) => e.kind)).toEqual(["compact", "result"]);
     expect(events[1].context).toEqual({ tokens: 4800, window: 258400 });

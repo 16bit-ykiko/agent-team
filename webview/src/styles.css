@@ -1199,6 +1199,7 @@ button {
   height: 100%;
   background: var(--accent);
   border-radius: 2px;
+  transition: width 0.25s ease;
 }
 .ctx-warn {
   color: var(--warning);

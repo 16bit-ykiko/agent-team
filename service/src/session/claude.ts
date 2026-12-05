@@ -1,5 +1,5 @@
 import { EventEmitter } from "events";
-import { supportsAdaptiveThinking, type Backend } from "../config/presets";
+import { claudeContextWindow, supportsAdaptiveThinking, type Backend } from "../config/presets";
 import type { PanelToolset } from "../project/tools";
 import type {
   Query,
@@ -272,6 +272,10 @@ export class ClaudeSession extends EventEmitter {
   // Usage of the main loop's latest API call this turn: the context size is
   // this request's prompt, not the turn total (which sums every call).
   private lastCallUsage: Record<string, number> | null = null;
+  // Authoritative context windows learned from result.modelUsage, keyed by
+  // model id so deferred or back-and-forth switches never mix windows.
+  private contextWindows = new Map<string, number>();
+  private initModel: string | undefined;
 
   private queryInstance: Query | null = null;
   private inputController: InputController | null = null;
@@ -768,6 +772,8 @@ export class ClaudeSession extends EventEmitter {
     this.queryInstance = null;
     this.inputController = null;
     this.abortController = null;
+    this.launched = null;
+    this.initModel = undefined;
     this.iterating = false;
     this.processing = false;
     this.restartPending = false;
@@ -965,7 +971,8 @@ export class ClaudeSession extends EventEmitter {
           this.setProcessing();
           this.retried();
           const usage = msg.message?.usage as unknown as Record<string, number> | undefined;
-          if (usage?.input_tokens != null) this.lastCallUsage = usage;
+          const model = (msg.message as unknown as { model?: string } | undefined)?.model;
+          this.noteCallUsage(usage, model);
         }
         this.handleAssistantMessage(msg);
         break;
@@ -1030,6 +1037,7 @@ export class ClaudeSession extends EventEmitter {
       case "conversation_reset": {
         const r = msg as unknown as Record<string, unknown>;
         if (r.new_conversation_id) this.sessionId = r.new_conversation_id as string;
+        this.lastCallUsage = null;
         this.emit("event", {
           kind: "notice",
           level: "notice",
@@ -1065,6 +1073,9 @@ export class ClaudeSession extends EventEmitter {
           break;
         }
         if (this.handleSystemBanner(sys)) break;
+        if (sys.subtype === "init" && typeof sys.model === "string") {
+          this.initModel = sys.model;
+        }
         if (sys.subtype === "init" && "effort" in sys) {
           this.effectiveEffort = (sys.effort as string | null) ?? null;
         }
@@ -1599,6 +1610,10 @@ export class ClaudeSession extends EventEmitter {
 
     if (eventType === "message_start") {
       this.thinkingInCall = false;
+      const m = (
+        event as unknown as { message?: { model?: string; usage?: Record<string, number> } }
+      ).message;
+      this.noteCallUsage(m?.usage, m?.model);
     } else if (eventType === "content_block_start") {
       const block = (event as unknown as Record<string, unknown>).content_block as
         Record<string, unknown> | undefined;
@@ -1755,6 +1770,24 @@ export class ClaudeSession extends EventEmitter {
     });
   }
 
+  // Record a main-loop API call's prompt usage and surface live context growth
+  // mid-turn whenever the running process's model window is known.
+  private noteCallUsage(usage: Record<string, number> | undefined, model?: string): void {
+    if (usage?.input_tokens == null) return;
+    this.lastCallUsage = usage;
+    const tokens =
+      (usage.input_tokens ?? 0) +
+      (usage.cache_read_input_tokens ?? 0) +
+      (usage.cache_creation_input_tokens ?? 0);
+    const activeModel = (this.launched ?? this.config).model ?? model ?? this.initModel;
+    const window =
+      (activeModel ? this.contextWindows.get(activeModel) : undefined) ??
+      claudeContextWindow(activeModel);
+    if (tokens > 0 && window) {
+      this.emit("context", { tokens, window });
+    }
+  }
+
   // Context occupancy after this turn: what the last request carried (fresh
   // input + cached prefix + newly cached) against the model's window from
   // modelUsage. Never derive this from the result's usage: that is the sum
@@ -1771,13 +1804,14 @@ export class ClaudeSession extends EventEmitter {
     const entries = Object.entries(
       (modelUsage as Record<string, { contextWindow?: number }>) ?? {},
     );
-    const model = this.config.model ?? "";
+    const model = (this.launched ?? this.config).model ?? this.initModel ?? "";
     const own =
       entries.find(([k]) => k === model) ??
       entries.find(([k]) => k === model.replace(/\[1m\]$/, "")) ??
       entries.find(([, v]) => !!v?.contextWindow);
-    const window = own?.[1]?.contextWindow;
+    const window = own?.[1]?.contextWindow ?? (model ? this.contextWindows.get(model) : undefined);
     if (!window) return undefined;
+    if (model) this.contextWindows.set(model, window);
     return { tokens, window };
   }
 

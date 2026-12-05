@@ -408,6 +408,7 @@ export class AgySession extends EventEmitter {
         }
       }
       if (!this.sessionId) {
+        this.context = undefined;
         res = await client.request<SessionResponse>("session/new", params);
         if (!res.sessionId) throw new Error("agy started no session");
         if (client !== this.client) throw new Error("agy was replaced while starting.");
@@ -1023,8 +1024,11 @@ export class AgySession extends EventEmitter {
     if (u.sessionUpdate === "usage_update") {
       // Each model call ends with one, of the context it left; a load's
       // repeats the last.
-      const callEnd = !!u.used && u.used !== this.context?.tokens;
+      const prev = this.context;
+      const callEnd = !!u.used && u.used !== prev?.tokens;
+      const changed = !!u.used && !!u.size && (u.used !== prev?.tokens || u.size !== prev?.window);
       if (u.used && u.size) this.context = { tokens: u.used, window: u.size };
+      if (changed && !this.replay && this.context) this.emit("context", this.context);
       if (this.prompting && !this.replay && callEnd) this.callEnded();
       return;
     }

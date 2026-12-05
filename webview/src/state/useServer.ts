@@ -832,6 +832,28 @@ export function useServer() {
           break;
         }
 
+        case "agent_context": {
+          const wsId = msg.workspaceId as string;
+          const agentId = msg.agentId as string;
+          const context = msg.context as ContextUsage;
+          const messageId = msg.messageId as string | undefined;
+          setWorkspaces((prev) =>
+            prev.map((w) => {
+              if (w.id !== wsId) return w;
+              return {
+                ...w,
+                agents: w.agents.map((a) => (a.id === agentId ? { ...a, context } : a)),
+                ...(messageId
+                  ? {
+                      messages: w.messages.map((m) => (m.id === messageId ? { ...m, context } : m)),
+                    }
+                  : {}),
+              };
+            }),
+          );
+          break;
+        }
+
         case "workspace_archived": {
           const wsId = msg.workspaceId as string;
           const archivedAt = msg.archivedAt as number;

@@ -200,8 +200,10 @@ export interface AgentEntry {
   // Transient "doing X right now" label from the session (see setActivity).
   activity?: string | null;
   runState?: RunState;
-  // Context at the end of the last turn; undefined until looked up.
+  // Context at the end of the last turn (or latest live step); undefined until looked up.
   lastContext?: ContextUsage | null;
+  // Live context emitted before the turn's first visible chunk created currentMsg.
+  turnContext?: ContextUsage;
   // The message the agent got last, and the last one from another session
   // (the same record while nothing came after it).
   input?: TurnInput;
@@ -240,6 +242,12 @@ export interface WorkspaceCallbacks {
     info: { rateLimitType?: string; resetsAt?: number },
   ) => void;
   onAgentActivity?: (wsId: string, agentId: string, activity: string | null) => void;
+  onAgentContext?: (
+    wsId: string,
+    agentId: string,
+    context: ContextUsage,
+    messageId?: string,
+  ) => void;
   onAgentState?: (wsId: string, agentId: string, state: RunState) => void;
   // Agent attributes changed: persistent ones (effort level...) or, when
   // `transient`, runtime-only ones (background tasks) that need no save.
@@ -596,6 +604,10 @@ export class Workspace {
       // one is still waiting for its retry.
       if (!entry.retryPending) entry.lastPrompt = undefined;
       entry.currentMsg = this.makeAgentMsg(entry.info.id);
+      if (entry.turnContext) {
+        entry.currentMsg.context = entry.turnContext;
+        entry.turnContext = undefined;
+      }
       entry.input?.replies.push(entry.currentMsg.id);
       this.pushMessage(entry.currentMsg);
     }
@@ -777,15 +789,20 @@ export class Workspace {
           if (entry.currentMsg.events?.some((e) => e.kind === "retry")) {
             entry.currentMsg.events = entry.currentMsg.events.filter((e) => e.kind !== "retry");
           }
+          const finalContext = event.context ?? entry.currentMsg.context;
           if (event.context) {
+            const changed =
+              !entry.lastContext ||
+              entry.lastContext.tokens !== event.context.tokens ||
+              entry.lastContext.window !== event.context.window;
             entry.currentMsg.context = event.context;
             entry.lastContext = event.context;
-            this.cb?.onAgentUpdated?.(this.id, this.agentInfo(entry), true);
+            if (changed) this.cb?.onAgentUpdated?.(this.id, this.agentInfo(entry), true);
           }
           if (event.effort) entry.currentMsg.effort = event.effort;
           if (event.thinking) entry.currentMsg.thinking = event.thinking;
           const patch = {
-            ...(event.context && { context: event.context }),
+            ...(finalContext && { context: finalContext }),
             ...(event.effort && { effort: event.effort }),
             ...(event.thinking && { thinking: event.thinking }),
           };
@@ -805,6 +822,7 @@ export class Workspace {
           }
         }
         entry.currentMsg = null;
+        entry.turnContext = undefined;
         this.cb?.onAgentIdle?.(this.id, agentId);
         setTimeout(() => this.afterTurn(agentId), 0);
       } else if (event.kind === "error") {
@@ -817,8 +835,15 @@ export class Workspace {
         event.contentOffset = msg.content.length;
         msg.events!.push(event);
         this.streamed(msg, event);
-        this.finished(msg.id, "error", msg.content, msg.events);
+        this.finished(
+          msg.id,
+          "error",
+          msg.content,
+          msg.events,
+          msg.context ? { context: msg.context } : undefined,
+        );
         entry.currentMsg = null;
+        entry.turnContext = undefined;
         this.cb?.onAgentIdle?.(this.id, agentId);
         setTimeout(() => this.afterTurn(agentId), 0);
       } else if (event.kind === "subagent_progress" || event.kind === "subagent_done") {
@@ -939,6 +964,27 @@ export class Workspace {
       const entry = this.agents.get(agentId);
       if (entry) entry.activity = activity;
       this.cb?.onAgentActivity?.(this.id, agentId, activity);
+    });
+    session.on("context", (context: ContextUsage) => {
+      const entry = this.agents.get(agentId);
+      if (!entry) return;
+      const msg = entry.currentMsg;
+      if (!msg && entry.session.isRunning) {
+        entry.turnContext = context;
+      }
+      const prev = entry.lastContext;
+      const agentChanged =
+        !prev || prev.tokens !== context.tokens || prev.window !== context.window;
+      const msgChanged =
+        msg != null &&
+        (msg.context?.tokens !== context.tokens || msg.context?.window !== context.window);
+      if (!agentChanged && !msgChanged) return;
+      entry.lastContext = context;
+      if (msg) {
+        msg.context = context;
+        this.changed.add(msg.id);
+      }
+      this.cb?.onAgentContext?.(this.id, agentId, context, msg?.id);
     });
     session.on("unhandled", (msg: unknown) => {
       this.cb?.onUnhandled?.(this.id, agentId, msg);
@@ -1663,9 +1709,16 @@ export class Workspace {
     if (entry.currentMsg && entry.currentMsg.status === "streaming") {
       entry.currentMsg.content = withInterrupted(entry.currentMsg.content);
       entry.currentMsg.status = "done";
-      this.finished(entry.currentMsg.id, "done", entry.currentMsg.content, entry.currentMsg.events);
+      this.finished(
+        entry.currentMsg.id,
+        "done",
+        entry.currentMsg.content,
+        entry.currentMsg.events,
+        entry.currentMsg.context ? { context: entry.currentMsg.context } : undefined,
+      );
     }
     entry.currentMsg = null;
+    entry.turnContext = undefined;
     this.settleStale(entry);
     this.cb?.onAgentIdle?.(this.id, entry.info.id);
     setTimeout(() => this.dequeueNext(entry.info.id), 0);
@@ -1679,7 +1732,10 @@ export class Workspace {
     this.dropRetry(entry);
     entry.session.abort();
     entry.session.sessionId = null;
+    const hadContext = this.lastContext(entry) !== null;
     entry.lastContext = null;
+    entry.turnContext = undefined;
+    if (hadContext) this.cb?.onAgentUpdated?.(this.id, this.agentInfo(entry), true);
     entry.session.usage = {
       input_tokens: 0,
       output_tokens: 0,

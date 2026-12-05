@@ -89,6 +89,14 @@ async function replayBroadcast(name: string) {
         events: events ? clone(stripEventsInnerEvents(events)) : undefined,
         ...clone(patch ?? {}),
       }),
+    onAgentContext: (_ws, agentId, context, messageId) =>
+      frames.push({
+        type: "agent_context",
+        t: now,
+        agentId,
+        context: clone(context),
+        ...(messageId ? { messageId } : {}),
+      }),
   };
   const host = new LocalHost("local", "Local");
   const registry = new HostRegistry();
@@ -190,6 +198,13 @@ function clientFold(frames: Frame[], mode: "each" | "hidden") {
     } else if (f.type === "stream_event") {
       pending.push({ wsId: "ws", messageId: f.messageId as string, event: f.event as never });
       if (mode === "each") flushPending(f.t, (f.event as StreamEvent).kind);
+    } else if (f.type === "agent_context") {
+      const msgId = f.messageId as string | undefined;
+      if (msgId) {
+        msgs = msgs.map((m) =>
+          m.id === msgId ? { ...m, context: f.context as ClientMessage["context"] } : m,
+        );
+      }
     } else if (f.type === "message_done") {
       flushPending(f.t, "flush-before-done");
       msgs = msgs.map((m) => {
@@ -251,6 +266,7 @@ describe("broadcast parity", () => {
           const cm = msgs[i];
           expect(cm.status, `status ${i}`).toBe(sm.status);
           expect(cm.content, `content ${i}`).toBe(sm.content);
+          expect(cm.context, `context ${i}`).toEqual(sm.context);
           expect(cm.thinking, `thinking ${i}`).toEqual(sm.thinking);
           expect(norm(cm.events ?? []), `events ${i}`).toEqual(norm(sm.events ?? []));
         });

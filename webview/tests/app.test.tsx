@@ -896,6 +896,42 @@ describe("read state shared by every device", () => {
     expect(row("w2").querySelector(".task-status")!.className).not.toContain("done");
   });
 
+  it("grows message and agent context occupancy live on agent_context frames", () => {
+    const sock = boot([settled(1), live]);
+    expect(document.querySelector("#msg-live .ctx-chip")).toBeNull();
+
+    sock.receive({
+      type: "agent_context",
+      workspaceId: "w1",
+      agentId: "a1",
+      messageId: "live",
+      context: { tokens: 120_000, window: 1_000_000 },
+    });
+    expect(document.querySelector("#msg-live .ctx-chip")!.textContent).toContain(
+      "ctx 120k / 1M · 12%",
+    );
+
+    // Subsequent stream deltas preserve the live context; the next step grows it.
+    sock.receive(delta(" more"));
+    frame();
+    sock.receive({
+      type: "agent_context",
+      workspaceId: "w1",
+      agentId: "a1",
+      messageId: "live",
+      context: { tokens: 250_000, window: 1_000_000 },
+    });
+    expect(document.querySelector("#msg-live .ctx-chip")!.textContent).toContain(
+      "ctx 250k / 1M · 25%",
+    );
+
+    // AgentPopover reflects the same live context figure immediately.
+    fireEvent.click(document.querySelector(".agents-chip")!);
+    expect(document.querySelector(".agent-popover .ctx-chip")!.textContent).toContain(
+      "ctx 250k / 1M · 25%",
+    );
+  });
+
   it("reads nothing after reloading itself for a new build until someone touches the page", () => {
     sessionStorage.setItem(AUTO_RELOAD, "1");
     const sock = boot([settled(1)]);

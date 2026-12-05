@@ -3,6 +3,7 @@ import {
   MODEL_OPTIONS,
   agyModelId,
   backendForModel,
+  claudeContextWindow,
   codexContextWindow,
   codexFastTier,
   codexModelId,
@@ -33,6 +34,11 @@ describe("codex model presets", () => {
     expect(codexContextWindow("gpt-6-astra[1m]")).toBe(872_000);
     expect(codexContextWindow("gpt-6-astra")).toBeNull();
     expect(codexContextWindow("claude-opus-5[1m]")).toBeNull();
+    expect(claudeContextWindow("claude-opus-5-5")).toBe(1_000_000);
+    expect(claudeContextWindow("claude-opus-4-6")).toBe(200_000);
+    expect(claudeContextWindow("claude-opus-4-6[1m]")).toBe(1_000_000);
+    expect(claudeContextWindow("claude-unknown")).toBeNull();
+    expect(claudeContextWindow(undefined)).toBeNull();
   });
 
   it("knows which models can run fast and which tier codex needs", () => {

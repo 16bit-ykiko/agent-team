@@ -613,6 +613,66 @@ describe("per-message effort and context", () => {
     expect(restored.getInfo(false).agents[0].context).toEqual({ tokens: 42000, window: 200000 });
     expect(patches).toEqual([{ context: { tokens: 42000, window: 200000 } }]);
   });
+
+  it("updates agent and streaming message context live at every step", async () => {
+    const host = new FakeHost();
+    const registry = new HostRegistry();
+    registry.register(host);
+    const liveUpdates: Array<{
+      agentId: string;
+      context: { tokens: number; window: number };
+      messageId?: string;
+    }> = [];
+    const created: Array<{ id: string; context?: { tokens: number; window: number } }> = [];
+    const cb: WorkspaceCallbacks = {
+      onNewMessage: (_ws, msg) => {
+        if (msg.kind === "agent") created.push({ id: msg.id, context: msg.context });
+      },
+      onStreamEvent: () => {},
+      onMessageDone: () => {},
+      onAgentContext: (_ws, agentId, context, messageId) =>
+        liveUpdates.push({ agentId, context, messageId }),
+    };
+    const ws = new Workspace("ws-1", "test", "proj", "local", "/tmp", registry, cb);
+    const agent = ws.addAgent("A", "claude-opus-5-5", "🤖", "#888", {});
+    await ws.sendMessage("go");
+    const session = host.lastSession!;
+    const msgId = created[0].id;
+
+    // Call 1 updates the streaming message and agent immediately; duplicates are ignored.
+    session.emit("context", { tokens: 20_000, window: 1_000_000 });
+    session.emit("context", { tokens: 20_000, window: 1_000_000 });
+    session.emit("event", { kind: "text_delta", content: "step 1" });
+    // Call 2 grows context mid-turn.
+    session.emit("context", { tokens: 35_000, window: 1_000_000 });
+    expect(liveUpdates).toEqual([
+      { agentId: agent.id, context: { tokens: 20_000, window: 1_000_000 }, messageId: msgId },
+      { agentId: agent.id, context: { tokens: 35_000, window: 1_000_000 }, messageId: msgId },
+    ]);
+    const streaming = ws.messages.find((m) => m.id === msgId)!;
+    expect(streaming.context).toEqual({ tokens: 35_000, window: 1_000_000 });
+    expect(ws.agentInfo(ws.agents.get(agent.id)!).context).toEqual({
+      tokens: 35_000,
+      window: 1_000_000,
+    });
+
+    // An interrupted turn keeps the last live context figure.
+    session.emit("event", { kind: "result", content: "", interrupted: true });
+    expect(streaming.context).toEqual({ tokens: 35_000, window: 1_000_000 });
+
+    // A CLI-initiated turn whose first context arrives before any chunk stashes
+    // it and stamps the new message once it opens.
+    session.isRunning = true;
+    session.emit("context", { tokens: 40_000, window: 1_000_000 });
+    expect(liveUpdates.at(-1)).toEqual({
+      agentId: agent.id,
+      context: { tokens: 40_000, window: 1_000_000 },
+      messageId: undefined,
+    });
+    session.emit("event", { kind: "text_delta", content: "wake reply" });
+    expect(created).toHaveLength(2);
+    expect(created[1].context).toEqual({ tokens: 40_000, window: 1_000_000 });
+  });
 });
 
 describe("agent run state on the wire", () => {

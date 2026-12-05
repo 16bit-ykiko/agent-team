@@ -462,20 +462,28 @@ describe("AgySession", () => {
     });
   });
 
-  it("puts agy's last usage_update on a turn's result as the context", async () => {
+  it("puts agy's last usage_update on a turn's result and emits each step live", async () => {
     const { s, events } = session();
+    const live: Array<{ tokens: number; window: number }> = [];
+    s.on("context", (c: { tokens: number; window: number }) => live.push(c));
     void s.send("one");
     await flush();
     fake.update({ sessionUpdate: "usage_update", used: 0, size: 1048576 });
     fake.update({ sessionUpdate: "usage_update", used: 9079, size: 1048576 });
+    fake.update({ sessionUpdate: "usage_update", used: 9079, size: 1048576 });
+    fake.update({ sessionUpdate: "usage_update", used: 11414, size: 1048576 });
+    expect(live).toEqual([
+      { tokens: 9079, window: 1048576 },
+      { tokens: 11414, window: 1048576 },
+    ]);
     fake.turn([agent("ok")]);
     await flush();
     expect(events.find((e) => e.kind === "result")?.context).toEqual({
-      tokens: 9079,
+      tokens: 11414,
       window: 1048576,
     });
     // The prompt's usage sums the turn's model calls: no context figure.
-    expect(await s.getContextUsage()).toMatchObject({ totalTokens: 9079, maxTokens: 1048576 });
+    expect(await s.getContextUsage()).toMatchObject({ totalTokens: 11414, maxTokens: 1048576 });
   });
 
   it("gives a main call the latest like answer, a subagent's card the one before", async () => {

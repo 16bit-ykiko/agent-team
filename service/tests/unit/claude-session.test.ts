@@ -952,6 +952,101 @@ describe("context usage and wake-ups", () => {
     expect(events[0].context).toBeUndefined();
   });
 
+  it("emits live context after each main-loop call and ignores subagent calls", () => {
+    const session = new ClaudeSession({ cwd: "/tmp", model: "claude-opus-5-5" });
+    const contexts: Array<{ tokens: number; window: number }> = [];
+    session.on("context", (c: { tokens: number; window: number }) => contexts.push(c));
+    const dispatch = (m: unknown) =>
+      (session as unknown as { handleSDKMessage(m: unknown): void }).handleSDKMessage(m);
+
+    // Step 1 starts: message_start emits live context immediately.
+    dispatch({
+      type: "stream_event",
+      parent_tool_use_id: null,
+      event: {
+        type: "message_start",
+        message: {
+          model: "claude-opus-5-5",
+          usage: {
+            input_tokens: 100,
+            cache_read_input_tokens: 20_000,
+            cache_creation_input_tokens: 4_900,
+          },
+        },
+      },
+    });
+    // Subagent calls must not overwrite the main loop's context.
+    dispatch({
+      type: "stream_event",
+      parent_tool_use_id: "toolu_sub",
+      event: {
+        type: "message_start",
+        message: { usage: { input_tokens: 999_999 } },
+      },
+    });
+    // Step 2 starts: context grew after tool result.
+    dispatch({
+      type: "stream_event",
+      parent_tool_use_id: null,
+      event: {
+        type: "message_start",
+        message: {
+          model: "claude-opus-5-5",
+          usage: {
+            input_tokens: 200,
+            cache_read_input_tokens: 25_000,
+            cache_creation_input_tokens: 1_800,
+          },
+        },
+      },
+    });
+    expect(contexts).toEqual([
+      { tokens: 25_000, window: 1_000_000 },
+      { tokens: 27_000, window: 1_000_000 },
+    ]);
+  });
+
+  it("learns contextWindow from modelUsage for models outside presets on later turns", () => {
+    const session = new ClaudeSession({ cwd: "/tmp", model: "claude-sonnet-5" });
+    const contexts: Array<{ tokens: number; window: number }> = [];
+    session.on("context", (c: { tokens: number; window: number }) => contexts.push(c));
+    const dispatch = (m: unknown) =>
+      (session as unknown as { handleSDKMessage(m: unknown): void }).handleSDKMessage(m);
+
+    dispatch({
+      type: "assistant",
+      parent_tool_use_id: null,
+      message: { role: "assistant", content: [], usage: { input_tokens: 12_000 } },
+    });
+    expect(contexts).toEqual([]);
+    dispatch({
+      type: "result",
+      subtype: "success",
+      result: "ok",
+      session_id: "s",
+      modelUsage: { "claude-sonnet-5": { contextWindow: 1_000_000 } },
+    });
+    // Turn 2 streams live using the cached window.
+    dispatch({
+      type: "stream_event",
+      parent_tool_use_id: null,
+      event: {
+        type: "message_start",
+        message: { usage: { input_tokens: 15_500 } },
+      },
+    });
+    expect(contexts).toEqual([{ tokens: 15_500, window: 1_000_000 }]);
+
+    // Switching models clears the cached window.
+    session.setModel("claude-unknown-future", undefined, false);
+    dispatch({
+      type: "stream_event",
+      parent_tool_use_id: null,
+      event: { type: "message_start", message: { usage: { input_tokens: 18_000 } } },
+    });
+    expect(contexts).toHaveLength(1);
+  });
+
   it("renders a CLI-originated user turn (wake-up) as a wakeup notice, not our own echo", () => {
     const session = new ClaudeSession({ cwd: "/tmp" });
     const events: StreamEvent[] = [];
@@ -2479,6 +2574,59 @@ describe("switching models", () => {
     expect(session.nextTurnOptions).toMatchObject({ model: "claude-fable-5-1", effort: "high" });
     const opts = inner.buildOptions({ query: () => null });
     expect(opts).toMatchObject({ model: "claude-fable-5-1", resume: "sess-1", effort: "high" });
+  });
+
+  it("keeps the running model's context window during a deferred switch, then uses the new model's", () => {
+    const session = new ClaudeSession({ cwd: "/tmp", model: "claude-opus-5-5", effort: "xhigh" });
+    const contexts: Array<{ tokens: number; window: number }> = [];
+    session.on("context", (c: { tokens: number; window: number }) => contexts.push(c));
+    const inner = session as unknown as {
+      queryInstance: unknown;
+      launched: { model?: string; effort?: string; fast?: boolean } | null;
+      processing: boolean;
+      runState: string;
+      handleSDKMessage(m: unknown): void;
+      closeQuery(): void;
+    };
+    inner.queryInstance = { close: vi.fn(), interrupt: () => Promise.resolve() };
+    inner.launched = { model: "claude-opus-5-5", effort: "xhigh" };
+    inner.processing = true;
+    inner.runState = "working";
+
+    // Switch to 200K Opus 4.6 while the 1M Opus 5.5 process is still running.
+    session.setModel("claude-opus-4-6", "high", false);
+    inner.handleSDKMessage({
+      type: "stream_event",
+      parent_tool_use_id: null,
+      event: {
+        type: "message_start",
+        message: { model: "claude-opus-5-5", usage: { input_tokens: 150_000 } },
+      },
+    });
+    inner.handleSDKMessage({
+      type: "result",
+      subtype: "success",
+      result: "done",
+      session_id: "s",
+      modelUsage: { "claude-opus-5-5": { contextWindow: 1_000_000 } },
+    });
+
+    // Old process is replaced for the next turn on Opus 4.6.
+    inner.closeQuery();
+    inner.launched = { model: "claude-opus-4-6", effort: "high" };
+    inner.handleSDKMessage({
+      type: "stream_event",
+      parent_tool_use_id: null,
+      event: {
+        type: "message_start",
+        message: { model: "claude-opus-4-6", usage: { input_tokens: 160_000 } },
+      },
+    });
+
+    expect(contexts).toEqual([
+      { tokens: 150_000, window: 1_000_000 },
+      { tokens: 160_000, window: 200_000 },
+    ]);
   });
 });
 

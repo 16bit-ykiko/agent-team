@@ -42,6 +42,10 @@ const EFFORT_FIVE = ["low", "medium", "high", "xhigh", "max"];
 const CODEX_EFFORT = ["low", "medium", "high", "xhigh"];
 const CODEX_EFFORT_MAX = [...CODEX_EFFORT, "max"];
 const CODEX_EFFORT_ULTRA = [...CODEX_EFFORT_MAX, "ultra"];
+// Claude context windows: Opus 5.5 and the Fables come only with 1M; older
+// plain ids default to 200K unless suffixed with [1m].
+const CLAUDE_CONTEXT_200K = 200_000;
+const CLAUDE_CONTEXT_1M = 1_000_000;
 // Codex context windows (~/.codex/models_cache.json): the default 272K, and
 // the 872K "max" window the 1M-class models accept (1M minus output reserve).
 const CODEX_CONTEXT = 272_000;
@@ -66,18 +70,21 @@ export const MODEL_OPTIONS: ModelOption[] = [
     backend: "claude",
     effort: "xhigh",
     effortLevels: EFFORT_FIVE,
+    contextWindow: CLAUDE_CONTEXT_1M,
   },
   {
     id: "claude-fable-5-2",
     label: "Claude Fable 5.2",
     backend: "claude",
     effortLevels: EFFORT_FIVE,
+    contextWindow: CLAUDE_CONTEXT_1M,
   },
   {
     id: "claude-fable-5",
     label: "Claude Fable 5",
     backend: "claude",
     effortLevels: EFFORT_FIVE,
+    contextWindow: CLAUDE_CONTEXT_1M,
   },
   {
     id: "claude-opus-5[1m]",
@@ -85,6 +92,7 @@ export const MODEL_OPTIONS: ModelOption[] = [
     backend: "claude",
     effort: "xhigh",
     effortLevels: EFFORT_FIVE,
+    contextWindow: CLAUDE_CONTEXT_1M,
   },
   {
     id: "claude-opus-4-8[1m]",
@@ -92,6 +100,7 @@ export const MODEL_OPTIONS: ModelOption[] = [
     backend: "claude",
     effort: "xhigh",
     effortLevels: EFFORT_FIVE,
+    contextWindow: CLAUDE_CONTEXT_1M,
   },
   { id: "deepseek-v4-pro", label: "DeepSeek V4 Pro", backend: "claude", effortLevels: [] },
   { id: "deepseek-v4-flash", label: "DeepSeek V4 Flash", backend: "claude", effortLevels: [] },
@@ -286,18 +295,21 @@ export const LEGACY_MODELS: ModelOption[] = [
     backend: "claude",
     effort: "xhigh",
     effortLevels: EFFORT_FIVE,
+    contextWindow: CLAUDE_CONTEXT_1M,
   },
   {
     id: "claude-fable-5-1[1m]",
     label: "Claude Fable 5.1",
     backend: "claude",
     effortLevels: EFFORT_FIVE,
+    contextWindow: CLAUDE_CONTEXT_1M,
   },
   {
     id: "claude-fable-5-1",
     label: "Claude Fable 5.1",
     backend: "claude",
     effortLevels: EFFORT_FIVE,
+    contextWindow: CLAUDE_CONTEXT_1M,
   },
   {
     id: "claude-opus-4-6",
@@ -305,18 +317,21 @@ export const LEGACY_MODELS: ModelOption[] = [
     backend: "claude",
     effort: "high",
     effortLevels: EFFORT_FOUR,
+    contextWindow: CLAUDE_CONTEXT_200K,
   },
   {
     id: "claude-sonnet-4-6",
     label: "Claude Sonnet 4.6",
     backend: "claude",
     effortLevels: EFFORT_FOUR,
+    contextWindow: CLAUDE_CONTEXT_200K,
   },
   {
     id: "claude-haiku-4-5-20251001",
     label: "Claude Haiku 4.5",
     backend: "claude",
     effortLevels: [],
+    contextWindow: CLAUDE_CONTEXT_200K,
   },
   {
     id: "claude-opus-5",
@@ -324,6 +339,7 @@ export const LEGACY_MODELS: ModelOption[] = [
     backend: "claude",
     effort: "xhigh",
     effortLevels: EFFORT_FIVE,
+    contextWindow: CLAUDE_CONTEXT_200K,
   },
 ];
 
@@ -384,6 +400,18 @@ export function codexContextWindow(modelId: string): number | null {
   if (opt?.backend !== "codex" || !opt.contextWindow) return null;
   // Only the 1M variants need an override; the plain ids use the CLI default.
   return /\[1m\]$/.test(modelId) ? opt.contextWindow : null;
+}
+
+// Known input context window for a Claude model before a turn's result
+// reports modelUsage.contextWindow authoritatively.
+export function claudeContextWindow(modelId: string | undefined): number | null {
+  if (!modelId) return null;
+  if (/\[1m\]$/.test(modelId)) return CLAUDE_CONTEXT_1M;
+  for (const list of [MODEL_OPTIONS, LEGACY_MODELS]) {
+    const exact = list.find((m) => m.id === modelId);
+    if (exact?.backend === "claude" && exact.contextWindow) return exact.contextWindow;
+  }
+  return null;
 }
 
 // Fast mode: Claude runs it via the SDK's fastMode option (models that lack
