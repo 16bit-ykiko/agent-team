@@ -20,7 +20,15 @@ A "busy agent" seen in the UI while you are working is usually you. Never conclu
 
 ## Redeploy
 
-Only when the user asked for a restart in this turn. Finish all edits, run `npm run check && npm test` first, then:
+Only when the user asked for a restart in this turn. Finish all edits, run `npm run check && npm test` first, then schedule `scripts/deploy-deferred.sh` outside the current command runner and server cgroup. Prefer `systemd-run --user` when available (`agy`'s command runner reaps backgrounded `setsid nohup ... &` children when the call exits):
+
+```bash
+systemd-run --user --collect --unit="agent-team-deploy-$(date +%s)" \
+  --setenv="PATH=$PATH" --working-directory="$PWD" \
+  /bin/bash scripts/deploy-deferred.sh 8
+```
+
+Where there is no systemd user bus, fall back to:
 
 ```bash
 setsid nohup scripts/deploy-deferred.sh 10 >/dev/null 2>&1 < /dev/null &
