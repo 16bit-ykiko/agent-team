@@ -119,7 +119,8 @@ interface Call {
 // call's, its process here (none in a replay), its end told to agy.
 interface PanelTask {
   command: string;
-  callId: string;
+  // agy's call, the card's; none for a subagent's (agy/subagent-run).
+  callId: string | null;
   startedAt: number;
   log: string;
   shell: ShellTask | null;
@@ -598,9 +599,9 @@ export class AgySession extends EventEmitter {
         this.endTurn({ kind: "result", content: "", interrupted: true });
         return;
       }
-      // A panel answer no call of agy's took by now (a subagent's, in a
-      // conversation of its own) is no later call's.
-      this.answers = [];
+      // A panel answer no call of agy's took by now is no later call's,
+      // unless a subagent's card may still take it.
+      if (!this.runningChildren) this.answers = [];
       // A slash command must lead its prompt: the ends wait for the next.
       notes = message.startsWith("/") ? [] : this.notes.splice(0);
       const told = notes.map((n) => endedText(n.id, n.command, n.end)).join("\n\n");
@@ -1168,7 +1169,12 @@ export class AgySession extends EventEmitter {
     call.done = true;
     const child = this.children.get(u.toolCallId);
     if (child && !child.done && u.status === "failed") this.endChild(u.toolCallId, child, "failed");
-    const at = call.key ? this.answers.findIndex((a) => a.key === call.key) : -1;
+    // The latest: agy's update follows its call's answer, while a
+    // subagent's like call waits for its card's load.
+    let at = -1;
+    for (let i = this.answers.length - 1; call.key && i >= 0 && at < 0; i--) {
+      if (this.answers[i].key === call.key) at = i;
+    }
     const answer = at >= 0 ? this.answers.splice(at, 1)[0] : undefined;
     // Stop fails the running call, its output empty (agy/interrupt).
     const stopped = this.interruptRequested && u.status === "failed";
@@ -1247,10 +1253,11 @@ export class AgySession extends EventEmitter {
     }
   }
 
-  // The turn's open calls end with it; a panel answer for one of them is no
-  // later call's.
+  // The turn's open calls end with it. Stopped, a panel answer for one of
+  // them is no later call's; at agy's answer, one may be a subagent's call's,
+  // for its card.
   private closeOpen(content: string, isError = true): void {
-    this.answers = [];
+    if (isError) this.answers = [];
     for (const [id, call] of this.calls) {
       if (call.done || call.background || call.timer?.set) continue;
       call.done = true;
@@ -1398,8 +1405,19 @@ export class AgySession extends EventEmitter {
       }
       if (!call.done && finished(u)) {
         call.done = true;
+        // A panel call's result is the panel's answer (agy/subagent-run).
+        const panel = /^mcp_panel_(.+)$/.exec(u.name ?? "");
+        const key = panel && callKey(panel[1], u.args ?? u.rawInput);
+        const at = key ? this.answers.findIndex((a) => a.key === key) : -1;
+        const answer = at >= 0 ? this.answers.splice(at, 1)[0] : undefined;
         this.emitInner(taskId, {
-          ...toolResult(u),
+          ...(answer && !u.content?.length
+            ? {
+                kind: "tool_result" as const,
+                content: answer.text,
+                ...(answer.isError && { isError: true }),
+              }
+            : toolResult(u)),
           toolUseId: u.toolCallId,
           durationMs: Date.now() - call.startedAt,
         });
@@ -1470,7 +1488,14 @@ export class AgySession extends EventEmitter {
         await new Promise((r) => setTimeout(r, MATCH_RETRY_MS));
         found = this.backgroundTask({ id, args, log }, shell);
       }
-      if (!found) return finishedText(await shell.ended);
+      if (!found) {
+        if (!shell.running) return finishedText(await shell.ended);
+        // A subagent's call, which agy's stream does not show
+        // (agy/subagent-run): no card, and no end the panel can tell it.
+        this.subagentTask(id, command, log, shell);
+        if (waitS > 0) return finishedText(await shell.ended);
+        return `Running in the background as task ${id}, its output in ${log}. The panel cannot tell a subagent when it ends: ask task_output for that; task_stop ends it.`;
+      }
       return `Still running after ${waitS} s: it goes on in the background as task ${id}, its output in ${log}. The panel sends you its exit code and output in a new message when it ends; do not poll it or wait for it.`;
     } finally {
       this.waiting.delete(shell);
@@ -1521,16 +1546,42 @@ export class AgySession extends EventEmitter {
     return true;
   }
 
+  // Listed with the agent's background tasks, where its Stop ends it.
+  private subagentTask(id: string, command: string, log: string, shell: ShellTask): void {
+    this.tasks.set(id, {
+      command,
+      callId: null,
+      startedAt: shell.startedAt,
+      log,
+      shell,
+      end: null,
+    });
+    this.background.set(id, {
+      id,
+      type: "local_bash",
+      description: command,
+      since: shell.startedAt,
+    });
+    this.emit("backgroundTasks", this.backgroundTaskList);
+    if (!this.busy) this.settleState();
+    void shell.ended.then((end) => this.taskEnded(id, end));
+  }
+
   // A task's command ended: its card closes, and agy is told, at once when
   // it is free (wakeDue), else with the next prompt; a stopped one only
   // with the next prompt.
   taskEnded(id: string, end: TaskEnd): void {
     const task = this.tasks.get(id);
     if (!task || task.end) return;
-    AgySession.hooks?.onTaskEnd?.(id, end);
     task.end = end;
     task.shell = null;
     this.background.delete(id);
+    if (!task.callId) {
+      this.emit("backgroundTasks", this.backgroundTaskList);
+      if (!this.busy) this.settleState();
+      return;
+    }
+    AgySession.hooks?.onTaskEnd?.(id, end);
     const failed = !end.stopped && end.exitCode !== 0;
     const summary = [tail(end.output), failed && `(${exitNote(end)})`].filter(Boolean).join("\n");
     this.emit("event", {
@@ -1597,6 +1648,7 @@ export class AgySession extends EventEmitter {
       };
       this.background.delete(id);
       closed = true;
+      if (!task.callId) continue;
       this.emit("event", {
         kind: "subagent_done",
         content: "",

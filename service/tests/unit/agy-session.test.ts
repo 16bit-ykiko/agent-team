@@ -478,6 +478,61 @@ describe("AgySession", () => {
     expect(await s.getContextUsage()).toMatchObject({ totalTokens: 9079, maxTokens: 1048576 });
   });
 
+  it("gives a main call the latest like answer, a subagent's card the one before", async () => {
+    AgySession.hooks = { ...AgySession.hooks, findSubagent: () => "child1" };
+    const { s, events } = session();
+    void s.send("go");
+    await flush();
+    fake.update({
+      sessionUpdate: "tool_call",
+      toolCallId: "sa1",
+      name: "invoke_subagent",
+      args: { Prompt: "p", Role: "R", TypeName: "self" },
+      status: "completed",
+    });
+    fake.update(used(10));
+    s.checkHeld();
+    await flush();
+    // The subagent asks first; agy's own like call, in the prompt it holds, after.
+    s.noteToolAnswer("task_output", { task_id: "t1" }, "S1", false);
+    s.noteToolAnswer("task_output", { task_id: "t1" }, "M1", false);
+    const call = {
+      sessionUpdate: "tool_call",
+      toolCallId: "m1",
+      name: "mcp_panel_task_output",
+      args: { task_id: "t1" },
+      status: "in_progress",
+    };
+    fake.update(call);
+    fake.update({ ...call, sessionUpdate: "tool_call_update", status: "completed" });
+    // A message goes in meanwhile: the subagent's answer stays for its card.
+    fake.children.set("child1", [
+      { ...call, toolCallId: "c1", status: "completed" },
+      {
+        sessionUpdate: "tool_call",
+        toolCallId: "r1",
+        name: "send_message",
+        args: { Message: "done", Recipient: "s1" },
+        status: "completed",
+      },
+    ]);
+    fake.end();
+    await flush();
+    void s.send("next");
+    await flush();
+    fake.end();
+    await flush();
+    expect(events.find((e) => e.kind === "tool_result" && e.toolUseId === "m1")?.content).toBe(
+      "M1",
+    );
+    const inner = events
+      .filter((e) => e.kind === "subagent_progress")
+      .map((e) => e.subagent!._innerEvent!)
+      .find((e) => e.kind === "tool_result" && e.toolUseId === "c1");
+    expect(inner?.content).toBe("S1");
+    s.abort();
+  });
+
   describe("a subagent's card", () => {
     const invoke = (status: string) => ({
       sessionUpdate: "tool_call",
@@ -1063,15 +1118,64 @@ describe("the panel's tasks", () => {
     s.abort();
   });
 
-  it("waits for the end of a command whose call agy's stream does not show (a subagent's)", async () => {
+  it("waits for the end of a subagent's command, listed meanwhile, as agy's stream shows no call to card", async () => {
     const { s, events } = session();
     void s.send("go");
     await flush();
-    const text = await tool(s, "run").handler({ command: "sleep 0.2; echo sub", wait_seconds: 0 });
-    expect(text).toMatch(/^The command exited with code 0[\s\S]*\nsub$/);
-    expect(events.some((e) => e.kind === "subagent_start")).toBe(false);
+    const answer = tool(s, "run").handler({ command: "sleep 3.5; echo sub", wait_seconds: 1 });
+    await until(() => s.backgroundTaskList.length === 1, 4_000);
+    expect(s.backgroundTaskList[0]).toMatchObject({
+      type: "local_bash",
+      description: "sleep 3.5; echo sub",
+    });
+    expect(await answer).toMatch(/^The command exited with code 0[\s\S]*\nsub$/);
+    expect(s.backgroundTaskList).toEqual([]);
+    expect(events.some((e) => e.kind === "subagent_start" || e.kind === "subagent_done")).toBe(
+      false,
+    );
     s.abort();
-  });
+  }, 10_000);
+
+  it("lets a subagent's command, waited on past its wait, go on through Stop of the main turn", async () => {
+    const { s } = session();
+    void s.send("go");
+    await flush();
+    let answered = false;
+    const answer = tool(s, "run")
+      .handler({ command: "sleep 3.5; echo sub", wait_seconds: 1 })
+      .finally(() => (answered = true));
+    await until(() => s.backgroundTaskList.length === 1, 4_000);
+    await s.interrupt();
+    await sleep(100);
+    expect(answered).toBe(false);
+    expect(await answer).toMatch(/^The command exited with code 0[\s\S]*\nsub$/);
+    s.abort();
+  }, 10_000);
+
+  it("leaves a subagent's command with no wait in the background, for task_output, and its Stop ends it", async () => {
+    const { s, events } = session();
+    const due: boolean[] = [];
+    s.on("wakeDue", () => due.push(true));
+    void s.send("go");
+    await flush();
+    const text = await tool(s, "run").handler({ command: "sleep 30", wait_seconds: 0 });
+    expect(text).toMatch(/^Running in the background as task (\S+), [\s\S]*ask task_output/);
+    const id = /as task (\S+),/.exec(text)![1];
+    expect(s.backgroundTaskList.map((t) => t.id)).toEqual([id]);
+    expect(await tool(s, "task_output").handler({ task_id: id })).toMatch(/is still running/);
+    fake.turn([agent("ok")]);
+    await flush();
+    expect(s.runState).toBe("waiting");
+    await s.stopTask(id);
+    await until(() => s.backgroundTaskList.length === 0);
+    expect(s.runState).toBe("idle");
+    expect(events.some((e) => e.kind === "subagent_start" || e.kind === "subagent_done")).toBe(
+      false,
+    );
+    expect(due).toEqual([]);
+    expect(s.wakeDue).toBe(false);
+    s.abort();
+  }, 10_000);
 
   it("ends a command its `run` waits on when the turn is stopped", async () => {
     const { s } = session();
@@ -1557,7 +1661,7 @@ describe("the panel's tasks", () => {
     // A subagent's call: agy's stream here does not show it.
     let answered = false;
     const answer = tool(s, "run")
-      .handler({ command: "sleep 0.4; echo sub", wait_seconds: 0 })
+      .handler({ command: "sleep 0.4; echo sub", wait_seconds: 5 })
       .finally(() => (answered = true));
     await sleep(100);
     await s.interrupt();
