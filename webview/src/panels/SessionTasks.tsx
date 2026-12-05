@@ -31,7 +31,7 @@ export function AgentTasks({
   return (
     <div className="tp-tasks">
       {(a.backgroundTasks ?? []).map((t) => (
-        <div key={t.id} className="tp-task">
+        <div key={t.id} className={`tp-task tp-kind-${t.type}`}>
           <span className={`tp-type t-${t.type}`}>{TYPE_LABEL[t.type] ?? t.type}</span>
           <span className="tp-desc" title={t.description}>
             {t.description || t.id}

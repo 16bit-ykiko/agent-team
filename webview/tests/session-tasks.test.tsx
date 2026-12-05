@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, fireEvent, within, act, cleanup } from "@testing-library/react";
-import { AgentsPanel, type AgentsPanelActions } from "../src/panels/AgentsPanel";
+import { AgentPopover, type AgentPopoverActions } from "../src/workspace/AgentPopover";
 import { workCount } from "../src/panels/SessionTasks";
 import { App } from "../src/App";
 import type { AgentInfo, Workspace } from "../src/state/useServer";
@@ -47,12 +47,8 @@ const busy = ws("indexer", [
 ]);
 const quiet = ws("docs", [agent("bob")]);
 
-const actions = (): AgentsPanelActions => ({
-  onOpen: vi.fn(),
+const actions = (): AgentPopoverActions => ({
   onStop: vi.fn(),
-  onArchive: vi.fn(),
-  onRestore: vi.fn(),
-  onSetReporting: vi.fn(),
   onAddAgent: vi.fn(),
   onClearContext: vi.fn(),
   onRemoveAgent: vi.fn(),
@@ -62,20 +58,20 @@ const actions = (): AgentsPanelActions => ({
   onCancelWake: vi.fn(),
   onStopAll: vi.fn(),
 });
-const panel = (sessions: Workspace[], a = actions(), overview = false) =>
+const popover = (session: Workspace, a = actions()) =>
   render(
-    <AgentsPanel
-      sessions={sessions}
-      project={undefined}
-      activeWsId={sessions[0].id}
+    <AgentPopover
+      session={session}
       connected
       models={[]}
       actions={a}
-      overview={overview}
+      anchor={null}
+      align="right"
+      onClose={vi.fn()}
     />,
   ).container;
 
-describe("a session's background work, in its card", () => {
+describe("a session's background work, in its agent popover", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     vi.setSystemTime(NOW);
@@ -83,7 +79,7 @@ describe("a session's background work, in its card", () => {
   afterEach(() => vi.useRealTimers());
 
   it("is listed by agent, with its age or its time", () => {
-    const container = panel([busy]);
+    const container = popover(busy);
     const rows = [...container.querySelectorAll(".tp-task")].map((r) =>
       [...r.querySelectorAll(".tp-type, .tp-desc, .tp-when")].map((e) => e.textContent),
     );
@@ -96,15 +92,15 @@ describe("a session's background work, in its card", () => {
       ["agent", "Profile the indexer", "5s"],
       ["wake-up", "check the CI run", `${at} · in 12m`],
     ]);
-    // Each agent's under its own row, not under a name of its own again.
+    // Each agent's tasks live inside that agent's section.
     expect(
-      [...container.querySelectorAll(".tp-tasks")].map(
-        (t) => t.previousElementSibling!.querySelector(".ap-agent-name")!.textContent,
+      [...container.querySelectorAll(".ap-bg-section")].map(
+        (s) => s.closest(".ap-agent-section")!.querySelector(".ap-agent-name")!.textContent,
       ),
     ).toEqual(["kisara", "isla"]);
     expect(workCount([busy, quiet])).toBe(3);
     // A quiet session has none to list.
-    expect(panel([quiet]).querySelector(".tp-tasks")).toBeNull();
+    expect(popover(quiet).querySelector(".tp-tasks")).toBeNull();
   });
 
   it("shows a wake-up past its time as due until it fires", () => {
@@ -115,27 +111,18 @@ describe("a session's background work, in its card", () => {
       hour: "2-digit",
       minute: "2-digit",
     });
-    expect(panel([late]).querySelector(".tp-wake .tp-when")!.textContent).toBe(`${at} · due`);
+    expect(popover(late).querySelector(".tp-wake .tp-when")!.textContent).toBe(`${at} · due`);
   });
 
   it("stops one task, cancels a wake-up, or stops everything of the session", () => {
     const a = actions();
-    const card = within(panel([busy], a));
+    const card = within(popover(busy, a));
     fireEvent.click(card.getByLabelText("Stop npm run build"));
     fireEvent.click(card.getByText("Cancel"));
     fireEvent.click(card.getByText("Stop everything"));
     expect(a.onStopTask).toHaveBeenCalledWith("indexer", "kisara", "b1");
     expect(a.onCancelWake).toHaveBeenCalledWith("indexer", "isla");
     expect(a.onStopAll).toHaveBeenCalledWith("indexer");
-  });
-
-  it("shows in a folded card as how much runs and when it wakes", () => {
-    const container = panel([busy, quiet], actions(), true);
-    const tag = (id: string) =>
-      container.querySelector(`[aria-label="${id}"] .ap-brief-tasks`)?.textContent ?? null;
-    expect(tag("indexer")).toBe("2 in background · wake in 12m");
-    expect(tag("docs")).toBeNull();
-    expect(container.querySelector(".tp-tasks")).toBeNull();
   });
 });
 
@@ -179,17 +166,17 @@ describe("Stop in the app", () => {
     ]);
   });
 
-  it("leaves an agent that only waits on background work to its card's own stops", () => {
+  it("leaves an agent that only waits on background work to its popover's own stops", () => {
     const waiting = agent("a", {
       state: "waiting",
       backgroundTasks: [{ id: "b1", type: "local_bash", description: "sleep", since: NOW }],
     });
     const sock = boot([ws("w", [waiting])]);
     expect(document.querySelector(".btn-abort")).toBeNull();
-    // The agents button counts it.
-    const agents = document.querySelector('.side-rail [aria-label="Agents and sessions"]')!;
-    expect(agents.textContent).toBe("1");
-    fireEvent.click(agents);
+    // The header chip counts the running background work.
+    const chip = document.querySelector(".agents-chip")!;
+    expect(chip.querySelector(".agents-chip-count")!.textContent).toBe("1");
+    fireEvent.click(chip);
     fireEvent.click(within(document.querySelector(".tp-tasks") as HTMLElement).getByText("Stop"));
     expect(sock.frames().at(-1)).toEqual({
       type: "cancel_subagent",
@@ -208,7 +195,7 @@ describe("cancelling a wake-up", () => {
   afterEach(() => vi.useRealTimers());
   const wake = { at: NOW + 60_000, reason: "check CI" };
   const cancels = (a: AgentInfo) => {
-    const container = panel([ws("w", [a])]);
+    const container = popover(ws("w", [a]));
     const tasks = container.querySelector(".tp-tasks") as HTMLElement;
     const offered = within(tasks).queryByRole("button", { name: "Cancel" }) !== null;
     cleanup();

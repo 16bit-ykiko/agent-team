@@ -33,7 +33,7 @@ export function sessionState(w: Workspace): SessionState {
 }
 
 // What a session is doing on the board: the objectives it is linked to, and
-// the task it carries out in each, if any.
+// the active task it carries out in each, if any.
 export function sessionWork(
   sessionId: string,
   objectives: Array<Objective | { id: string; error: string }>,
@@ -41,10 +41,46 @@ export function sessionWork(
   const out: Array<{ objective: Objective; task?: ObjectiveTask }> = [];
   for (const o of objectives) {
     if ("error" in o || o.archived) continue;
-    const task = o.tasks.find((t) => t.session === sessionId && t.state !== "done");
+    const live = o.tasks.filter(
+      (t) => t.session === sessionId && t.state !== "done" && t.state !== "dropped",
+    );
+    const task = live.find((t) => t.state === "doing") ?? live[0];
     if (task || o.sessions.includes(sessionId)) out.push({ objective: o, ...(task && { task }) });
   }
   return out;
+}
+
+// The objective a session's Board button opens to: live work first (doing,
+// then review/todo, then linked active/later objectives, then other live
+// links), falling back to an archived link when nothing live remains.
+export function primaryObjectiveId(
+  sessionId: string,
+  objectives: Array<Objective | { id: string; error: string }>,
+): string | null {
+  let best: { id: string; rank: number } | null = null;
+  for (const o of objectives) {
+    if ("error" in o) continue;
+    const states = o.tasks.filter((t) => t.session === sessionId).map((t) => t.state);
+    const hasLiveTask = states.some((s) => s !== "done" && s !== "dropped");
+    const linked = o.archived
+      ? o.sessions.includes(sessionId) || states.length > 0
+      : o.sessions.includes(sessionId) || hasLiveTask;
+    if (!linked) continue;
+    let rank: number;
+    if (o.archived) {
+      rank = 6;
+    } else if (states.includes("doing")) {
+      rank = o.status === "active" ? 0 : 1;
+    } else if (states.includes("review") || states.includes("todo")) {
+      rank = o.status === "active" ? 2 : 3;
+    } else if (o.sessions.includes(sessionId) && (o.status === "active" || o.status === "later")) {
+      rank = 4;
+    } else {
+      rank = 5;
+    }
+    if (!best || rank < best.rank) best = { id: o.id, rank };
+  }
+  return best?.id ?? null;
 }
 
 // "2 working · 1 waiting", or "idle": the counts of sessions (or agents, for
@@ -58,32 +94,8 @@ export function stateSummary(states: SessionState[]): string {
   return parts.length ? parts.join(" · ") : "idle";
 }
 
-// Under a panel's title: whose sessions, how many, and what they do; for a
-// workspace on its own, what its agents do.
-export function scopeSummary(sessions: Workspace[], project: Project | undefined): string {
-  if (!project) {
-    const w = sessions[0];
-    if (!w) return "";
-    if (w.archivedAt != null) return `${w.name} · archived`;
-    const n = w.agents.length;
-    return `${w.name} · ${n} agent${n === 1 ? "" : "s"} · ${stateSummary(w.agents.map(agentState))}`;
-  }
-  const live = sessions.filter((w) => w.archivedAt == null);
-  const count = `${live.length} session${live.length === 1 ? "" : "s"}`;
-  return `${project.name} · ${count} · ${stateSummary(live.map(sessionState))}`;
-}
-
 // The branch a project usually sits on: not worth a word on every row.
 export const DEFAULT_BRANCH = /^(main|master)$/;
-
-// Within its project a session goes by what follows the project's name
-// ("clice · lead" is the lead).
-export function sessionName(w: Workspace, project: Project | undefined): string {
-  const prefix = project ? `${project.name} · ` : null;
-  return prefix && w.name.startsWith(prefix) && w.name.length > prefix.length
-    ? w.name.slice(prefix.length)
-    : w.name;
-}
 
 // The folders the Files panel offers: each live session's working directory
 // (a project's repository and its worktrees), once each.

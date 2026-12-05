@@ -13,10 +13,16 @@ import { groupWorkspaces } from "./sidebar/groups";
 import { agentQueues, agentState, isAgentActive, pillLabel } from "./workspace/agents";
 import { SidePanel } from "./panels/SidePanel";
 import { Rail, type RailItem } from "./panels/Rail";
-import { AgentsPanel, type AgentsPanelActions } from "./panels/AgentsPanel";
+import { AgentPopover, type AgentPopoverActions } from "./workspace/AgentPopover";
 import { workCount } from "./panels/SessionTasks";
 import { FilesPanel, type CodeQuote } from "./panels/FilesPanel";
-import { fileRoots, scopeSessions, scopeSummary, sessionState, stateSummary } from "./panels/scope";
+import {
+  fileRoots,
+  primaryObjectiveId,
+  scopeSessions,
+  sessionState,
+  stateSummary,
+} from "./panels/scope";
 import { FileOpenContext, parseFileRef, type FileRef } from "./chat/fileRef";
 import { extractImageFiles, installMacCtrlClipboard } from "./chat/clipboard";
 import { installMacTextKeys } from "./chat/textKeys";
@@ -28,6 +34,7 @@ import { AddAgentDialog, CreateWorkspaceDialog, ConfirmDialog } from "./workspac
 import { Sidebar } from "./sidebar/Sidebar";
 import { GitBar } from "./workspace/GitBar";
 import { ReportSwitch } from "./workspace/ReportSwitch";
+import { backendOfModel } from "./workspace/ModelPicker";
 import { BoardPage, type SessionInfo } from "./project/BoardPage";
 import { HistoryHint } from "./chat/HistoryHint";
 import {
@@ -316,8 +323,28 @@ export function App() {
   // shows its chat.
   const [maxFor, setMaxFor] = useState<string | null>(null);
   const panelMax = maxFor !== null && maxFor === activeWsId;
-  const [listWidth, setListWidth] = useSavedWidth("listPanelWidth");
   const [filesWidth, setFilesWidth] = useSavedWidth("filesPanelWidth");
+  const agentsChipRef = useRef<HTMLButtonElement>(null);
+  const [agentPopover, setAgentPopover] = useState<{
+    anchor: HTMLElement | null;
+    align: "left" | "right";
+    agentId: string | null;
+  } | null>(null);
+  const closeAgentPopover = useCallback(() => setAgentPopover(null), []);
+  const toggleAgentsPopover = useCallback(() => {
+    setAgentPopover((cur) =>
+      cur && cur.align === "right" && cur.agentId === null
+        ? null
+        : { anchor: agentsChipRef.current, align: "right", agentId: null },
+    );
+  }, []);
+  const openAgentFromChat = useCallback((agentId: string, anchor: HTMLElement) => {
+    setAgentPopover((cur) =>
+      cur && cur.anchor === anchor && cur.agentId === agentId
+        ? null
+        : { anchor, align: "left", agentId },
+    );
+  }, []);
   const togglePanel = useCallback((id: PanelId) => {
     setOpenPanel((cur) => (cur === id ? null : id));
     setMaxFor(null);
@@ -471,13 +498,7 @@ export function App() {
     () => scopeSessions(activeWs, workspaces, activeProject),
     [activeWs, workspaces, activeProject],
   );
-  // From a project's lead, the Agents panel is the project's overview; from
-  // any other session, that session alone.
-  const overview = activeWs?.projectLink?.role === "lead";
-  const panelSessions = useMemo(
-    () => (overview ? scope : activeWs ? [activeWs] : []),
-    [overview, scope, activeWs],
-  );
+  const activeWorkCount = activeWs ? workCount([activeWs]) : 0;
   const railItems: RailItem[] = [
     ...(activeProject
       ? [
@@ -487,20 +508,13 @@ export function App() {
             icon: "board" as const,
             page: true,
             active: boardProjectId === activeProject.id,
-            onClick: () => setBoardProjectId(activeProject.id),
+            onClick: () => {
+              setAgentPopover(null);
+              setBoardProjectId(activeProject.id);
+            },
           },
         ]
       : []),
-    {
-      id: "agents",
-      label: "Agents and sessions",
-      icon: "agents" as const,
-      active: openPanel === "agents",
-      badge:
-        panelSessions.filter((w) => sessionState(w) === "working").length +
-        workCount(panelSessions),
-      onClick: () => togglePanel("agents"),
-    },
     {
       id: "files",
       label: "Files",
@@ -627,6 +641,7 @@ export function App() {
   const onSelectWorkspace = useCallback((id: string) => {
     setActiveWsId(id);
     setSidebarOpen(false);
+    setAgentPopover(null);
   }, []);
   // Links to other sessions (message senders, the board, the lead) can
   // outlive the session they point at.
@@ -639,17 +654,9 @@ export function App() {
     },
     [onSelectWorkspace],
   );
-  const agentActions = useMemo<AgentsPanelActions>(
+  const agentActions = useMemo<AgentPopoverActions>(
     () => ({
-      onOpen: (id) => {
-        // On a phone the panel covers the chat: step aside for the session.
-        if (window.matchMedia?.(PHONE).matches) setOpenPanel(null);
-        openWorkspace(id);
-      },
       onStop: (id) => void interrupt(id),
-      onArchive: (id) => archiveWorkspace(id),
-      onRestore: (id) => unarchiveWorkspace(id),
-      onSetReporting: (id, reports) => setReporting(id, reports),
       onAddAgent: (id) => setAddAgentFor(id),
       onClearContext: (id, agentId) => clearContext(id, agentId),
       onRemoveAgent: (id, agentId) => removeAgent(id, agentId),
@@ -660,19 +667,7 @@ export function App() {
       onCancelWake: (id, agentId) => cancelWakeup(id, agentId),
       onStopAll: (id) => abort(id),
     }),
-    [
-      openWorkspace,
-      interrupt,
-      archiveWorkspace,
-      unarchiveWorkspace,
-      setReporting,
-      clearContext,
-      removeAgent,
-      sendMessage,
-      cancelSubagent,
-      cancelWakeup,
-      abort,
-    ],
+    [interrupt, clearContext, removeAgent, sendMessage, cancelSubagent, cancelWakeup, abort],
   );
 
   const onDeleteWorkspace = useCallback(
@@ -1379,10 +1374,12 @@ export function App() {
                     {headerTitle(activeWs)}
                   </span>
                   <button
+                    ref={agentsChipRef}
                     className="agents-chip"
-                    aria-pressed={openPanel === "agents"}
-                    title="Agents and sessions"
-                    onClick={() => togglePanel("agents")}
+                    aria-expanded={!!agentPopover}
+                    aria-pressed={!!agentPopover}
+                    title="Session agents & background tasks"
+                    onClick={toggleAgentsPopover}
                   >
                     <span className="agents-chip-avatars">
                       {activeWs.agents.slice(0, 3).map((a) => (
@@ -1393,6 +1390,14 @@ export function App() {
                       className={`agent-status-dot agent-status-${chipDot(activeWs, connected)}`}
                     />
                     <span className="agents-chip-label">{chipLabel(activeWs, connected)}</span>
+                    {activeWorkCount > 0 && (
+                      <span
+                        className="agents-chip-count"
+                        title={`${activeWorkCount} background item(s)`}
+                      >
+                        {activeWorkCount}
+                      </span>
+                    )}
                   </button>
                 </div>
                 <div className="workspace-info-bar">
@@ -1483,6 +1488,7 @@ export function App() {
                               onCancelQueued={onCancelQueued}
                               onLoadDetails={onLoadDetails}
                               onOpenWorkspace={openWorkspace}
+                              onOpenAgent={openAgentFromChat}
                             />
                           );
                           const from = msg.from?.workspaceId;
@@ -1566,7 +1572,12 @@ export function App() {
                       >
                         <AgentAvatar agent={a} size={20} />
                         <span className="mention-name">{a.name}</span>
-                        <span className="mention-model">{shortModel(a.model)}</span>
+                        <span
+                          className={`mention-model mb-${backendOfModel(a.model, models)}`}
+                          title={a.model}
+                        >
+                          {shortModel(a.model)}
+                        </span>
                       </div>
                     ))}
                   </div>
@@ -1703,30 +1714,6 @@ export function App() {
           )}
         </div>
 
-        {activeWs && openPanel === "agents" && (
-          <SidePanel
-            title="Agents"
-            subtitle={scopeSummary(panelSessions, overview ? activeProject : undefined)}
-            pinned={panelPinned}
-            maximized={panelMax}
-            inset={sidebarWidth}
-            width={listWidth}
-            onPin={togglePin}
-            onMaximize={toggleMax}
-            onClose={closePanel}
-            onWidth={setListWidth}
-          >
-            <AgentsPanel
-              sessions={panelSessions}
-              project={activeProject}
-              activeWsId={activeWsId}
-              connected={connected}
-              models={models}
-              actions={agentActions}
-              overview={overview}
-            />
-          </SidePanel>
-        )}
         {files && openPanel === "files" && (
           <SidePanel
             title="Files"
@@ -1803,11 +1790,30 @@ export function App() {
           />
         )}
 
+        {activeWs && agentPopover && (
+          <AgentPopover
+            session={activeWs}
+            connected={connected}
+            models={models}
+            actions={agentActions}
+            anchor={agentPopover.anchor}
+            align={agentPopover.align}
+            initialAgentId={agentPopover.agentId}
+            onClose={closeAgentPopover}
+          />
+        )}
+
         {boardProject && (
           <BoardPage
+            key={boardProject.id}
             project={boardProject}
             issues={issues[boardProject.id] ?? NO_ISSUES}
             sessions={boardSessions}
+            initialObjectiveId={
+              activeWs && activeWs.projectLink?.projectId === boardProject.id
+                ? primaryObjectiveId(activeWs.id, boardProject.objectives)
+                : null
+            }
             onClose={closeBoard}
             onOpenSession={openSessionFromBoard}
             onAskLead={
@@ -1885,7 +1891,7 @@ function purgeBody(workspaces: Workspace[], projects: Project[], projectId: stri
   return `Permanently delete the ${doomed.length} archived session(s)${whose}, with their message history and logs.`;
 }
 
-type PanelId = "agents" | "files" | "changes";
+type PanelId = "files" | "changes";
 const WORKSPACE_ROOT: FileRef = { path: "." };
 // Where side panels become full-screen sheets (styles.css).
 const PHONE = "(max-width: 768px), (max-height: 500px)";

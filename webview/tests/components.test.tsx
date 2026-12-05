@@ -545,8 +545,47 @@ describe("the model in a reply's header", () => {
     });
     const before = render(<MessageItem msg={reply("claude-opus-5-5")} agents={agents} />);
     expect(before.container.querySelector(".message-model")!.textContent).toBe("opus 5.5");
+    expect(before.container.querySelector(".message-model")!.className).toContain("mb-claude");
     before.unmount();
     const old = render(<MessageItem msg={reply()} agents={agents} />);
     expect(old.container.querySelector(".message-model")!.textContent).toBe("fable 5.1");
+    expect(old.container.querySelector(".message-model")!.className).toContain("mb-claude");
+    old.unmount();
+  });
+
+  it("colors the reply's model badge by backend", () => {
+    const agents: AgentInfo[] = [
+      {
+        id: "a",
+        name: "A",
+        model: "claude-opus-5-5",
+        avatar: "A",
+        color: "#fff",
+        isDefault: true,
+      },
+    ];
+    for (const [model, cls] of [
+      ["agy/gemini-4-neon", "mb-agy"],
+      ["gpt-6-astra", "mb-codex"],
+      ["claude-opus-5-5", "mb-claude"],
+      ["cursor/composer-2.5", "mb-cursor"],
+    ] as const) {
+      const { container, unmount } = render(
+        <MessageItem
+          msg={{
+            id: model,
+            kind: "agent",
+            agentId: "a",
+            model,
+            content: "ok",
+            timestamp: 1,
+            status: "done",
+          }}
+          agents={agents}
+        />,
+      );
+      expect(container.querySelector(".message-model")!.className).toContain(cls);
+      unmount();
+    }
   });
 });

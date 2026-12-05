@@ -100,7 +100,7 @@ describe("the chat header's title", () => {
 });
 
 describe("panel widths", () => {
-  it("give the Files panel its own automatic and saved width, apart from the lists", () => {
+  it("give the Files and Changes panels a wide automatic and saved width", () => {
     vi.stubGlobal("innerWidth", 2560);
     boot("lead");
     rail("Files");
@@ -112,9 +112,12 @@ describe("panel widths", () => {
     fireEvent.pointerUp(edge, { pointerId: 1 });
     expect(panel().style.width).toBe("1175px");
     expect(localStorage.getItem("filesPanelWidth")).toBe("1175");
-    rail("Agents and sessions");
-    expect(panel().style.width).toBe("560px");
-    expect(localStorage.getItem("listPanelWidth")).toBeNull();
+    rail("Changes");
+    expect(panel().getAttribute("aria-label")).toBe("Changes");
+    expect(panel().style.width).toBe("1175px");
+    fireEvent.doubleClick(document.querySelector(".side-panel-resize")!);
+    expect(panel().style.width).toBe("1075px");
+    expect(localStorage.getItem("filesPanelWidth")).toBeNull();
   });
 
   it("leave the chat its room when the window narrows", () => {
@@ -132,12 +135,12 @@ describe("docked or floating", () => {
   it("docks unless floating was chosen, and saves a change", () => {
     localStorage.setItem("panelDock", "0");
     const first = boot("lead");
-    rail("Agents and sessions");
+    rail("Changes");
     expect(panel().className).toContain("floating");
     first.unmount();
     localStorage.removeItem("panelDock");
     boot("lead");
-    rail("Agents and sessions");
+    rail("Changes");
     expect(panel().className).toContain("docked");
     fireEvent.click(document.querySelector(".side-panel-pin")!);
     expect(panel().className).toContain("floating");
@@ -165,20 +168,14 @@ describe("docked or floating", () => {
 });
 
 describe("a maximised panel", () => {
-  it("steps back when another panel, or another session, is opened", () => {
+  it("steps back when another panel is opened", () => {
     boot("lead");
-    rail("Agents and sessions");
+    rail("Changes");
     fireEvent.click(document.querySelector(".side-panel-max")!);
     expect(panel().className).toContain("maximized");
     rail("Files");
     expect(panel().className).not.toContain("maximized");
     expect(document.querySelector(".side-panel-pin")).not.toBeNull();
-
-    rail("Agents and sessions");
-    fireEvent.click(document.querySelector(".side-panel-max")!);
-    fireEvent.click(document.querySelector('[aria-label="modules"] .ap-session-name')!);
-    expect(document.querySelector(".panel-title")!.textContent).toBe("modules — clice");
-    expect(panel().className).not.toContain("maximized");
   });
 
   it("does not follow to a workspace picked in the sidebar", () => {

@@ -802,7 +802,7 @@ button {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* The open workspace's agents at a glance; opens the Agents panel. */
+/* The open workspace's agents at a glance; opens the agent popover. */
 .agents-chip {
   display: flex;
   flex-shrink: 0;
@@ -836,6 +836,17 @@ button {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.agents-chip-count {
+  flex-shrink: 0;
+  padding: 0 5px;
+  font-size: var(--fs-tag);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 15px;
+  border-radius: 8px;
+  color: var(--purple);
+  background: rgba(198, 120, 221, 0.16);
 }
 
 .agent-status-dot {
@@ -1072,15 +1083,37 @@ button {
   width: 32px;
   padding-top: 2px;
 }
+.message-avatar-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  background: none;
+  border: none;
+  border-radius: 50%;
+  cursor: pointer;
+  transition: box-shadow 0.12s;
+}
+@media (hover: hover) {
+  .message-avatar-btn:hover {
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent);
+  }
+}
+.message-avatar-btn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--accent);
+}
 .message-body {
   flex: 1;
   min-width: 0;
 }
 .message-header {
   display: flex;
-  align-items: baseline;
-  gap: 8px;
-  margin-bottom: 3px;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 4px;
   min-width: 0;
 }
 .message-author {
@@ -1090,7 +1123,16 @@ button {
 .user-author {
   color: var(--accent);
 }
-.message-model,
+.message-model {
+  padding: 0 6px;
+  font-size: 11px;
+  line-height: 17px;
+  border-radius: 4px;
+  color: var(--mb-fg, var(--text-muted));
+  background: var(--mb-bg, transparent);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
 .message-time {
   font-size: 10.5px;
   color: var(--text-muted);
@@ -2389,8 +2431,12 @@ button.action-target:hover {
   font-weight: 600;
 }
 .mention-model {
-  font-size: 11px;
-  color: var(--text-muted);
+  padding: 0 5px;
+  font-size: 10.5px;
+  line-height: 16px;
+  border-radius: 4px;
+  color: var(--mb-fg, var(--text-muted));
+  background: var(--mb-bg, transparent);
 }
 
 /* Quote bar and forwarded reference */
@@ -3004,7 +3050,7 @@ button.action-target:hover {
      its own line rather than be cut to a few characters. */
   .message-header {
     flex-wrap: wrap;
-    row-gap: 0;
+    row-gap: 2px;
   }
   .message-header .activity-label {
     flex: 1 1 auto;
@@ -4706,13 +4752,15 @@ button.action-target:hover {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 10px 12px 24px;
+  scrollbar-gutter: stable;
+  padding: 10px 4px 24px 12px;
 }
 
 .side-panel-body.flush {
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  scrollbar-gutter: auto;
   padding: 0;
 }
 
@@ -5064,176 +5112,6 @@ button.action-target:hover {
   background: var(--accent-soft);
 }
 
-/* Agents panel */
-.agents-panel {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  min-width: 0;
-  font-size: var(--fs-text);
-}
-/* A card of sections parted by hairlines, every one starting on the edge
-   the fold arrow sits on: the header, where it works and on what, the
-   agents, the session's actions. */
-.ap-session {
-  --ap-pad: 12px;
-  min-width: 0;
-  background: var(--bg-primary);
-  border: 1px solid color-mix(in srgb, var(--border-strong) 45%, transparent);
-  border-radius: var(--radius);
-  transition:
-    border-color 0.12s,
-    background-color 0.12s;
-}
-.ap-session:not(.open):hover {
-  border-color: color-mix(in srgb, var(--border-strong) 85%, transparent);
-  background: color-mix(in srgb, var(--bg-elevated) 45%, var(--bg-primary));
-}
-.ap-session.open {
-  border-color: var(--border-strong);
-}
-.ap-session.awaits:not(.active) {
-  border-color: rgba(229, 192, 123, 0.28);
-}
-.ap-session.active {
-  background: color-mix(in srgb, var(--accent) 7%, var(--bg-primary));
-  border-color: color-mix(in srgb, var(--accent) 36%, transparent);
-  box-shadow: inset 2px 0 0 var(--accent);
-}
-.ap-session-head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  padding: 8px var(--ap-pad);
-}
-.ap-toggle {
-  flex-shrink: 0;
-  width: 14px;
-  padding: 0;
-  text-align: left;
-  font: inherit;
-  font-size: 11px;
-  line-height: 1;
-  color: var(--text-muted);
-  background: none;
-  border: none;
-  cursor: pointer;
-}
-.ap-toggle:hover {
-  color: var(--text-strong);
-}
-.ap-dot {
-  flex-shrink: 0;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--text-muted);
-  opacity: 0.4;
-}
-.ap-dot.ss-working {
-  opacity: 1;
-  background: var(--accent);
-  animation: pulse 1.5s infinite;
-}
-.ap-dot.ss-waiting,
-.ap-dot.ss-sleeping {
-  opacity: 1;
-  background: var(--purple);
-}
-.ap-session-name {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex: 1;
-  min-width: 0;
-  padding: 0;
-  font: inherit;
-  font-size: var(--fs-name);
-  font-weight: 500;
-  text-align: left;
-  color: var(--text-strong);
-  background: none;
-  border: none;
-  cursor: pointer;
-  overflow: hidden;
-  white-space: nowrap;
-}
-.ap-session.active .ap-session-name {
-  font-weight: 600;
-}
-.ap-session-name:hover {
-  color: var(--accent);
-}
-.ap-when {
-  flex-shrink: 0;
-  font-size: var(--fs-meta);
-  font-variant-numeric: tabular-nums;
-  color: var(--text-muted);
-}
-.ap-info {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 0 var(--ap-pad) 12px;
-}
-.ap-where {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  font-size: var(--fs-meta);
-  color: var(--text-muted);
-  white-space: nowrap;
-  overflow: hidden;
-}
-.ap-branch {
-  flex-shrink: 0;
-  max-width: 55%;
-  padding: 0 7px;
-  line-height: 18px;
-  color: var(--text-secondary);
-  background: var(--bg-tertiary);
-  border: 1px solid color-mix(in srgb, var(--border-strong) 45%, transparent);
-  border-radius: 9px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.ap-dirty {
-  flex-shrink: 0;
-  color: var(--warning);
-}
-.ap-cwd {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-/* The objective it works for, and its task there in two lines at most. */
-.ap-work {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  min-width: 0;
-  padding: 7px 10px;
-  background: var(--bg-secondary);
-  border-left: 2px solid var(--purple);
-  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
-}
-.ap-work-title {
-  font-size: var(--fs-meta);
-  color: var(--text-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.ap-task {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  line-height: 1.5;
-  color: var(--text-primary);
-  overflow-wrap: anywhere;
-}
 .inline-code {
   padding: 0 4px;
   font-size: 0.92em;
@@ -5243,94 +5121,91 @@ button.action-target:hover {
   -webkit-box-decoration-break: clone;
   box-decoration-break: clone;
 }
-.ap-agents {
+
+/* Session agents popover (opened from agents-chip or a chat avatar) */
+.agent-popover-layer {
+  display: contents;
+}
+.agent-popover-scrim {
+  display: none;
+}
+.agent-popover {
+  --ap-pad: 14px;
+  position: fixed;
+  z-index: 98;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 10px var(--ap-pad);
-  border-top: 1px solid color-mix(in srgb, var(--border-strong) 45%, transparent);
+  width: min(440px, calc(100vw - 24px));
+  max-height: min(560px, calc(100dvh - 24px));
+  font-size: var(--fs-text);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-lg);
 }
-/* A folded card: each agent, its model, what it does or how full its context is,
-   the session's background work, and Stop while a turn runs. */
-.ap-brief {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px 10px;
-  min-width: 0;
-  margin-top: -2px;
-  padding: 0 var(--ap-pad) 8px;
-  font-size: var(--fs-meta);
-}
-.ap-brief-agent {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  max-width: 100%;
-}
-.ap-brief-agent .clip {
-  font-weight: 500;
-}
-.ap-brief-model {
-  flex-shrink: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  padding: 0 5px;
-  font-size: var(--fs-tag);
-  line-height: 15px;
-  border-radius: 4px;
-  color: var(--mb-fg);
-  background: var(--mb-bg);
-}
-.ap-brief-meta {
-  flex-shrink: 0;
-  font-variant-numeric: tabular-nums;
-  color: var(--text-muted);
-}
-.ap-brief-meta.as-working {
-  color: var(--accent);
-}
-.ap-brief-meta.as-waiting,
-.ap-brief-meta.as-sleeping {
-  color: var(--purple);
-}
-.ap-brief-tasks {
-  flex-shrink: 0;
-  padding: 0 6px;
-  font-size: var(--fs-tag);
-  line-height: 15px;
-  border-radius: 8px;
-  color: var(--purple);
-  background: rgba(198, 120, 221, 0.12);
-}
-/* Adding an agent and the session's own actions, their labels (not their
-   borders) on the card's edges. */
-.ap-session-foot {
-  display: flex;
-  align-items: center;
-  padding: 4px var(--ap-pad);
-  border-top: 1px solid color-mix(in srgb, var(--border-strong) 45%, transparent);
-}
-.ap-actions {
+.ap-tabs {
   display: flex;
   align-items: center;
   gap: 4px;
-  margin-left: auto;
+  flex-wrap: wrap;
+  padding: 8px var(--ap-pad);
+  border-bottom: 1px solid color-mix(in srgb, var(--border-strong) 40%, transparent);
 }
-.ap-actions > :last-child,
-.tp-stop {
-  margin-right: calc(-1px - var(--panel-btn-pad));
+.ap-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 140px;
+  height: 24px;
+  padding: 0 8px;
+  font: inherit;
+  font-size: var(--fs-meta);
+  color: var(--text-secondary);
+  background: none;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .ap-tab:hover {
+    color: var(--text-strong);
+    background: var(--bg-hover);
+  }
+}
+.ap-tab.active {
+  color: var(--text-strong);
+  background: var(--bg-primary);
+  border-color: color-mix(in srgb, var(--border-strong) 75%, transparent);
+}
+.ap-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+.ap-agent-section {
+  padding: 12px var(--ap-pad);
+}
+.ap-agent-section + .ap-agent-section {
+  border-top: 1px solid color-mix(in srgb, var(--border-strong) 40%, transparent);
 }
 .ap-none {
+  padding: 14px var(--ap-pad);
   color: var(--text-muted);
 }
 .ap-agent {
   display: flex;
   align-items: flex-start;
-  gap: 8px;
+  gap: 10px;
+  min-width: 0;
+}
+.ap-agent > .agent-avatar {
+  margin-top: 2px;
+}
+.ap-agent.single {
+  align-items: center;
+}
+.ap-agent.single > .agent-avatar {
+  margin-top: 0;
 }
 .ap-agent-main {
   flex: 1;
@@ -5339,34 +5214,50 @@ button.action-target:hover {
 .ap-agent-top {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
   min-width: 0;
-  min-height: 22px;
+  min-height: 20px;
 }
 .ap-agent-name {
   flex-shrink: 0;
   max-width: 45%;
+  line-height: 20px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-weight: 600;
+}
+.ap-model-static {
+  flex-shrink: 1;
+  min-width: 0;
+  height: 20px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0 6px;
+  font-size: var(--fs-meta);
+  line-height: 18px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  color: var(--mb-fg);
+  background: var(--mb-bg);
 }
 .ap-model {
   appearance: none;
   -webkit-appearance: none;
   field-sizing: content;
   max-width: 100%;
-  height: 22px;
-  padding: 0 20px 0 8px;
+  height: 20px;
+  padding: 0 18px 0 6px;
   font: inherit;
-  line-height: 20px;
-  color: var(--text-primary);
-  background-color: color-mix(in srgb, var(--bg-tertiary) 75%, transparent);
+  line-height: 18px;
+  color: var(--text-secondary);
+  background-color: color-mix(in srgb, var(--bg-tertiary) 72%, transparent);
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5 6 7.5 9 4.5' stroke='%23767d8a' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
-  background-position: right 6px center;
-  border: 1px solid color-mix(in srgb, var(--border-strong) 55%, transparent);
-  border-radius: var(--radius-sm);
+  background-position: right 5px center;
+  border: 1px solid color-mix(in srgb, var(--border-strong) 48%, transparent);
+  border-radius: 4px;
   outline: none;
   cursor: pointer;
   transition:
@@ -5374,9 +5265,30 @@ button.action-target:hover {
     color 0.12s,
     box-shadow 0.12s;
 }
-.ap-model:hover {
-  color: var(--text-strong);
-  border-color: var(--border-strong);
+.ap-model.mb-agy,
+.ap-model.mb-codex,
+.ap-model.mb-claude,
+.ap-model.mb-cursor {
+  color: var(--mb-fg);
+  background-color: var(--mb-bg);
+  border-color: color-mix(in srgb, var(--mb-fg) 26%, transparent);
+}
+.ap-model option {
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+}
+@media (hover: hover) {
+  .ap-model:hover {
+    color: var(--text-strong);
+    border-color: var(--border-strong);
+  }
+  .ap-model.mb-agy:hover,
+  .ap-model.mb-codex:hover,
+  .ap-model.mb-claude:hover,
+  .ap-model.mb-cursor:hover {
+    color: var(--mb-fg);
+    border-color: color-mix(in srgb, var(--mb-fg) 56%, transparent);
+  }
 }
 .ap-model:focus-visible {
   color: var(--text-strong);
@@ -5386,14 +5298,14 @@ button.action-target:hover {
 .ap-meta {
   display: inline-flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 4px;
+  gap: 5px;
   min-width: 0;
   font-size: var(--fs-meta);
   color: var(--text-muted);
 }
 .ap-agent-state,
 .ap-goal {
+  margin-top: 3px;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -5408,51 +5320,85 @@ button.action-target:hover {
 .ap-agent.as-sleeping .ap-agent-state {
   color: var(--purple);
 }
-.ap-context {
+/* Same effort + context chip language as the chat's MessageStatus. */
+.ap-agent-status {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
   margin-top: 5px;
-  font-size: var(--fs-meta);
+}
+.ap-status-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 7px;
+  font-size: var(--fs-tag);
   font-variant-numeric: tabular-nums;
+  line-height: 17px;
   color: var(--text-muted);
-}
-.ap-context-bar {
-  width: 70px;
-  height: 4px;
-  overflow: hidden;
-  border-radius: 2px;
   background: var(--bg-tertiary);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  white-space: nowrap;
 }
-.ap-context-bar > span {
-  display: block;
-  height: 100%;
-  background: var(--accent);
+.ap-status-chip.ctx-warn {
+  color: var(--warning);
 }
-.ap-context-bar > span.high {
-  background: var(--warning);
+.ap-status-chip.ctx-high {
+  color: var(--error);
+}
+.ap-effort-chip {
+  gap: 4px;
+  padding-right: 4px;
+  border-color: color-mix(in srgb, var(--border-strong) 45%, var(--border));
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .ap-effort-chip:hover {
+    border-color: var(--border-strong);
+  }
+  .ap-effort-chip:hover .ap-effort-select {
+    color: var(--text-strong);
+  }
+}
+.ap-effort-chip:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+.ap-effort-select {
+  appearance: none;
+  -webkit-appearance: none;
+  field-sizing: content;
+  max-width: 100%;
+  padding: 0 13px 0 0;
+  font: inherit;
+  line-height: inherit;
+  color: var(--text-secondary);
+  background-color: transparent;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='9' height='9' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5 6 7.5 9 4.5' stroke='%23767d8a' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 1px center;
+  border: none;
+  outline: none;
+  cursor: pointer;
+}
+.ap-effort-select option {
+  background: var(--bg-elevated);
+  color: var(--text-primary);
 }
 .ap-agent-actions {
   display: flex;
+  flex-shrink: 0;
   gap: 2px;
+  margin-left: auto;
+  margin-block: -3px;
   margin-right: -5px;
-  opacity: 0;
-}
-.ap-agent:hover .ap-agent-actions,
-.ap-agent:focus-within .ap-agent-actions {
-  opacity: 1;
-}
-/* Touch has no hover (tablets included). */
-@media (hover: none) {
-  .model-picker-group-head,
-  .model-picker-option {
-    min-height: 36px;
-  }
-  .ap-agent-actions {
-    opacity: 1;
-  }
 }
 .ap-agent-actions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   width: 26px;
   height: 26px;
   font: inherit;
@@ -5468,46 +5414,105 @@ button.action-target:hover {
     background: var(--bg-hover);
   }
 }
+/* Full-width background tasks section inside an agent's popover block. */
+.ap-bg-section {
+  margin-top: 11px;
+  padding-top: 10px;
+  border-top: 1px solid color-mix(in srgb, var(--border-strong) 34%, transparent);
+}
+.ap-bg-head {
+  margin-bottom: 7px;
+  font-size: var(--fs-tag);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+.ap-popover-foot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  min-height: 36px;
+  padding: 4px var(--ap-pad);
+  background: color-mix(in srgb, var(--bg-secondary) 72%, transparent);
+  border-top: 1px solid color-mix(in srgb, var(--border-strong) 40%, transparent);
+  border-radius: 0 0 calc(var(--radius) - 1px) calc(var(--radius) - 1px);
+}
+.ap-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-left: auto;
+}
+.ap-actions > :last-child {
+  margin-right: calc(-1px - var(--panel-btn-pad));
+}
 .ap-add {
   margin-left: calc(-1px - var(--panel-btn-pad));
 }
-.ap-archived > summary {
-  cursor: pointer;
-  color: var(--text-muted);
-  font-size: var(--fs-meta);
-  padding: 4px 2px;
-  margin-top: 2px;
-  margin-bottom: 6px;
-}
-.ap-archived > summary:hover {
-  color: var(--text-secondary);
-}
-.ap-archived .ap-session {
-  opacity: 0.72;
-  margin-bottom: 6px;
+/* Touch has no hover (tablets included). */
+@media (hover: none) {
+  .model-picker-group-head,
+  .model-picker-option {
+    min-height: 36px;
+  }
 }
 
-/* An agent's background work, under its row, past its avatar. */
+/* Full-width background work cards inside an agent's popover section. */
 .tp-tasks {
-  margin: -2px 0 2px 30px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 .tp-task {
-  display: flex;
+  --tp-accent: var(--accent);
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas:
+    "type when stop"
+    "desc desc desc";
   align-items: center;
-  gap: 8px;
+  gap: 4px 7px;
   min-width: 0;
-  padding: 3px 0;
+  padding: 5px 9px 6px 11px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--bg-secondary) 78%, var(--bg-elevated));
+  border: 1px solid color-mix(in srgb, var(--border-strong) 72%, transparent);
+  border-radius: var(--radius-sm);
+  box-shadow: inset 2.5px 0 0 color-mix(in srgb, var(--tp-accent) 78%, transparent);
+  transition: border-color 0.12s;
 }
-/* One width for every kind and every action: the descriptions start, and
-   the times end, in one column. */
+.tp-kind-local_agent {
+  --tp-accent: var(--success);
+}
+.tp-kind-monitor {
+  --tp-accent: var(--warning);
+}
+.tp-wake {
+  --tp-accent: var(--purple);
+}
+@media (hover: hover) {
+  .tp-task:hover {
+    border-color: var(--border-strong);
+  }
+  .panel-btn.tp-stop:hover {
+    background: rgba(224, 108, 117, 0.1);
+  }
+}
+/* One width for every kind so the timestamps align in one column. */
 .tp-type {
+  grid-area: type;
   flex-shrink: 0;
-  min-width: calc(7ch + 12px);
+  min-width: calc(7ch + 8px);
   text-align: center;
-  padding: 0 6px;
+  padding: 0 4px;
   font-size: var(--fs-tag);
+  font-weight: 500;
   line-height: 15px;
-  border-radius: 8px;
+  border-radius: 3px;
   color: var(--accent);
   background: var(--accent-soft);
 }
@@ -5515,27 +5520,47 @@ button.action-target:hover {
   color: var(--success);
   background: rgba(152, 195, 121, 0.12);
 }
+.tp-type.t-monitor {
+  color: var(--warning);
+  background: rgba(229, 192, 123, 0.12);
+}
 .tp-type.t-wake {
   color: var(--purple);
   background: rgba(198, 120, 221, 0.12);
 }
 .tp-desc {
-  flex: 1;
+  grid-area: desc;
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font-size: var(--fs-text);
+  line-height: 1.45;
+  color: var(--text-primary);
+}
+.tp-when {
+  grid-area: when;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--text-secondary);
-}
-.tp-when {
-  flex-shrink: 0;
-  font-size: var(--fs-meta);
+  font-size: var(--fs-tag);
+  line-height: 15px;
+  font-variant-numeric: tabular-nums;
   color: var(--text-muted);
+  white-space: nowrap;
 }
 .tp-stop {
+  grid-area: stop;
   flex-shrink: 0;
-  min-width: calc(6ch + 2 * var(--panel-btn-pad) + 2px);
-  text-align: right;
+  min-height: 17px;
+  padding: 0 6px;
+  font-size: var(--fs-tag);
+  line-height: 15px;
+  color: var(--text-muted);
+  border-color: color-mix(in srgb, var(--border-strong) 55%, transparent);
+  text-align: center;
 }
 
 @media (max-width: 768px), (max-height: 500px) {
@@ -5592,32 +5617,50 @@ button.action-target:hover {
     min-height: 40px;
     font-size: var(--fs-text);
   }
-  /* A Stop as big as a finger, in a line no taller than its text. */
-  .ap-brief .panel-btn {
-    margin-block: -12px;
+  /* Bound to the visual viewport so the sheet stays above the mobile keyboard. */
+  .agent-popover-layer {
+    position: fixed;
+    top: var(--app-offset, 0px);
+    left: 0;
+    right: 0;
+    height: var(--app-height, 100%);
+    z-index: 98;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
   }
-  /* A finger's target, laid out as wide as the arrow, the arrow on the
-     card's edge. */
-  .ap-toggle {
-    width: 32px;
-    height: 32px;
-    margin: -10px;
-    padding-left: 10px;
+  .agent-popover-scrim {
+    display: block;
+    position: absolute;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.45);
   }
-  .ap-session-foot {
+  .agent-popover {
+    position: relative;
+    z-index: 1;
+    left: auto;
+    right: auto;
+    bottom: auto;
+    top: auto;
+    width: auto;
+    max-height: 82%;
+    border-left: none;
+    border-right: none;
+    border-bottom: none;
+    border-radius: 14px 14px 0 0;
+  }
+  .ap-popover-foot {
     padding-block: 0;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    border-radius: 0;
+  }
+  .ap-tab {
+    min-height: 32px;
+    padding: 0 10px;
   }
   .ap-agent-actions {
+    margin-block: -6px;
     margin-right: -12px;
-  }
-  .ap-session-head {
-    padding-block: 2px;
-  }
-  .ap-session-name {
-    padding: 8px 0;
-  }
-  .ap-archived > summary {
-    padding: 10px 0;
   }
   .bp-close,
   .bp-back {
@@ -5668,46 +5711,42 @@ button.action-target:hover {
   }
   .ap-model {
     height: auto;
-    min-height: 32px;
+    min-height: 28px;
     line-height: 1.4;
   }
-  .ap-agent > .agent-avatar {
-    margin-top: 5px;
+  .ap-effort-chip {
+    min-height: 28px;
+    padding: 0 6px 0 8px;
   }
-  /* Clear of the home indicator. */
+  .ap-effort-select {
+    min-height: 26px;
+  }
+  .ap-agent-name {
+    line-height: 28px;
+  }
+  .ap-agent > .agent-avatar {
+    margin-top: 2px;
+  }
+  /* Clear of the home indicator; overlay scrollbars need no extra gutter. */
   .side-panel-body {
-    padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px));
+    scrollbar-gutter: auto;
+    padding: 10px 12px calc(24px + env(safe-area-inset-bottom, 0px));
   }
   .side-panel-body.flush {
     padding-bottom: env(safe-area-inset-bottom, 0px);
   }
-  /* A background task's description wraps beside its kind, its time under
-     it, its button at the edge across both. */
   .tp-task {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    grid-template-areas:
-      "type desc stop"
-      ". when stop";
-    align-items: baseline;
-    gap: 2px 10px;
-    padding: 4px 0;
-  }
-  .tp-type {
-    grid-area: type;
+    gap: 4px 8px;
+    padding: 6px 10px 7px 12px;
   }
   .tp-desc {
-    grid-area: desc;
     white-space: normal;
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 3;
-  }
-  .tp-when {
-    grid-area: when;
+    -webkit-line-clamp: 4;
   }
   .tp-stop {
-    grid-area: stop;
-    align-self: center;
+    min-height: 28px;
+    padding: 0 9px;
+    font-size: var(--fs-tag);
+    line-height: normal;
   }
 }

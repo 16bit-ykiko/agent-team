@@ -18,7 +18,7 @@ function useViewportWidth(): number {
   return width;
 }
 
-// Width until the user drags one: lists (agents, tasks) and code grow with
+// Width until the user drags one: list and wide panels grow with
 // the window, so a full-screen window gives them the room it has.
 export function autoPanelWidth(kind: "list" | "wide", viewport: number): number {
   const [share, min, max] = kind === "wide" ? [0.42, 560, 1100] : [0.24, 380, 560];

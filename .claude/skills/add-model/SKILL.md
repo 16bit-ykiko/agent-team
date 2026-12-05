@@ -79,7 +79,7 @@ npm run smoke:agy -- agy/gemini-3.8-flash low      # events, report_progress cal
 
 ## Retiring a model
 
-The picker lists only current models. A model dropped from `MODEL_OPTIONS` moves to `LEGACY_MODELS` (same file): agents still on it keep their effort levels and thinking settings, and move with `/model <id>` (or the model menu in the Agents panel) — the session resumes on the new model with its history. An id in neither list is treated as a newer Claude model (fast mode, adaptive thinking), a `cursor/` one as a Cursor model without parameters, an `agy/` one as an agy model without thought levels, so a just-released model can be tried with `/model` before its preset exists; the CLI rejects ids it does not know on the next turn.
+The picker lists only current models. A model dropped from `MODEL_OPTIONS` moves to `LEGACY_MODELS` (same file): agents still on it keep their effort levels and thinking settings, and move with `/model <id>` (or the model menu in the agent popover) — the session resumes on the new model with its history. An id in neither list is treated as a newer Claude model (fast mode, adaptive thinking), a `cursor/` one as a Cursor model without parameters, an `agy/` one as an agy model without thought levels, so a just-released model can be tried with `/model` before its preset exists; the CLI rejects ids it does not know on the next turn.
 
 ## Tests
 

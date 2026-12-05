@@ -20,7 +20,7 @@ export function defaultModelId(models: ModelOption[]): string {
   return models[0]?.id ?? "";
 }
 
-export function backendOfModel(model: string, models: ModelOption[]): ModelOption["backend"] {
+export function backendOfModel(model: string, models: ModelOption[] = []): ModelOption["backend"] {
   const known = models.find((m) => m.id === model)?.backend;
   if (known) return known;
   if (model.startsWith("agy/")) return "agy";

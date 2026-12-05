@@ -412,7 +412,7 @@ function seed(): void {
         "改动在 `webview/src/styles.css` 和 `webview/src/panels/SidePanel.tsx:62`。测试：",
         "",
         "```bash",
-        "npx vitest run tests/agents-panel.test.tsx tests/files-panel.test.tsx",
+        "npx vitest run tests/agent-popover.test.tsx tests/files-panel.test.tsx",
         "```",
       ].join("\n"),
       [
@@ -424,7 +424,7 @@ function seed(): void {
           2,
         ),
         bash(
-          "npx vitest run tests/agents-panel.test.tsx tests/files-panel.test.tsx",
+          "npx vitest run tests/agent-popover.test.tsx tests/files-panel.test.tsx",
           " Test Files  2 passed (2)\n      Tests  31 passed (31)",
           3,
         ),

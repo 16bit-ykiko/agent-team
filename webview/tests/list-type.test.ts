@@ -43,7 +43,7 @@ const scale = (vars: string) =>
 describe("the lists' type", () => {
   it("sizes their text from the scale, so a phone takes it all a size up", () => {
     const list =
-      /^\.(task-|ws-group|ws-archive|search-result|unread-badge|sidebar-empty|side-panel-|panel-btn|agents-panel|ap-|tasks-panel|tp-|board-page|bp-|fp-|file-note|dir-entry|change)/;
+      /^\.(task-|ws-group|ws-archive|search-result|unread-badge|sidebar-empty|side-panel-|panel-btn|agent-popover|ap-|tp-|board-page|bp-|fp-|file-note|dir-entry|change)/;
     // Glyphs (+, ×, arrows, dots) and headings are sized for themselves.
     const own = new Set([
       ".ws-group-add",
@@ -53,7 +53,6 @@ describe("the lists' type", () => {
       ".bp-name-input",
       ".bp-detail-title",
       ".ap-agent-actions button",
-      ".ap-toggle",
     ]);
     const raw = all
       .filter((r) => r.selectors.some((s) => list.test(s) && !own.has(s)))
@@ -129,25 +128,31 @@ describe("the lists' type", () => {
     expect(rule(".code-gutter").body).toMatch(/position:\s*sticky/);
     expect(rule(".ap-agent-name").body).toMatch(/text-overflow:\s*ellipsis/);
     expect(rule(".side-panel-body", PHONE).body).toMatch(/safe-area-inset-bottom/);
-    expect(rule(".tp-task", PHONE).body).toMatch(/"type desc stop"\s*"\. when stop"/);
+    // The mobile sheet shares the app's visual viewport variables so it stays above the keyboard.
+    expect(rule(".agent-popover-layer", PHONE).body).toMatch(/top:\s*var\(--app-offset/);
+    expect(rule(".agent-popover-layer", PHONE).body).toMatch(/height:\s*var\(--app-height/);
+    expect(rule(".agent-popover", PHONE).body).toMatch(/max-height:\s*\d+%/);
+    expect(rule(".tp-task").body).toMatch(/"type when stop"\s*"desc desc desc"/);
     expect(rule(".tp-desc", PHONE).body).toMatch(/white-space:\s*normal/);
   });
 
-  it("parts a card into sections on one edge: header, where and what, agents, actions", () => {
+  it("parts the agent popover cleanly on one edge and lets background tasks use full width", () => {
     const body = (sel: string) =>
-      all.find((r) => r.selectors.includes(sel) && r.media === null)!.body;
-    for (const sel of [".ap-session-head", ".ap-brief", ".ap-info", ".ap-agents"]) {
+      all
+        .filter((r) => r.selectors.includes(sel) && r.media === null)
+        .map((r) => r.body)
+        .join("");
+    for (const sel of [".ap-tabs", ".ap-agent-section", ".ap-popover-foot"]) {
       expect(body(sel)).toMatch(/padding:[^;]*var\(--ap-pad\)/);
     }
-    expect(body(".ap-agents")).toMatch(/border-top:\s*1px solid/);
-    expect(body(".ap-session-foot")).toMatch(/border-top:\s*1px solid/);
-    expect(body(".ap-session-foot")).toMatch(/padding:\s*4px var\(--ap-pad\)/);
-    // Mobile Stop uses negative vertical margins to keep a 40px touch target;
-    // clipping the card would shave off the bottom of its hit area.
-    expect(body(".ap-session")).not.toMatch(/overflow:\s*hidden/);
-    // A button at the edge puts its label there, not its border.
+    expect(body(".ap-bg-section")).toMatch(/border-top:\s*1px solid/);
+    expect(body(".ap-popover-foot")).toMatch(/border-top:\s*1px solid/);
+    expect(body(".ap-popover-foot")).toMatch(/padding:\s*4px var\(--ap-pad\)/);
     expect(body(".ap-add")).toMatch(/margin-left:\s*calc\(-1px - var\(--panel-btn-pad\)\)/);
-    expect(body(".ap-toggle")).toMatch(/text-align:\s*left/);
+    expect(body(".tp-tasks")).not.toMatch(/margin-left/);
+    expect(body(".tp-task")).toMatch(/border:\s*1px solid/);
+    expect(body(".tp-desc")).toMatch(/grid-area:\s*desc/);
+    expect(body(".tp-desc")).toMatch(/-webkit-line-clamp/);
   });
 
   it("keeps every grey of the text readable on every background, each step apart", () => {
@@ -217,10 +222,10 @@ describe("the lists' type", () => {
     const pad = (media: string | null) =>
       Number(/--panel-btn-pad:\s*(\d+)px/.exec(rule(".panel-btn", media).body)![1]);
     const edge = rule(".ap-actions > :last-child");
-    expect(edge.selectors).toEqual([".ap-actions > :last-child", ".tp-stop"]);
+    expect(edge.selectors).toEqual([".ap-actions > :last-child"]);
     expect(edge.body).toMatch(/margin-right:\s*calc\(-1px - var\(--panel-btn-pad\)\)/);
-    // The padding an edge button takes back fits in the card's own.
-    const cardPad = Number(/--ap-pad:\s*(\d+)px/.exec(rule(".ap-session").body)![1]);
+    // The padding an edge button takes back fits in the popover's own.
+    const cardPad = Number(/--ap-pad:\s*(\d+)px/.exec(rule(".agent-popover").body)![1]);
     expect(pad(null) + 1).toBeLessThanOrEqual(cardPad);
     expect(pad(PHONE) + 1).toBeLessThanOrEqual(cardPad);
     // An icon button is wider than its 16px icon: the difference, taken back.
@@ -229,13 +234,7 @@ describe("the lists' type", () => {
       -Number(/margin-right:\s*(-?\d+)px/.exec(rule(".ap-agent-actions", media).body)![1]);
     expect(iconPad(null, rule(".ap-agent-actions button").body)).toBe(true);
     expect(iconPad(PHONE, rule(".ap-agent-actions button", PHONE).body)).toBe(true);
-    // Stop and Cancel one width, so the times beside them end in a column.
-    const own = (sel: string) =>
-      all
-        .filter((r) => r.selectors.includes(sel) && !r.media)
-        .map((r) => r.body)
-        .join("");
-    expect(own(".tp-stop")).toMatch(/min-width:\s*calc\(6ch/);
+    // Every kind tag shares one width, so timestamps align in a column.
     expect(rule(".tp-type").body).toMatch(/min-width:\s*calc\(7ch/);
   });
 

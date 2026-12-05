@@ -94,6 +94,7 @@ export const BoardPage = memo(function BoardPage({
   project,
   issues = NO_MODULES,
   sessions,
+  initialObjectiveId = null,
   onClose,
   onOpenSession,
   onAskLead,
@@ -104,6 +105,7 @@ export const BoardPage = memo(function BoardPage({
   project: Project;
   issues?: IssueModules;
   sessions: Map<string, SessionInfo>;
+  initialObjectiveId?: string | null;
   onClose: () => void;
   onOpenSession: (workspaceId: string) => void;
   onAskLead: ((objectiveId: string) => void) | null;
@@ -124,13 +126,19 @@ export const BoardPage = memo(function BoardPage({
   // The details' scroll when a file was opened from them, to come back to.
   const returnScroll = useRef<number | null>(null);
   const [view, setView] = useState<"list" | "graph">("list");
-  const [filter, setFilter] = useState<BoardFilter>({
+  const initialObj = initialObjectiveId
+    ? project.objectives.find((o): o is Objective => !isBroken(o) && o.id === initialObjectiveId)
+    : undefined;
+  const [filter, setFilter] = useState<BoardFilter>(() => ({
     area: null,
-    statuses: ["active", "later"],
+    statuses:
+      initialObj && initialObj.status !== "active" && initialObj.status !== "later"
+        ? ["active", "later", initialObj.status]
+        : ["active", "later"],
     search: "",
-    archive: false,
-  });
-  const [selected, setSelected] = useState<string | null>(null);
+    archive: Boolean(initialObj?.archived),
+  }));
+  const [selected, setSelected] = useState<string | null>(() => initialObj?.id ?? null);
   const [issueFilter, setIssueFilter] = useState<IssueFilter>(DEFAULT_ISSUE_FILTER);
   const [selectedIssue, setSelectedIssue] = useState<string | null>(null);
   useEffect(() => {
@@ -139,6 +147,13 @@ export const BoardPage = memo(function BoardPage({
   const pageRef = useRef<HTMLDivElement>(null);
   const mainRef = useRef<HTMLElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
+  const revealedInitial = useRef(false);
+  useEffect(() => {
+    if (!revealedInitial.current && initialObjectiveId) {
+      revealedInitial.current = true;
+      reveal(mainRef.current, initialObjectiveId);
+    }
+  }, [initialObjectiveId]);
 
   const objectives = useMemo(
     () => project.objectives.filter((o): o is Objective => !isBroken(o)),

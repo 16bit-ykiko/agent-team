@@ -16,6 +16,7 @@ import { copySelectionAsMarkdown } from "./clipboard";
 import { CodeBlock, CopyButton, MdBlock, StreamingMdBlock } from "./markdown";
 import { AgentAvatar, Avatar } from "../workspace/avatar";
 import { shortModel, formatTokens, formatDuration, formatRunTime } from "../format";
+import { backendOfModel } from "../workspace/ModelPicker";
 
 function renderMentionContent(content: string, agents: AgentInfo[]) {
   const match = content.match(/^@(\S+)(\s+|$)/);
@@ -925,12 +926,14 @@ export const MessageItem = memo(function MessageItem({
   onCancelQueued,
   onLoadDetails,
   onOpenWorkspace,
+  onOpenAgent,
 }: {
   msg: Message;
   agents: AgentInfo[];
   compact?: boolean;
   highlight?: boolean;
   onOpenWorkspace?: (workspaceId: string) => void;
+  onOpenAgent?: (agentId: string, anchor: HTMLElement) => void;
   onQuote?: (msg: Message) => void;
   onLoadSubagentEvents?: (messageId: string, taskId: string) => void;
   onCancelSubagent?: (agentId: string, taskId: string) => void;
@@ -1090,7 +1093,19 @@ export const MessageItem = memo(function MessageItem({
                 />
               </div>
             ) : agent ? (
-              <AgentAvatar agent={agent} size={32} />
+              onOpenAgent ? (
+                <button
+                  type="button"
+                  className="message-avatar-btn"
+                  title={`Inspect ${agent.name}`}
+                  aria-label={`Inspect ${agent.name}`}
+                  onClick={(e) => onOpenAgent(agent.id, e.currentTarget)}
+                >
+                  <AgentAvatar agent={agent} size={32} />
+                </button>
+              ) : (
+                <AgentAvatar agent={agent} size={32} />
+              )
             ) : (
               <div className="avatar-user">?</div>
             )}
@@ -1134,7 +1149,17 @@ export const MessageItem = memo(function MessageItem({
                     <span className="message-author" style={{ color: agent.color }}>
                       {agent.name}
                     </span>
-                    <span className="message-model">{shortModel(msg.model ?? agent.model)}</span>
+                    {(() => {
+                      const modelId = msg.model ?? agent.model;
+                      return (
+                        <span
+                          className={`message-model mb-${backendOfModel(modelId)}`}
+                          title={modelId}
+                        >
+                          {shortModel(modelId)}
+                        </span>
+                      );
+                    })()}
                   </>
                 ) : null}
                 <span className="message-time">{time}</span>
