@@ -1,7 +1,24 @@
 import { useState, useRef, useEffect, type RefObject } from "react";
 import { EffortSelect, effortOf } from "./EffortSelect";
+import { ModelPicker, defaultModelId } from "./ModelPicker";
 import type { AgentPreset, ModelOption, HostInfo } from "../state/useServer";
 import { isImageAvatar } from "./avatar";
+
+// Only dismiss on clicks that started on the backdrop itself (never after a
+// drag out of an input or a click that first closes a nested popover).
+function useOverlayDismiss(onClose: () => void, blocked = false) {
+  const ignoreRef = useRef(false);
+  return {
+    onMouseDown: (e: React.MouseEvent) => {
+      ignoreRef.current = e.target !== e.currentTarget || blocked;
+    },
+    onClick: (e: React.MouseEvent) => {
+      const ignore = ignoreRef.current;
+      ignoreRef.current = false;
+      if (!ignore && e.target === e.currentTarget) onClose();
+    },
+  };
+}
 
 // Small modal confirmation used for destructive actions (purging archived
 // workspaces). Enter confirms, Escape cancels.
@@ -22,8 +39,9 @@ export function ConfirmDialog({
 }) {
   const confirmRef = useRef<HTMLButtonElement>(null);
   useDialogKeys(confirmRef, onClose);
+  const overlay = useOverlayDismiss(onClose);
   return (
-    <div className="dialog-overlay" onClick={onClose}>
+    <div className="dialog-overlay" {...overlay}>
       <div className="dialog dialog-confirm" onClick={(e) => e.stopPropagation()}>
         <div className="dialog-title">{title}</div>
         <p className="dialog-body">{body}</p>
@@ -67,13 +85,6 @@ function useDialogKeys(focus: RefObject<HTMLElement | null>, onClose: () => void
   }, [focus]);
 }
 
-const BACKEND_GROUPS: Array<[ModelOption["backend"], string]> = [
-  ["claude", "Claude"],
-  ["codex", "Codex"],
-  ["cursor", "Cursor"],
-  ["agy", "Antigravity"],
-];
-
 export function AddAgentDialog({
   presets,
   models,
@@ -95,7 +106,8 @@ export function AddAgentDialog({
   ) => void;
 }) {
   const [selectedPreset, setSelectedPreset] = useState(0);
-  const [model, setModel] = useState(models[0]?.id ?? "");
+  const [model, setModel] = useState(() => defaultModelId(models));
+  const [modelOpen, setModelOpen] = useState(false);
   // "" for the model's default; kept across models that have the level.
   const [effort, setEffort] = useState("");
   const chooseModel = (next: string) => {
@@ -110,10 +122,11 @@ export function AddAgentDialog({
   const onAccount = models.find((m) => m.id === model)?.backend === "claude";
   const finalName = customName || preset?.name || "Agent";
   const nameRef = useRef<HTMLInputElement>(null);
-  useDialogKeys(nameRef, onClose);
+  useDialogKeys(nameRef, () => (modelOpen ? setModelOpen(false) : onClose()));
+  const overlay = useOverlayDismiss(onClose, modelOpen);
 
   return (
-    <div className="dialog-overlay" onClick={onClose}>
+    <div className="dialog-overlay" {...overlay}>
       <div className="dialog" onClick={(e) => e.stopPropagation()}>
         <div className="dialog-title">Add Agent</div>
 
@@ -161,25 +174,16 @@ export function AddAgentDialog({
           />
         </label>
 
-        <label className="dialog-field">
+        <div className="dialog-field">
           <span>Model</span>
-          <select value={model} onChange={(e) => chooseModel(e.target.value)}>
-            {BACKEND_GROUPS.map(([backend, label]) => {
-              const group = models.filter((m) => m.backend === backend);
-              return (
-                group.length > 0 && (
-                  <optgroup key={backend} label={label}>
-                    {group.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.label}
-                      </option>
-                    ))}
-                  </optgroup>
-                )
-              );
-            })}
-          </select>
-        </label>
+          <ModelPicker
+            models={models}
+            value={model}
+            open={modelOpen}
+            onOpenChange={setModelOpen}
+            onChange={chooseModel}
+          />
+        </div>
 
         {effortOf(models, model).levels.length > 0 && (
           <label className="dialog-field">
@@ -317,6 +321,7 @@ export function CreateWorkspaceDialog({
   useDialogKeys(nameRef, () =>
     suggestOpen && suggestions.length > 0 ? setSuggestOpen(false) : onClose(),
   );
+  const overlay = useOverlayDismiss(onClose);
 
   const canSubmit = dirPath.trim().length > 0;
   const defaultName = dirPath.split("/").filter(Boolean).pop() ?? "";
@@ -336,7 +341,7 @@ export function CreateWorkspaceDialog({
   };
 
   return (
-    <div className="dialog-overlay" onClick={onClose}>
+    <div className="dialog-overlay" {...overlay}>
       <form className="dialog" onClick={(e) => e.stopPropagation()} onSubmit={handleSubmit}>
         <div className="dialog-title">New Workspace</div>
         <label className="dialog-field">

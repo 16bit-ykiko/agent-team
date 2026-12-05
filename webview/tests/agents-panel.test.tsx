@@ -175,10 +175,10 @@ describe("AgentsPanel", () => {
     );
     expect(container.querySelector(".ap-agent")).toBeNull();
     const brief = (id: string) => container.querySelector(`[aria-label="${id}"] .ap-brief`)!;
-    // An idle agent shows how full its context is; a working one what it does.
+    // An idle agent shows its model and how full its context is; a working one what it does.
     // (Each line starts with the agent's avatar, "A" here.)
-    expect(brief("clice · lead").textContent).toBe("Alead-a225k");
-    expect(brief("modules").textContent).toBe("Akisararunning testsStop");
+    expect(brief("clice · lead").textContent).toBe("Alead-aopus 5.5 [1m]225k");
+    expect(brief("modules").textContent).toBe("Akisaraopus 5.5 [1m]running testsStop");
     // A running turn stops without unfolding.
     fireEvent.click(within(brief("modules") as HTMLElement).getByText("Stop"));
     expect(a.onStop).toHaveBeenCalledWith("w1");
@@ -296,6 +296,34 @@ describe("AgentsPanel", () => {
     expect(own.textContent).toBe("Reports to lead");
     fireEvent.click(own);
     expect(a.onSetReporting).toHaveBeenCalledWith("w1", false);
+  });
+
+  it("leaves out the brief row when a folded session has no agents, and tags models by backend", () => {
+    const empty = ws("empty", {
+      name: "test-gemini",
+      projectLink: { projectId: "p1", role: "worker" },
+      agents: [],
+    });
+    const agy = ws("agy", {
+      name: "neon-run",
+      projectLink: { projectId: "p1", role: "worker" },
+      agents: [agent("alice", { model: "agy/gemini-4-neon" })],
+    });
+    const { container } = render(
+      <AgentsPanel
+        sessions={[lead, agy, empty]}
+        project={project}
+        activeWsId="lead"
+        connected
+        models={[]}
+        actions={actions()}
+        overview
+      />,
+    );
+    expect(container.querySelector('[aria-label="test-gemini"] .ap-brief')).toBeNull();
+    const model = container.querySelector('[aria-label="neon-run"] .ap-brief-model')!;
+    expect(model.textContent).toBe("gemini 4 neon");
+    expect(model.className).toContain("mb-agy");
   });
 
   it("keeps archived sessions folded away, restorable", () => {
@@ -609,14 +637,27 @@ describe("the agents panel in the app", () => {
     const options = [...card.querySelectorAll(".ap-model option")].map((o) => o.textContent);
     expect(options).toEqual(["composer 2.5", "grok 4.7"]);
     fireEvent.click(within(card as HTMLElement).getByText("+ Agent"));
-    const groups = [...document.querySelectorAll(".dialog optgroup")].map((g) => [
-      g.getAttribute("label"),
-      [...g.querySelectorAll("option")].map((o) => o.textContent),
+    fireEvent.click(document.querySelector(".model-picker-trigger")!);
+    const heads = [...document.querySelectorAll(".model-picker-group")].map((g) => [
+      g.querySelector(".model-picker-group-label")!.textContent,
+      g.querySelector(".model-picker-group-head")!.getAttribute("aria-expanded"),
     ]);
-    expect(groups).toEqual([
-      ["Claude", ["Opus"]],
-      ["Cursor", ["Composer 2.5", "Grok 4.7"]],
+    expect(heads).toEqual([
+      ["Claude", "false"],
+      ["Cursor", "false"],
     ]);
+    fireEvent.click(
+      document.querySelector(
+        '.model-picker-group[data-backend="cursor"] .model-picker-group-head',
+      )!,
+    );
+    expect(
+      [
+        ...document.querySelectorAll(
+          '.model-picker-group[data-backend="cursor"] .model-picker-option',
+        ),
+      ].map((o) => o.textContent),
+    ).toEqual(["Composer 2.5", "Grok 4.7"]);
   });
 
   it("offers the Claude accounts only for a Claude model", () => {
@@ -633,10 +674,17 @@ describe("the agents panel in the app", () => {
     const fields = () =>
       [...document.querySelectorAll(".dialog-field > span")].map((e) => e.textContent);
     expect(fields()).toContain("Account");
-    const [modelSelect, accountSelect] =
-      document.querySelectorAll<HTMLSelectElement>(".dialog select");
+    const accountSelect = document.querySelector<HTMLSelectElement>(".dialog select")!;
     fireEvent.change(accountSelect, { target: { value: "work" } });
-    fireEvent.change(modelSelect, { target: { value: "cursor/composer-2.5" } });
+    fireEvent.click(document.querySelector(".model-picker-trigger")!);
+    fireEvent.click(
+      document.querySelector(
+        '.model-picker-group[data-backend="cursor"] .model-picker-group-head',
+      )!,
+    );
+    fireEvent.click(
+      document.querySelector('.model-picker-option[data-model="cursor/composer-2.5"]')!,
+    );
     expect(fields()).not.toContain("Account");
     fireEvent.click(document.querySelector(".dialog .btn-primary")!);
     const added = sock.frames().find((f) => f.type === "add_agent")!;
@@ -651,7 +699,7 @@ describe("the agents panel in the app", () => {
     fireEvent.click(document.querySelector('[aria-label="clice · lead"] .ap-toggle')!);
     const leadCard = within(document.querySelector('[aria-label="clice · lead"]') as HTMLElement);
     fireEvent.click(leadCard.getByText("+ Agent"));
-    const [, accountSelect] = document.querySelectorAll<HTMLSelectElement>(".dialog select");
+    const accountSelect = document.querySelector<HTMLSelectElement>(".dialog select")!;
     fireEvent.change(accountSelect, { target: { value: "work" } });
     fireEvent.click(document.querySelector(".dialog .btn-primary")!);
     expect(sock.frames().find((f) => f.type === "add_agent")).toMatchObject({

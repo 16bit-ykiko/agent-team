@@ -2,6 +2,7 @@ import { Fragment, memo, useState } from "react";
 import type { AgentInfo, ModelOption, Project, Workspace } from "../state/useServer";
 import { AgentAvatar } from "../workspace/avatar";
 import { EffortSelect, effortOf } from "../workspace/EffortSelect";
+import { backendOfModel } from "../workspace/ModelPicker";
 import { agentState, stateLabel } from "../workspace/agents";
 import { formatRelative, formatTokens, shortModel } from "../format";
 import { DEFAULT_BRANCH, sessionName, sessionState, sessionWork } from "./scope";
@@ -107,8 +108,10 @@ function SessionCard({
   // Stop ends a running turn; background work has its own stops, and a
   // sleeping session archives like an idle one.
   const busy = state === "working" || state === "waiting";
+  const awaits = !!w.awaitsUser && state === "idle";
   const name = sessionName(w, project);
   const tasks = workCount([w]);
+  const showBrief = !open && (w.agents.length > 0 || tasks > 0 || state === "working");
   // Where it works, when that is not the project's own checkout.
   const branch = w.git?.branch;
   const elsewhere =
@@ -120,7 +123,7 @@ function SessionCard({
   );
   return (
     <section
-      className={`ap-session ss-${state}${active ? " active" : ""}${open ? " open" : ""}`}
+      className={`ap-session ss-${state}${active ? " active" : ""}${open ? " open" : ""}${awaits ? " awaits" : ""}`}
       aria-label={w.name}
     >
       <header className="ap-session-head">
@@ -150,17 +153,24 @@ function SessionCard({
         </button>
         <span className="ap-when">{formatRelative(w.lastMessageAt ?? w.createdAt)}</span>
       </header>
-      {!open && (
+      {showBrief && (
         <div className="ap-brief">
-          {w.agents.map((a) => (
-            <span key={a.id} className="ap-brief-agent">
-              <AgentAvatar agent={a} size={16} />
-              <span className="clip" style={{ color: a.color }}>
-                {a.name}
+          {w.agents.map((a) => {
+            const meta = brief(a, connected);
+            const backend = backendOfModel(a.model, models);
+            return (
+              <span key={a.id} className="ap-brief-agent">
+                <AgentAvatar agent={a} size={15} />
+                <span className="clip" style={{ color: a.color }}>
+                  {a.name}
+                </span>
+                <span className={`ap-brief-model mb-${backend}`} title={a.model}>
+                  {shortModel(a.model)}
+                </span>
+                {meta && <span className={`ap-brief-meta as-${agentState(a)}`}>{meta}</span>}
               </span>
-              <span className={`ap-brief-meta as-${agentState(a)}`}>{brief(a, connected)}</span>
-            </span>
-          ))}
+            );
+          })}
           {tasks > 0 && <span className="ap-brief-tasks">{tasksTag(w)}</span>}
           {state === "working" && <span className="ap-actions">{stop}</span>}
         </div>
@@ -377,11 +387,7 @@ function AgentRow({
 // only on its own kind). The current one leads even when the list has
 // dropped it.
 function switchable(a: AgentInfo, models: ModelOption[]): string[] {
-  const prefix = /^(cursor|agy)\//.exec(a.model)?.[1] as "cursor" | "agy" | undefined;
-  const backend =
-    models.find((m) => m.id === a.model)?.backend ??
-    prefix ??
-    (a.model.startsWith("gpt-") ? "codex" : "claude");
+  const backend = backendOfModel(a.model, models);
   const ids = models.filter((m) => m.backend === backend).map((m) => m.id);
   return ids.includes(a.model) ? ids : [a.model, ...ids];
 }

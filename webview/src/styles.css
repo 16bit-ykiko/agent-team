@@ -2542,27 +2542,52 @@ button.action-target:hover {
 .dialog-field {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 5px;
   margin-bottom: 12px;
 }
-.dialog-field span {
+.dialog-field > span {
   font-size: 12px;
   color: var(--text-secondary);
 }
 .dialog-field input,
-.dialog-field select {
+.dialog-field select,
+.model-picker-trigger {
+  height: 36px;
   background: var(--bg-tertiary);
-  border: 1px solid var(--border);
+  border: 1px solid color-mix(in srgb, var(--border-strong) 75%, transparent);
   border-radius: var(--radius-sm);
-  color: var(--text-primary);
-  padding: 7px 10px;
+  color: var(--text-strong);
+  padding: 0 10px;
   font-family: inherit;
   font-size: 13px;
   outline: none;
+  transition:
+    border-color 0.12s,
+    box-shadow 0.12s;
+}
+.dialog-field input::placeholder {
+  color: var(--text-muted);
+}
+.dialog-field select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 30px;
+  cursor: pointer;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5 6 7.5 9 4.5' stroke='%23767d8a' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+}
+.dialog-field input:hover,
+.dialog-field select:hover,
+.model-picker-trigger:hover {
+  border-color: var(--border-strong);
 }
 .dialog-field input:focus,
-.dialog-field select:focus {
+.dialog-field select:focus,
+.model-picker-trigger:focus-visible,
+.model-picker-trigger.open {
   border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
 }
 .dialog-actions {
   display: flex;
@@ -2572,7 +2597,7 @@ button.action-target:hover {
 }
 .preset-grid {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(72px, 1fr));
   gap: 8px;
   margin-bottom: 16px;
 }
@@ -2580,20 +2605,192 @@ button.action-target:hover {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
-  padding: 8px 4px;
+  gap: 5px;
+  padding: 10px 6px;
   border-radius: var(--radius);
   cursor: pointer;
-  border: 2px solid transparent;
+  border: 1px solid transparent;
   font-size: 11px;
   color: var(--text-secondary);
+  transition:
+    background-color 0.12s,
+    border-color 0.12s,
+    color 0.12s;
 }
 .preset-item:hover {
   background: var(--bg-hover);
+  color: var(--text-primary);
 }
 .preset-item.selected {
-  border-color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 75%, transparent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--text-strong);
+}
+
+.mb-agy {
+  --mb-fg: var(--accent);
+  --mb-bg: var(--accent-soft);
+}
+.mb-codex {
+  --mb-fg: var(--success);
+  --mb-bg: rgba(152, 195, 121, 0.14);
+}
+.mb-claude {
+  --mb-fg: var(--warning);
+  --mb-bg: rgba(229, 192, 123, 0.12);
+}
+.mb-cursor {
+  --mb-fg: var(--purple);
+  --mb-bg: rgba(198, 120, 221, 0.14);
+}
+
+.model-picker {
+  display: flex;
+  flex-direction: column;
+}
+.model-picker-trigger {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+}
+.model-picker-value {
+  flex: 1;
+}
+.model-picker-backend {
+  flex-shrink: 0;
+  padding: 1px 7px;
+  border-radius: 99px;
+  font-size: var(--fs-tag);
+  font-weight: 500;
+  line-height: 15px;
+  color: var(--mb-fg);
+  background: var(--mb-bg);
+}
+.model-picker-caret {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 12px;
+  height: 12px;
+  color: var(--text-muted);
+}
+.model-picker-caret svg {
+  transition: transform 0.14s;
+}
+.model-picker-caret svg.rotated {
+  transform: rotate(180deg);
+}
+.model-picker-menu {
+  position: fixed;
+  z-index: 120;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  padding: 4px;
+  max-height: min(440px, 55dvh);
+  overflow-y: auto;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.model-picker-group {
+  display: flex;
+  flex-direction: column;
+}
+.model-picker-group + .model-picker-group {
+  margin-top: 2px;
+  padding-top: 2px;
+  border-top: 1px solid color-mix(in srgb, var(--border-strong) 40%, transparent);
+}
+.model-picker-group-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 4px 8px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: var(--fs-meta);
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+.model-picker-group-head:hover {
+  background: var(--bg-hover);
+  color: var(--text-strong);
+}
+.model-picker-arrow {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+  color: var(--text-muted);
+}
+.model-picker-arrow svg {
+  transition: transform 0.12s;
+}
+.model-picker-arrow svg.rotated {
+  transform: rotate(-90deg);
+}
+.model-picker-group-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--mb-fg);
+}
+.model-picker-group-label {
+  flex: 1;
+}
+.model-picker-group-count {
+  font-weight: 400;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.model-picker-options {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 2px 0 4px 12px;
+}
+.model-picker-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 4px 8px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: var(--fs-text);
+  text-align: left;
+  cursor: pointer;
+}
+.model-picker-option:hover {
+  background: var(--bg-hover);
+  color: var(--text-strong);
+}
+.model-picker-option.selected {
   background: var(--bg-active);
+  color: var(--text-strong);
+  font-weight: 600;
+}
+.model-picker-check {
+  margin-left: auto;
+  flex-shrink: 0;
+  color: var(--accent);
 }
 
 /* ---- System status panel ------------------------------------------------ */
@@ -4871,7 +5068,8 @@ button.action-target:hover {
 .agents-panel {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 6px;
+  min-width: 0;
   font-size: var(--fs-text);
 }
 /* A card of sections parted by hairlines, every one starting on the edge
@@ -4879,24 +5077,39 @@ button.action-target:hover {
    agents, the session's actions. */
 .ap-session {
   --ap-pad: 12px;
+  min-width: 0;
   background: var(--bg-primary);
-  border: 1px solid var(--border);
+  border: 1px solid color-mix(in srgb, var(--border-strong) 45%, transparent);
   border-radius: var(--radius);
+  transition:
+    border-color 0.12s,
+    background-color 0.12s;
+}
+.ap-session:not(.open):hover {
+  border-color: color-mix(in srgb, var(--border-strong) 85%, transparent);
+  background: color-mix(in srgb, var(--bg-elevated) 45%, var(--bg-primary));
+}
+.ap-session.open {
+  border-color: var(--border-strong);
+}
+.ap-session.awaits:not(.active) {
+  border-color: rgba(229, 192, 123, 0.28);
 }
 .ap-session.active {
-  border-color: var(--accent-soft);
+  background: color-mix(in srgb, var(--accent) 7%, var(--bg-primary));
+  border-color: color-mix(in srgb, var(--accent) 36%, transparent);
   box-shadow: inset 2px 0 0 var(--accent);
 }
 .ap-session-head {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
-  padding: 10px var(--ap-pad);
+  padding: 8px var(--ap-pad);
 }
 .ap-toggle {
   flex-shrink: 0;
-  width: 12px;
+  width: 14px;
   padding: 0;
   text-align: left;
   font: inherit;
@@ -4908,21 +5121,24 @@ button.action-target:hover {
   cursor: pointer;
 }
 .ap-toggle:hover {
-  color: var(--text-primary);
+  color: var(--text-strong);
 }
 .ap-dot {
   flex-shrink: 0;
-  width: 8px;
-  height: 8px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
   background: var(--text-muted);
+  opacity: 0.4;
 }
 .ap-dot.ss-working {
+  opacity: 1;
   background: var(--accent);
   animation: pulse 1.5s infinite;
 }
 .ap-dot.ss-waiting,
 .ap-dot.ss-sleeping {
+  opacity: 1;
   background: var(--purple);
 }
 .ap-session-name {
@@ -4934,14 +5150,17 @@ button.action-target:hover {
   padding: 0;
   font: inherit;
   font-size: var(--fs-name);
-  font-weight: 600;
+  font-weight: 500;
   text-align: left;
-  color: var(--text-primary);
+  color: var(--text-strong);
   background: none;
   border: none;
   cursor: pointer;
   overflow: hidden;
   white-space: nowrap;
+}
+.ap-session.active .ap-session-name {
+  font-weight: 600;
 }
 .ap-session-name:hover {
   color: var(--accent);
@@ -4949,6 +5168,7 @@ button.action-target:hover {
 .ap-when {
   flex-shrink: 0;
   font-size: var(--fs-meta);
+  font-variant-numeric: tabular-nums;
   color: var(--text-muted);
 }
 .ap-info {
@@ -4974,7 +5194,7 @@ button.action-target:hover {
   line-height: 18px;
   color: var(--text-secondary);
   background: var(--bg-tertiary);
-  border: 1px solid var(--border);
+  border: 1px solid color-mix(in srgb, var(--border-strong) 45%, transparent);
   border-radius: 9px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -5028,31 +5248,46 @@ button.action-target:hover {
   flex-direction: column;
   gap: 10px;
   padding: 10px var(--ap-pad);
-  border-top: 1px solid var(--border);
+  border-top: 1px solid color-mix(in srgb, var(--border-strong) 45%, transparent);
 }
-/* A folded card: each agent, what it does or how full its context is, the
-   session's background work, and Stop while a turn runs. */
+/* A folded card: each agent, its model, what it does or how full its context is,
+   the session's background work, and Stop while a turn runs. */
 .ap-brief {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 2px 12px;
+  gap: 4px 10px;
   min-width: 0;
   margin-top: -2px;
-  padding: 0 var(--ap-pad) 10px;
+  padding: 0 var(--ap-pad) 8px;
   font-size: var(--fs-meta);
 }
 .ap-brief-agent {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   min-width: 0;
+  max-width: 100%;
 }
 .ap-brief-agent .clip {
-  font-weight: 600;
+  font-weight: 500;
+}
+.ap-brief-model {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0 5px;
+  font-size: var(--fs-tag);
+  line-height: 15px;
+  border-radius: 4px;
+  color: var(--mb-fg);
+  background: var(--mb-bg);
 }
 .ap-brief-meta {
   flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
   color: var(--text-muted);
 }
 .ap-brief-meta.as-working {
@@ -5077,7 +5312,7 @@ button.action-target:hover {
   display: flex;
   align-items: center;
   padding: 4px var(--ap-pad);
-  border-top: 1px solid var(--border);
+  border-top: 1px solid color-mix(in srgb, var(--border-strong) 45%, transparent);
 }
 .ap-actions {
   display: flex;
@@ -5103,32 +5338,60 @@ button.action-target:hover {
 }
 .ap-agent-top {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 6px;
   min-width: 0;
+  min-height: 22px;
 }
 .ap-agent-name {
-  min-width: 0;
+  flex-shrink: 0;
+  max-width: 45%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-weight: 600;
 }
 .ap-model {
+  appearance: none;
+  -webkit-appearance: none;
   field-sizing: content;
   max-width: 100%;
-  padding: 0 2px;
+  height: 22px;
+  padding: 0 20px 0 8px;
   font: inherit;
-  color: inherit;
-  background: none;
-  border: 1px solid transparent;
+  line-height: 20px;
+  color: var(--text-primary);
+  background-color: color-mix(in srgb, var(--bg-tertiary) 75%, transparent);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5 6 7.5 9 4.5' stroke='%23767d8a' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 6px center;
+  border: 1px solid color-mix(in srgb, var(--border-strong) 55%, transparent);
   border-radius: var(--radius-sm);
+  outline: none;
   cursor: pointer;
+  transition:
+    border-color 0.12s,
+    color 0.12s,
+    box-shadow 0.12s;
 }
 .ap-model:hover {
-  border-color: var(--border);
+  color: var(--text-strong);
+  border-color: var(--border-strong);
 }
-.ap-meta,
+.ap-model:focus-visible {
+  color: var(--text-strong);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+.ap-meta {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+  font-size: var(--fs-meta);
+  color: var(--text-muted);
+}
 .ap-agent-state,
 .ap-goal {
   min-width: 0;
@@ -5149,8 +5412,9 @@ button.action-target:hover {
   display: flex;
   align-items: center;
   gap: 6px;
-  margin-top: 3px;
+  margin-top: 5px;
   font-size: var(--fs-meta);
+  font-variant-numeric: tabular-nums;
   color: var(--text-muted);
 }
 .ap-context-bar {
@@ -5180,6 +5444,10 @@ button.action-target:hover {
 }
 /* Touch has no hover (tablets included). */
 @media (hover: none) {
+  .model-picker-group-head,
+  .model-picker-option {
+    min-height: 36px;
+  }
   .ap-agent-actions {
     opacity: 1;
   }
@@ -5207,11 +5475,16 @@ button.action-target:hover {
   cursor: pointer;
   color: var(--text-muted);
   font-size: var(--fs-meta);
-  margin-bottom: 8px;
+  padding: 4px 2px;
+  margin-top: 2px;
+  margin-bottom: 6px;
+}
+.ap-archived > summary:hover {
+  color: var(--text-secondary);
 }
 .ap-archived .ap-session {
-  opacity: 0.7;
-  margin-bottom: 8px;
+  opacity: 0.72;
+  margin-bottom: 6px;
 }
 
 /* An agent's background work, under its row, past its avatar. */
@@ -5394,7 +5667,12 @@ button.action-target:hover {
     padding-left: calc(16px + var(--depth, 0) * 14px);
   }
   .ap-model {
+    height: auto;
     min-height: 32px;
+    line-height: 1.4;
+  }
+  .ap-agent > .agent-avatar {
+    margin-top: 5px;
   }
   /* Clear of the home indicator. */
   .side-panel-body {

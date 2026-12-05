@@ -142,6 +142,9 @@ describe("the lists' type", () => {
     expect(body(".ap-agents")).toMatch(/border-top:\s*1px solid/);
     expect(body(".ap-session-foot")).toMatch(/border-top:\s*1px solid/);
     expect(body(".ap-session-foot")).toMatch(/padding:\s*4px var\(--ap-pad\)/);
+    // Mobile Stop uses negative vertical margins to keep a 40px touch target;
+    // clipping the card would shave off the bottom of its hit area.
+    expect(body(".ap-session")).not.toMatch(/overflow:\s*hidden/);
     // A button at the edge puts its label there, not its border.
     expect(body(".ap-add")).toMatch(/margin-left:\s*calc\(-1px - var\(--panel-btn-pad\)\)/);
     expect(body(".ap-toggle")).toMatch(/text-align:\s*left/);
@@ -257,6 +260,10 @@ describe("the lists' type", () => {
   it("fits a dialog in a narrow phone", () => {
     const dialog = all.find((r) => r.selectors.includes(".dialog") && !r.media)!;
     expect(dialog.body).toMatch(/min-width:\s*min\(360px, calc\(100vw - 24px\)\)/);
+    // Label styling targets direct children only, so nested spans in custom
+    // controls (like ModelPicker) keep their own typography and colors.
+    expect(all.some((r) => r.selectors.includes(".dialog-field span"))).toBe(false);
+    expect(all.some((r) => r.selectors.includes(".dialog-field > span"))).toBe(true);
   });
 
   it("keeps the chat header's title on the row of its menu and agents, cut short", () => {
