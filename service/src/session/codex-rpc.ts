@@ -42,6 +42,8 @@ export interface Transport {
   close(): void;
   // The process, where it is one (agy runs each command as a child of it).
   readonly pid?: number;
+  // Flushes any polled sideband log lines immediately.
+  drainLog?(): void;
 }
 
 const PLATFORM_PACKAGES: Record<string, [string, string]> = {

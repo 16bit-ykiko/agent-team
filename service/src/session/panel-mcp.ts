@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "async_hooks";
 import { randomBytes } from "crypto";
 import * as fs from "fs";
 import * as net from "net";
@@ -6,6 +7,33 @@ import * as path from "path";
 import * as readline from "readline";
 import { z } from "zod";
 import type { PanelToolset } from "../project/tools";
+
+export interface McpCallMeta {
+  conversationId?: string;
+  parentConversationId?: string;
+  rootConversationId?: string;
+}
+
+const callMetaStore = new AsyncLocalStorage<McpCallMeta>();
+
+export function currentMcpCallMeta(): McpCallMeta | undefined {
+  return callMetaStore.getStore();
+}
+
+function parseCallMeta(params: Record<string, unknown>): McpCallMeta {
+  const raw = params._meta;
+  if (!raw || typeof raw !== "object") return {};
+  const m = raw as Record<string, unknown>;
+  const str = (k: string) => {
+    const v = m[k];
+    return typeof v === "string" && v ? v : undefined;
+  };
+  return {
+    conversationId: str("antigravity.google/conversation_id"),
+    parentConversationId: str("antigravity.google/parent_conversation_id"),
+    rootConversationId: str("antigravity.google/root_conversation_id"),
+  };
+}
 
 // The panel's tools as an MCP server on a Unix socket, for a backend that
 // takes MCP servers only as commands it spawns (agy's ACP session/new:
@@ -51,20 +79,53 @@ export class PanelMcpSocket {
   );
   private server = net.createServer((socket) => this.serve(socket));
   private sockets = new Set<net.Socket>();
+  private closed = false;
 
   constructor(
     private tools: () => PanelToolset | null,
     // Each call's answer, which the backend may not pass on.
     private onAnswer?: (tool: string, args: unknown, text: string, isError: boolean) => void,
+    // Identifies calls from a subagent conversation (agy 1.5.27+ sends
+    // antigravity.google/conversation_id in tools/call _meta).
+    private isSubagent?: (meta: McpCallMeta) => boolean,
+    // Marks tools with _meta["antigravity/alwaysLoad"] so agy 1.5.26+ loads
+    // them eagerly instead of behind call_mcp_tool.
+    private alwaysLoad = true,
   ) {
     this.server.on("error", () => {});
   }
 
   listen(): Promise<void> {
+    if (this.closed) return Promise.reject(new Error("MCP socket is closed"));
     return new Promise((resolve, reject) => {
-      this.server.once("error", reject);
+      const onError = (e: Error) => {
+        this.server.off("close", onClose);
+        reject(e);
+      };
+      const onClose = () => {
+        this.server.off("error", onError);
+        reject(new Error("MCP socket closed while starting"));
+      };
+      this.server.once("error", onError);
+      this.server.once("close", onClose);
       this.server.listen(this.path, () => {
-        fs.chmodSync(this.path, 0o600);
+        this.server.off("error", onError);
+        this.server.off("close", onClose);
+        if (this.closed) {
+          try {
+            fs.rmSync(this.path, { force: true });
+          } catch {
+            // already removed
+          }
+          reject(new Error("MCP socket closed while starting"));
+          return;
+        }
+        try {
+          fs.chmodSync(this.path, 0o600);
+        } catch (e) {
+          reject(e instanceof Error ? e : new Error(String(e)));
+          return;
+        }
         resolve();
       });
     });
@@ -75,9 +136,14 @@ export class PanelMcpSocket {
   }
 
   close(): void {
+    this.closed = true;
     for (const s of this.sockets) s.destroy();
     this.server.close();
-    fs.rm(this.path, { force: true }, () => {});
+    try {
+      fs.rmSync(this.path, { force: true });
+    } catch {
+      // not created yet or already removed
+    }
   }
 
   private serve(socket: net.Socket): void {
@@ -123,7 +189,12 @@ export class PanelMcpSocket {
               string,
               unknown
             >;
-            return { name: t.name, description: t.description, inputSchema: forGemini(schema) };
+            return {
+              name: t.name,
+              description: t.description,
+              inputSchema: forGemini(schema),
+              ...(this.alwaysLoad && { _meta: { "antigravity/alwaysLoad": true } }),
+            };
           }),
         };
       case "tools/call":
@@ -134,12 +205,16 @@ export class PanelMcpSocket {
   }
 
   private async call(params: Record<string, unknown>) {
+    const meta = parseCallMeta(params);
     const text = (t: string, isError = false) => {
       this.onAnswer?.(String(params.name), params.arguments, t, isError);
       return { content: [{ type: "text", text: t }], ...(isError && { isError: true }) };
     };
     const tool = this.tools()?.tools.find((t) => t.name === params.name);
     if (!tool) return text(`${String(params.name)} is not available to this session.`, true);
+    if (tool.subagentRefusal && this.isSubagent?.(meta)) {
+      return text(tool.subagentRefusal, true);
+    }
     // Kept whole, a property the schema lacks too: the session matches
     // the call to agy's by its arguments.
     const args = z
@@ -148,7 +223,7 @@ export class PanelMcpSocket {
       .safeParse(params.arguments ?? {});
     if (!args.success) return text(z.prettifyError(args.error), true);
     try {
-      return text(await tool.handler(args.data));
+      return text(await callMetaStore.run(meta, () => tool.handler(args.data)));
     } catch (e) {
       return text(e instanceof Error ? e.message : String(e), true);
     }

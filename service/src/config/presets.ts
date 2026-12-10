@@ -248,13 +248,13 @@ export const MODEL_OPTIONS: ModelOption[] = [
   // Gemini through agy on the user's Google AI Ultra plan (`agy acp`
   // session/new: model and thought_level options). The session sets the
   // level for every prompt, defaultEffort when the agent names none (agy
-  // 1.5.13 starts a new session on Neon at high).
+  // 1.5.27 defaults all three Gemini 4 models to high).
   {
     id: "agy/gemini-4-carbon",
     label: "Gemini 4 Carbon",
     backend: "agy",
     effort: "high",
-    defaultEffort: "medium",
+    defaultEffort: "high",
     effortLevels: ["low", "medium", "high"],
   },
   {
@@ -265,18 +265,23 @@ export const MODEL_OPTIONS: ModelOption[] = [
     effortLevels: ["low", "medium", "high", "xhigh"],
   },
   {
+    id: "agy/gemini-4-hydrogen",
+    label: "Gemini 4 Hydrogen",
+    backend: "agy",
+    defaultEffort: "high",
+    effortLevels: ["low", "medium", "high", "xhigh"],
+  },
+];
+
+export const LEGACY_MODELS: ModelOption[] = [
+  // Retired from agy's catalog (agy 1.5.27 rejects them with -32602); kept
+  // here so existing agents keep their effort levels until moved with /model.
+  {
     id: "agy/gemini-4-argon",
     label: "Gemini 4 Argon",
     backend: "agy",
     defaultEffort: "medium",
     effortLevels: ["low", "medium", "high"],
-  },
-  {
-    id: "agy/gemini-4-hydrogen",
-    label: "Gemini 4 Hydrogen",
-    backend: "agy",
-    defaultEffort: "medium",
-    effortLevels: ["low", "medium", "high", "xhigh"],
   },
   {
     id: "agy/gemini-3.8-flash",
@@ -285,9 +290,6 @@ export const MODEL_OPTIONS: ModelOption[] = [
     defaultEffort: "medium",
     effortLevels: ["low", "medium", "high"],
   },
-];
-
-export const LEGACY_MODELS: ModelOption[] = [
   // The same models as the plain ids; agents created with the suffix keep it.
   {
     id: "claude-opus-5-5[1m]",

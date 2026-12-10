@@ -149,7 +149,7 @@ export const DEFAULT_MODEL: Record<Backend, string> = {
   claude: "claude-sonnet-5",
   codex: "gpt-6-luna",
   cursor: "cursor/composer-2.5",
-  agy: "agy/gemini-3.8-flash",
+  agy: "agy/gemini-4-carbon",
 };
 export const RECORD_CWD = "/tmp/sdk-capture";
 // agy: the thought level a recording runs at (the replay's agent too, as

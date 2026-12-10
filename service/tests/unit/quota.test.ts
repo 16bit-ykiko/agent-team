@@ -257,6 +257,13 @@ describe("QuotaMonitor", () => {
       await flush();
       // A failed read keeps the last one.
       expect(q.entries).toHaveLength(2);
+      // A valid empty read (e.g. all pools reset to 100%) clears stale entries.
+      vi.setSystemTime(Date.now() + 11 * 60_000);
+      q.refreshIfStale();
+      expect(reads).toBe(3);
+      answer([]);
+      await flush();
+      expect(q.entries).toEqual([]);
       agents = false;
       q.refreshIfStale();
       expect(q.entries).toEqual([]);
@@ -275,7 +282,62 @@ const AGY_QUOTA = [
   "",
 ].join("\n");
 
+// `agy usage --json` as agy 1.5.22+ prints it.
+const AGY_USAGE_JSON = JSON.stringify({
+  status: "SUCCESS",
+  command: {
+    name: "usage",
+    data: {
+      groups: [
+        {
+          name: "Gemini Models",
+          buckets: [
+            {
+              id: "gemini-weekly",
+              name: "Weekly Limit Remaining",
+              window: "weekly",
+              remaining_fraction: 0.427,
+              reset_time: "2026-12-13T02:54:32Z",
+            },
+            {
+              id: "gemini-5h",
+              name: "Five Hour Limit Remaining",
+              window: "5h",
+              remaining_fraction: 0.897,
+              reset_time: "2026-12-10T07:10:53Z",
+            },
+          ],
+        },
+        {
+          name: "Claude and GPT models",
+          buckets: [
+            {
+              id: "3p-weekly",
+              name: "Weekly Limit Remaining",
+              window: "weekly",
+              remaining_fraction: 1,
+            },
+            { id: "3p-5h", name: "Five Hour Limit Remaining", window: "5h", remaining_fraction: 1 },
+          ],
+        },
+      ],
+    },
+  },
+});
+
 describe("parseAgyQuota", () => {
+  it("parses agy usage --json fractions and skips buckets without a reset_time", () => {
+    const entries = parseAgyQuota(AGY_USAGE_JSON, 9);
+    expect(entries).toHaveLength(1);
+    expect(entries[0].label).toBe("Gemini");
+    expect(entries[0].source).toBe("agy");
+    expect(entries[0].fetchedAt).toBe(9);
+    expect(entries[0].fiveHour?.utilization).toBeCloseTo(0.103, 6);
+    expect(entries[0].fiveHour?.resetsAt).toBe(Date.parse("2026-12-10T07:10:53Z") / 1000);
+    expect(entries[0].sevenDay?.utilization).toBeCloseTo(0.573, 6);
+    expect(entries[0].sevenDay?.resetsAt).toBe(Date.parse("2026-12-13T02:54:32Z") / 1000);
+  });
+
   it("turns agy's remaining percentages into used fractions with their resets", () => {
     const [gemini, other] = parseAgyQuota(AGY_QUOTA, 5);
     expect(gemini).toEqual({
@@ -290,11 +352,38 @@ describe("parseAgyQuota", () => {
 
   it("skips what it does not know: other lines, other pools, other windows", () => {
     expect(parseAgyQuota("Error: not logged in\n")).toEqual([]);
+    expect(parseAgyQuota("{not json")).toEqual([]);
+    expect(parseAgyQuota("{}")).toEqual([]);
     expect(parseAgyQuota("Other pool\tWeekly Limit Remaining\t5%\t2026-11-21T04:24:36Z")).toEqual(
       [],
     );
     expect(parseAgyQuota("Gemini Models\tDaily Limit Remaining\t5%\t2026-11-21T04:24:36Z")).toEqual(
       [],
     );
+    expect(
+      parseAgyQuota(
+        JSON.stringify({
+          command: {
+            data: {
+              groups: [
+                null,
+                {
+                  name: "Gemini Models",
+                  buckets: [
+                    null,
+                    { window: "5h", remaining_fraction: 0.5, reset_time: 12345 },
+                    {
+                      window: "weekly",
+                      remaining_fraction: "bad",
+                      reset_time: "2026-12-13T00:00:00Z",
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        }),
+      ),
+    ).toEqual([]);
   });
 });

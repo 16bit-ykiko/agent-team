@@ -6,6 +6,7 @@ import * as path from "path";
 import {
   BackgroundTask,
   ContextUsage,
+  PendingTaskNote,
   RunState,
   SessionConfig,
   SessionState,
@@ -17,6 +18,7 @@ import {
 } from "./claude";
 import { AppServerClient, RpcRequestError, type Transport } from "./codex-rpc";
 import {
+  parseAgyRetryLog,
   processGroups,
   spawnAgy,
   type ConfigOption,
@@ -26,7 +28,12 @@ import {
   type SessionUpdate,
   type ToolCall,
 } from "./acp";
-import { PanelMcpSocket, type StdioServer } from "./panel-mcp";
+import {
+  PanelMcpSocket,
+  currentMcpCallMeta,
+  type McpCallMeta,
+  type StdioServer,
+} from "./panel-mcp";
 import { findSubagentConversation } from "./agy-store";
 import {
   ShellTask,
@@ -46,9 +53,13 @@ const obj = (v: unknown): Obj => (v && typeof v === "object" ? (v as Obj) : {});
 const str = (v: unknown): string => (typeof v === "string" ? v : "");
 
 // agy's answer to a resume it cannot do: "Failed to read session <id>;
-// retry, or load it with session/load". A load of an id agy does not have
-// starts an empty conversation under it.
+// retry, or load it with session/load" (-32603). Since 1.5.20, session/load
+// (and foreign session/resume) rejects an unknown id with -32002 instead of
+// opening an empty conversation under it.
 const RESUME_FAILED = /failed to read session/i;
+const SESSION_NOT_FOUND = -32002;
+const isNotFound = (e: unknown): boolean =>
+  e instanceof RpcRequestError && e.error.code === SESSION_NOT_FOUND;
 
 // What every agy agent is told beside agy's own system prompt. A question
 // asked with ask_question waits for an answer ACP takes only as an
@@ -57,9 +68,50 @@ const RESUME_FAILED = /failed to read session/i;
 // whose interview asks so). A new
 // agy process has no question waiting: the session restarts it to send
 // the answer. Long commands run in the panel (agy-tasks.ts).
+// agy re-uploads every image/audio/video/PDF read into context as base64 on
+// every subsequent request until compaction; warn before payloads blow up.
+export const AGY_MEDIA_WARN_BYTES = 20 * 1024 * 1024;
+const MEDIA_EXT = new Set([
+  ".png",
+  ".jpg",
+  ".jpeg",
+  ".gif",
+  ".webp",
+  ".bmp",
+  ".tif",
+  ".tiff",
+  ".heic",
+  ".heif",
+  ".avif",
+  ".mp4",
+  ".mov",
+  ".webm",
+  ".mkv",
+  ".avi",
+  ".m4v",
+  ".mpeg",
+  ".mpg",
+  ".3gp",
+  ".wav",
+  ".mp3",
+  ".m4a",
+  ".ogg",
+  ".flac",
+  ".aac",
+  ".amr",
+  ".opus",
+  ".wma",
+  ".pdf",
+]);
+
+const MEDIA_INSTRUCTIONS =
+  "agy keeps every image, audio, video, and PDF you inspect with read_file in context and re-uploads them on every subsequent model request. In long-lived sessions, avoid reading many or large media files directly in the main conversation: delegate media inspection (videos, audio, multiple screenshots) to a short-lived subagent via invoke_subagent and have it report text findings back, or advise the user to run /compact after inspecting large media.";
+
 export const AGY_INSTRUCTIONS =
   "You run in the agent-team panel, which cannot answer the ask_question tool: never call it. Ask the user in plain text in your reply instead and end your turn; their next message is the answer.\n\n" +
-  TASK_INSTRUCTIONS;
+  TASK_INSTRUCTIONS +
+  "\n\n" +
+  MEDIA_INSTRUCTIONS;
 
 // agy (1.5.15+) holds a prompt open while a command it sent to the
 // background or a subagent runs: the panel's turn ends once a model call
@@ -69,8 +121,10 @@ export const AGY_INSTRUCTIONS =
 // ends `quietMs` after the last of it.
 export const AGY_TIMINGS = { heldMs: 2_000, quietMs: 5_000 };
 // How long a `run` looks for agy's call before it takes it for a
-// subagent's, which agy's stream does not show.
+// subagent's, which agy's stream does not show. When MCP _meta confirms the
+// call came from the main conversation, wait longer before giving up.
 const MATCH_TRIES = 20;
+const MAIN_MATCH_TRIES = 100;
 const MATCH_RETRY_MS = 100;
 
 const WORK = new Set<SessionUpdate["sessionUpdate"]>([
@@ -105,6 +159,8 @@ interface Call {
   startedAt: number;
   name: string;
   command?: string;
+  // Path of a read_file call, kept in case the completing tool_call_update omits args.
+  readPath?: string;
   // A panel call's tool and arguments, as its MCP request names them.
   key?: string;
   // The panel task a `run` call left in the background.
@@ -152,7 +208,14 @@ interface Note {
 // conversation to restore one agy cannot resume, and a subagent's to fill
 // its card. Every case below has a recording in tests/snap/agy.
 export class AgySession extends EventEmitter {
-  sessionId: string | null = null;
+  private _sessionId: string | null = null;
+  get sessionId(): string | null {
+    return this._sessionId;
+  }
+  set sessionId(id: string | null) {
+    if (id === null) this.resetMediaTracking();
+    this._sessionId = id;
+  }
   config: SessionConfig;
   usage: UsageStats = {
     input_tokens: 0,
@@ -170,7 +233,11 @@ export class AgySession extends EventEmitter {
   // holds, finds a subagent's conversation, has a panel answer, leaves a
   // task in the background and sees one end.
   static hooks: {
-    transport?: (session: AgySession, args: string[]) => Transport;
+    transport?: (
+      session: AgySession,
+      args: string[],
+      onLogLine?: (line: string) => void,
+    ) => Transport;
     mcpServer?: (session: AgySession) => StdioServer;
     timers?: boolean;
     onRelease?: (session: AgySession) => void;
@@ -179,9 +246,13 @@ export class AgySession extends EventEmitter {
     onToolAnswer?: (tool: string, args: unknown, text: string, isError: boolean) => void;
     onTaskBackground?: (run: BackgroundRun) => void;
     onTaskEnd?: (id: string, end: TaskEnd) => void;
+    lazyMcp?: boolean;
+    statSize?: (filePath: string) => number | null;
   } | null = null;
 
   private client: AppServerClient | null = null;
+  private drainLog: (() => void) | null = null;
+  private drainingStaleLog = false;
   private connecting: Promise<AppServerClient> | null = null;
   private mcp: PanelMcpSocket | null = null;
   private panelTools: PanelToolset | null = null;
@@ -205,6 +276,7 @@ export class AgySession extends EventEmitter {
 
   private busy = false;
   private generation = 0;
+  private conversationEpoch = 0;
   private turnStartedAt = 0;
   private interruptRequested = false;
   private prompting = false;
@@ -234,6 +306,7 @@ export class AgySession extends EventEmitter {
   private answers: Array<{ key: string; text: string; isError: boolean }> = [];
   private state: RunState = "idle";
   private activity: string | null = null;
+  private retryActivity: string | null = null;
   // The main conversation's load (a resume agy could not do) collects its
   // replay here; a subagents' load in flight.
   private replay: SessionUpdate[] | null = null;
@@ -241,7 +314,7 @@ export class AgySession extends EventEmitter {
 
   // The panel's tasks: `run` calls still waiting on their command, the
   // tasks they left in the background, and the ends agy has not been told.
-  private waiting = new Map<ShellTask, string>();
+  private waiting = new Map<ShellTask, { key: string; subagent: boolean; fromMain: boolean }>();
   private tasks = new Map<string, PanelTask>();
   // Every command's process group: what one left running (`server &`)
   // ends with the session.
@@ -250,6 +323,13 @@ export class AgySession extends EventEmitter {
   // The ends takeWake() handed the workspace for the next prompt: back to
   // the notes, not to wake agy again, if that prompt never goes in (Stop).
   private waking: Note[] | null = null;
+  // Notes attached to the current in-flight session/prompt before agy streams
+  // its first update: preserved across a panel restart during that window.
+  private inFlightNotes: Note[] = [];
+  private compacting = false;
+  private mediaBytes = 0;
+  private mediaFiles = 0;
+  private mediaWarnedAt = 0;
   private taskCount = 0;
   private readonly taskTag = randomBytes(2).toString("hex");
   private tasksDir: string | null = null;
@@ -332,13 +412,44 @@ export class AgySession extends EventEmitter {
   }
 
   getState(): SessionState {
-    return { sessionId: this.sessionId, config: { ...this.config }, usage: { ...this.usage } };
+    const pending: PendingTaskNote[] = [
+      ...(this.waking ?? []),
+      ...this.inFlightNotes,
+      ...this.notes,
+    ].map((n) => ({
+      id: n.id,
+      command: n.command,
+      end: { ...n.end },
+    }));
+    return {
+      sessionId: this.sessionId,
+      config: { ...this.config },
+      usage: { ...this.usage },
+      ...(pending.length && { pendingTaskNotes: pending }),
+      ...(this.mediaBytes > 0 && {
+        mediaContext: { bytes: this.mediaBytes, files: this.mediaFiles },
+      }),
+    };
   }
 
   static fromState(state: SessionState): AgySession {
     const session = new AgySession(state.config);
     session.sessionId = state.sessionId;
     session.usage = { ...state.usage };
+    if (state.pendingTaskNotes?.length) {
+      session.notes = state.pendingTaskNotes.map((n) => ({
+        id: n.id,
+        command: n.command,
+        end: { ...n.end },
+        wake: false,
+      }));
+    }
+    if (state.sessionId && state.mediaContext && state.mediaContext.bytes > 0) {
+      session.mediaBytes = state.mediaContext.bytes;
+      session.mediaFiles = state.mediaContext.files;
+      session.mediaWarnedAt =
+        Math.floor(session.mediaBytes / AGY_MEDIA_WARN_BYTES) * AGY_MEDIA_WARN_BYTES;
+    }
     return session;
   }
 
@@ -373,56 +484,72 @@ export class AgySession extends EventEmitter {
 
   private async open(): Promise<AppServerClient> {
     const args = ["--dangerously-skip-permissions"];
+    let client: AppServerClient | null = null;
+    const onLogLine = (line: string) => {
+      if (client && client === this.client) this.onLogLine(line);
+    };
     const transport =
-      AgySession.hooks?.transport?.(this, args) ?? spawnAgy({ cwd: this.config.cwd, args });
-    const client: AppServerClient = new AppServerClient(transport, {
+      AgySession.hooks?.transport?.(this, args, onLogLine) ??
+      spawnAgy({ cwd: this.config.cwd, args, onLogLine });
+    const rpc: AppServerClient = new AppServerClient(transport, {
       notification: (method, params) => {
-        if (client === this.client) this.onNotification(method, params);
+        if (rpc === this.client) this.onNotification(method, params);
       },
       request: (method, params) =>
-        client === this.client
+        rpc === this.client
           ? this.onRequest(method, params)
           : Promise.reject(new Error("This session's agy is shutting down.")),
-      close: (reason) => this.onClose(client, reason),
+      close: (reason) => this.onClose(rpc, reason),
     });
-    this.client = client;
+    client = rpc;
+    this.client = rpc;
+    this.drainLog = transport.drainLog ? () => transport.drainLog?.() : null;
     this.agyPid = transport.pid;
     this.startedAt = Date.now();
     try {
-      await client.request("initialize", {
+      await rpc.request("initialize", {
         protocolVersion: 1,
         clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
         clientInfo: { name: "agent-team", version: "0" },
       });
+      if (rpc !== this.client) throw new Error("agy was replaced while starting.");
       const params = { cwd: this.config.cwd, ...(await this.sessionParams()) };
+      if (rpc !== this.client) throw new Error("agy was replaced while starting.");
       let res: SessionResponse | null = null;
       if (this.sessionId) {
         try {
-          res = await client.request<SessionResponse>("session/resume", {
+          res = await rpc.request<SessionResponse>("session/resume", {
             sessionId: this.sessionId,
             ...params,
           });
         } catch (e) {
-          if (!(e instanceof RpcRequestError) || !RESUME_FAILED.test(e.message)) throw e;
-          res = await this.reload(client, params);
+          if (rpc !== this.client) throw new Error("agy was replaced while starting.");
+          if (isNotFound(e)) {
+            this.discardLostConversation();
+          } else if (e instanceof RpcRequestError && RESUME_FAILED.test(e.message)) {
+            res = await this.reload(rpc, params);
+          } else {
+            throw e;
+          }
         }
       }
+      if (rpc !== this.client) throw new Error("agy was replaced while starting.");
       if (!this.sessionId) {
         this.context = undefined;
-        res = await client.request<SessionResponse>("session/new", params);
+        this.resetMediaTracking();
+        res = await rpc.request<SessionResponse>("session/new", params);
         if (!res.sessionId) throw new Error("agy started no session");
-        if (client !== this.client) throw new Error("agy was replaced while starting.");
+        if (rpc !== this.client) throw new Error("agy was replaced while starting.");
         this.sessionId = res.sessionId;
       }
-      if (client !== this.client) throw new Error("agy was replaced while starting.");
       this.applied = {};
       this.noteConfig(res?.configOptions);
     } catch (e) {
-      if (this.client === client) this.closeProcess();
-      else client.close();
+      if (this.client === rpc) this.closeProcess();
+      else rpc.close();
       throw e;
     }
-    return client;
+    return rpc;
   }
 
   // What session/new, resume and load are given: the panel's tools as an
@@ -438,6 +565,8 @@ export class AgySession extends EventEmitter {
             AgySession.hooks?.onToolAnswer?.(tool, args, text, isError);
             this.noteToolAnswer(tool, args, text, isError);
           },
+          (meta) => this.isSubagentCall(meta),
+          AgySession.hooks?.lazyMcp !== true,
         );
         this.mcp = mcp;
         await mcp.listen();
@@ -450,9 +579,46 @@ export class AgySession extends EventEmitter {
     };
   }
 
-  // The conversation loaded instead of resumed: an empty one means agy
-  // lost it.
-  private async reload(client: AppServerClient, params: Obj): Promise<SessionResponse> {
+  private warnLostConversation(): void {
+    this.emit("event", {
+      kind: "notice",
+      level: "warning",
+      content:
+        "agy no longer has this conversation; it goes on as a fresh one without the earlier messages.",
+    });
+  }
+
+  private discardLostConversation(): void {
+    this.conversationEpoch++;
+    this.warnLostConversation();
+    this.sessionId = null;
+    this.context = undefined;
+    this.notes = [];
+    this.inFlightNotes = [];
+  }
+
+  private isSubagentCall(meta: McpCallMeta | undefined): boolean {
+    if (!meta) return false;
+    if (meta.parentConversationId) return true;
+    return Boolean(meta.conversationId && this.sessionId && meta.conversationId !== this.sessionId);
+  }
+
+  private onLogLine(line: string): void {
+    if (!this.busy || !this.prompting || this.drainingStaleLog) return;
+    const retry = parseAgyRetryLog(line);
+    if (!retry) return;
+    this.retryActivity = `retrying (#${retry.attempt})`;
+    this.setState(this.state);
+    this.emit("event", {
+      kind: "retry",
+      level: "warning",
+      content: `API retry #${retry.attempt} in ${retry.delay} — ${retry.reason}`,
+    });
+  }
+
+  // The conversation loaded instead of resumed: -32002 (1.5.20+) or an empty
+  // replay means agy lost it.
+  private async reload(client: AppServerClient, params: Obj): Promise<SessionResponse | null> {
     const updates: SessionUpdate[] = [];
     this.replay = updates;
     let res: SessionResponse;
@@ -461,16 +627,23 @@ export class AgySession extends EventEmitter {
         sessionId: this.sessionId,
         ...params,
       });
+    } catch (e) {
+      if (client !== this.client) throw new Error("agy was replaced while starting.");
+      if (isNotFound(e)) {
+        this.discardLostConversation();
+        return null;
+      }
+      throw e;
     } finally {
       if (this.replay === updates) this.replay = null;
     }
+    if (client !== this.client) throw new Error("agy was replaced while starting.");
     if (!conversation(updates).some((i) => i.kind === "user")) {
-      this.emit("event", {
-        kind: "notice",
-        level: "warning",
-        content:
-          "agy no longer has this conversation; it goes on as a fresh one without the earlier messages.",
-      });
+      this.conversationEpoch++;
+      this.warnLostConversation();
+      this.resetMediaTracking();
+      this.notes = [];
+      this.inFlightNotes = [];
     }
     return res;
   }
@@ -480,6 +653,7 @@ export class AgySession extends EventEmitter {
   private closeProcess(): void {
     const client = this.client;
     this.client = null;
+    this.drainLog = null;
     this.connecting = null;
     this.mcp?.close();
     this.mcp = null;
@@ -561,10 +735,12 @@ export class AgySession extends EventEmitter {
     if (this.busy) throw new Error("Session is busy");
     this.generation++;
     const generation = this.generation;
+    const convEpoch = this.conversationEpoch;
     // Ends handed out for this prompt (takeWake) and taken for it here: back
     // to the notes if it never reaches agy, not to wake it again.
-    const waking = this.waking;
+    let waking = this.waking;
     this.waking = null;
+    if (waking?.length) this.inFlightNotes = [...waking];
     let notes: Note[] = [];
     let sent = false;
     this.busy = true;
@@ -603,8 +779,11 @@ export class AgySession extends EventEmitter {
       // A panel answer no call of agy's took by now is no later call's,
       // unless a subagent's card may still take it.
       if (!this.runningChildren) this.answers = [];
+      if (this.conversationEpoch !== convEpoch) waking = null;
       // A slash command must lead its prompt: the ends wait for the next.
-      notes = message.startsWith("/") ? [] : this.notes.splice(0);
+      const isSlash = message.startsWith("/");
+      notes = isSlash ? [] : this.notes.splice(0);
+      this.compacting = isSlash && /^\/compact(?:\s|$)/i.test(message);
       const told = notes.map((n) => endedText(n.id, n.command, n.end)).join("\n\n");
       const banner = bannerOf(notes);
       if (banner) {
@@ -612,10 +791,13 @@ export class AgySession extends EventEmitter {
         this.emit("event", { kind: "notice", level: "wakeup", content: banner });
       }
       const text = !told ? message : waking ? `${message}\n\n${told}` : `${told}\n\n${message}`;
+      // Discard any unpolled log lines from an earlier turn before prompting.
+      this.drainLog?.();
       // agy ends the prompt it holds as this one goes in.
       this.heldPrompt = 0;
       this.prompting = true;
       this.streamed = false;
+      this.inFlightNotes = [...(waking ?? []), ...notes];
       sent = true;
       const res = await client.request<PromptResponse>("session/prompt", {
         sessionId: this.sessionId,
@@ -630,6 +812,7 @@ export class AgySession extends EventEmitter {
         return;
       }
       if (generation !== this.generation) return;
+      this.inFlightNotes = [];
       this.completeTurn(res);
     } catch (e) {
       const error = `[agy error] ${e instanceof Error ? e.message : String(e)}`;
@@ -643,10 +826,14 @@ export class AgySession extends EventEmitter {
       if (generation !== this.generation) return;
       // A prompt agy streamed nothing of (it failed, or agy exited): the
       // ends it carried go with the next.
+      this.inFlightNotes = [];
       if (sent && !this.streamed) this.keepNotes([...(waking ?? []), ...notes]);
       if (this.busy) this.failTurn(error);
     } finally {
-      if (!sent && waking && generation === this.generation) this.keepNotes(waking);
+      if (!sent && generation === this.generation) {
+        this.inFlightNotes = [];
+        if (waking && this.conversationEpoch === convEpoch) this.keepNotes(waking);
+      }
     }
   }
 
@@ -710,7 +897,9 @@ export class AgySession extends EventEmitter {
     // Ends agy has yet to hear of wait for the next message, not wake it.
     this.notes = this.notes.map((n) => ({ ...n, wake: false }));
     const open = new Set([...this.calls.values()].filter((c) => !c.done).map((c) => c.key));
-    for (const [shell, key] of this.waiting) if (open.has(key)) shell.stop();
+    for (const [shell, info] of this.waiting) {
+      if (info.fromMain || (!info.subagent && open.has(info.key))) shell.stop();
+    }
     if (this.outside) {
       this.endOutside(true);
       return Promise.resolve(true);
@@ -722,11 +911,14 @@ export class AgySession extends EventEmitter {
   }
 
   // Ends the process, the panel's tasks and the turn, which gets no
-  // terminal event: the workspace closes its message itself.
-  abort(): void {
+  // terminal event: the workspace closes its message itself. On a panel
+  // restart, undelivered task ends (and running main tasks stopped by the
+  // restart) are kept in state so the restored session tells agy on the
+  // next message.
+  abort(by: "user" | "restart" = "user"): void {
     this.generation++;
     this.closeProcess();
-    this.stopTasks();
+    this.stopTasks(by === "restart");
     if (this.busy) this.endTurn();
   }
 
@@ -734,6 +926,7 @@ export class AgySession extends EventEmitter {
     this.textEmitted = false;
     this.afterText = false;
     this.thinking = "";
+    this.retryActivity = null;
   }
 
   // What the agent waits on shows as its activity, kept up to date while
@@ -742,11 +935,13 @@ export class AgySession extends EventEmitter {
     const tasks = this.backgroundTaskList;
     const at = this.nextTimer()?.at;
     const activity =
-      next === "waiting"
-        ? `waiting on ${tasks.length === 1 ? tasks[0].description : `${tasks.length} background tasks`}`
-        : next === "sleeping" && at
-          ? `sleeping until ${formatClock(at)}`
-          : null;
+      next === "working"
+        ? this.retryActivity
+        : next === "waiting"
+          ? `waiting on ${tasks.length === 1 ? tasks[0].description : `${tasks.length} background tasks`}`
+          : next === "sleeping" && at
+            ? `sleeping until ${formatClock(at)}`
+            : null;
     if (activity !== this.activity && (activity || this.activity)) {
       this.activity = activity;
       this.emit("activity", activity);
@@ -773,9 +968,14 @@ export class AgySession extends EventEmitter {
 
   private completeTurn(res: PromptResponse): void {
     this.prompting = false;
+    this.drainLog?.();
     this.flushThought();
     const u = res.usage ?? {};
     const stopped = res.stopReason === "cancelled";
+    if (this.compacting && !stopped && res.stopReason !== "refusal") {
+      this.resetMediaTracking();
+    }
+    this.compacting = false;
     if (stopped) this.closeOpen(this.interruptRequested ? "Interrupted" : "(stopped)");
     else {
       this.sendOpenToBackground();
@@ -856,6 +1056,8 @@ export class AgySession extends EventEmitter {
     AgySession.hooks?.onRelease?.(this);
     this.heldPrompt = this.generation;
     this.prompting = false;
+    this.inFlightNotes = [];
+    this.drainLog?.();
     this.flushThought();
     this.sendOpenToBackground();
     this.setTimers();
@@ -915,6 +1117,7 @@ export class AgySession extends EventEmitter {
         ? "A subagent reported back"
         : "agy carried on by itself";
     if (!this.busy) {
+      this.drainLog?.();
       this.busy = true;
       this.prompting = true;
       this.outside = !this.heldPrompt;
@@ -971,7 +1174,10 @@ export class AgySession extends EventEmitter {
     this.wakeOf = 0;
     this.busy = false;
     this.prompting = false;
+    this.drainLog?.();
     this.interruptRequested = false;
+    this.retryActivity = null;
+    this.compacting = false;
     this.usage.turns++;
     this.usage.duration_ms += Date.now() - this.turnStartedAt;
     this.thinkingMs = 0;
@@ -1027,6 +1233,10 @@ export class AgySession extends EventEmitter {
       const prev = this.context;
       const callEnd = !!u.used && u.used !== prev?.tokens;
       const changed = !!u.used && !!u.size && (u.used !== prev?.tokens || u.size !== prev?.window);
+      // A sharp drop from a large context signals agy auto-compacted.
+      if (!this.replay && prev && u.used && prev.tokens >= 100_000 && u.used < prev.tokens * 0.6) {
+        this.resetMediaTracking();
+      }
       if (u.used && u.size) this.context = { tokens: u.used, window: u.size };
       if (changed && !this.replay && this.context) this.emit("context", this.context);
       if (this.prompting && !this.replay && callEnd) this.callEnded();
@@ -1047,7 +1257,20 @@ export class AgySession extends EventEmitter {
   // agy (1.5.13+) does not echo the prompt: all a prompt streams is its
   // turn's.
   private onTurnUpdate(u: SessionUpdate): void {
-    this.streamed = true;
+    if (this.prompting) {
+      this.streamed = true;
+      this.inFlightNotes = [];
+    }
+    this.drainingStaleLog = true;
+    try {
+      this.drainLog?.();
+    } finally {
+      this.drainingStaleLog = false;
+    }
+    if (this.retryActivity) {
+      this.retryActivity = null;
+      this.setState(this.state);
+    }
     switch (u.sessionUpdate) {
       case "agent_message_chunk":
         this.text(str(u.content?.text));
@@ -1111,12 +1334,15 @@ export class AgySession extends EventEmitter {
       this.flushThought();
       this.afterText = false;
       const use = toolUse(u, this.panelToolNames());
-      const panel = /^mcp_panel_(.+)$/.exec(u.name ?? "");
+      const panel = panelCall(u);
+      const readPath =
+        u.name === "read_file" ? str(obj(u.args ?? u.rawInput).Path) || undefined : undefined;
       call = {
         startedAt: Date.now(),
         name: use.toolName ?? "tool",
         command: commandOf(u),
-        ...(panel && { key: callKey(panel[1], u.args ?? u.rawInput) }),
+        ...(readPath && { readPath }),
+        ...(panel && { key: callKey(panel.tool, panel.args) }),
         ...(u.name === "schedule" && { timer: timerOf(u) }),
         background: false,
         done: false,
@@ -1184,11 +1410,14 @@ export class AgySession extends EventEmitter {
     const stopped = this.interruptRequested && u.status === "failed";
     const result: StreamEvent & { content: string } = stopped
       ? { kind: "tool_result", content: "Interrupted", isError: true }
-      : answer && !u.content?.length
-        ? { kind: "tool_result", content: answer.text, ...(answer.isError && { isError: true }) }
-        : toolResult(u);
+      : resolveToolResult(u, answer);
     const durationMs = Date.now() - call.startedAt;
     this.emit("event", { ...result, toolUseId: u.toolCallId, durationMs });
+    const readPath =
+      (u.name === "read_file" ? str(obj(u.args ?? u.rawInput).Path) : "") || call.readPath;
+    if (readPath && u.status === "completed" && !result.isError) {
+      this.noteMediaRead(readPath);
+    }
     if (!call.background) return;
     this.background.delete(u.toolCallId);
     this.emit("event", {
@@ -1401,7 +1630,7 @@ export class AgySession extends EventEmitter {
         call = { startedAt: Date.now(), done: false };
         child.calls.set(u.toolCallId, call);
         this.emitInner(taskId, {
-          ...toolUse(u, new Set()),
+          ...toolUse(u, this.panelToolNames()),
           toolUseId: u.toolCallId,
           startedAt: call.startedAt,
         });
@@ -1410,18 +1639,12 @@ export class AgySession extends EventEmitter {
       if (!call.done && finished(u)) {
         call.done = true;
         // A panel call's result is the panel's answer (agy/subagent-run).
-        const panel = /^mcp_panel_(.+)$/.exec(u.name ?? "");
-        const key = panel && callKey(panel[1], u.args ?? u.rawInput);
+        const panel = panelCall(u);
+        const key = panel && callKey(panel.tool, panel.args);
         const at = key ? this.answers.findIndex((a) => a.key === key) : -1;
         const answer = at >= 0 ? this.answers.splice(at, 1)[0] : undefined;
         this.emitInner(taskId, {
-          ...(answer && !u.content?.length
-            ? {
-                kind: "tool_result" as const,
-                content: answer.text,
-                ...(answer.isError && { isError: true }),
-              }
-            : toolResult(u)),
+          ...resolveToolResult(u, answer),
           toolUseId: u.toolCallId,
           durationMs: Date.now() - call.startedAt,
         });
@@ -1471,13 +1694,21 @@ export class AgySession extends EventEmitter {
     const command = str(args.command);
     if (!command.trim()) throw new Error("No command given.");
     const waitS = typeof args.wait_seconds === "number" ? args.wait_seconds : WAIT_DEFAULT_S;
+    const meta = currentMcpCallMeta();
+    const fromSubagent = this.isSubagentCall(meta);
+    const fromMain = Boolean(
+      !fromSubagent &&
+      meta?.conversationId &&
+      this.sessionId &&
+      meta.conversationId === this.sessionId,
+    );
     const id = `t${++this.taskCount}-${this.taskTag}`;
     const log = this.logPath(id);
     const shell = new ShellTask(id, command, this.config.cwd, log);
     // An empty group's id may be another's later: none is kept.
     this.spawned = this.spawned.filter((s) => s.groupAlive());
     this.spawned.push(shell);
-    this.waiting.set(shell, callKey("run", args));
+    this.waiting.set(shell, { key: callKey("run", args), subagent: fromSubagent, fromMain });
     try {
       if (waitS > 0) {
         let timer: NodeJS.Timeout | undefined;
@@ -1487,13 +1718,19 @@ export class AgySession extends EventEmitter {
         if (end) return finishedText(end);
       }
       // agy's stream may show the call a moment after its MCP request.
-      let found = this.backgroundTask({ id, args, log }, shell);
-      for (let i = 0; !found && i < MATCH_TRIES && shell.running; i++) {
-        await new Promise((r) => setTimeout(r, MATCH_RETRY_MS));
+      // When MCP _meta identifies a subagent call, skip main-call matching.
+      let found = false;
+      if (!fromSubagent && !shell.isStopped) {
         found = this.backgroundTask({ id, args, log }, shell);
+        const maxTries = fromMain ? MAIN_MATCH_TRIES : MATCH_TRIES;
+        for (let i = 0; !found && i < maxTries && shell.running && !shell.isStopped; i++) {
+          await new Promise((r) => setTimeout(r, MATCH_RETRY_MS));
+          if (shell.isStopped) break;
+          found = this.backgroundTask({ id, args, log }, shell);
+        }
       }
       if (!found) {
-        if (!shell.running) return finishedText(await shell.ended);
+        if (!shell.running || shell.isStopped) return finishedText(await shell.ended);
         // A subagent's call, which agy's stream does not show
         // (agy/subagent-run): no card, and no end the panel can tell it.
         this.subagentTask(id, command, log, shell);
@@ -1633,26 +1870,74 @@ export class AgySession extends EventEmitter {
     return `Task ${id} is being stopped.`;
   }
 
+  private resetMediaTracking(): void {
+    this.mediaBytes = 0;
+    this.mediaFiles = 0;
+    this.mediaWarnedAt = 0;
+  }
+
+  private noteMediaRead(filePath: string): void {
+    const ext = path.extname(filePath).toLowerCase();
+    if (!MEDIA_EXT.has(ext)) return;
+    const resolved = path.resolve(this.config.cwd, filePath);
+    const size =
+      AgySession.hooks?.statSize !== undefined
+        ? AgySession.hooks.statSize(resolved)
+        : safeFileSize(resolved);
+    if (!size || size <= 0) return;
+    this.mediaBytes += size;
+    this.mediaFiles += 1;
+    if (this.mediaBytes - this.mediaWarnedAt < AGY_MEDIA_WARN_BYTES) return;
+    this.mediaWarnedAt = Math.floor(this.mediaBytes / AGY_MEDIA_WARN_BYTES) * AGY_MEDIA_WARN_BYTES;
+    const rawMb = (this.mediaBytes / (1024 * 1024)).toFixed(1);
+    const b64Mb = ((this.mediaBytes * 4) / 3 / (1024 * 1024)).toFixed(0);
+    this.emit("event", {
+      kind: "notice",
+      level: "warning",
+      content:
+        `This agy session has loaded ${this.mediaFiles} media file${this.mediaFiles === 1 ? "" : "s"} (~${rawMb} MB raw, ~${b64Mb} MB base64) since the last compaction. ` +
+        "agy re-sends every media file in context on each model request, which slows turns and can trigger 5m stream timeouts — send /compact soon, or inspect media in a subagent.",
+    });
+  }
+
   // Their cards close now (the session's listeners may be gone by the time
-  // the processes exit), and nothing of them is told.
-  private stopTasks(): void {
+  // the processes exit). On a panel restart, undelivered ends and tasks
+  // stopped by the restart stay in `this.notes` for getState().
+  private stopTasks(persistForRestart = false): void {
+    const dir = this.tasksDir;
+    const clearDeletedLog = (log: string) => (dir && log.startsWith(dir + path.sep) ? "" : log);
+    const kept: Note[] = persistForRestart
+      ? [...(this.waking ?? []), ...this.inFlightNotes, ...this.notes].map((n) => ({
+          ...n,
+          end: { ...n.end, log: clearDeletedLog(n.end.log) },
+          wake: false,
+        }))
+      : [];
     let closed = false;
     for (const [id, task] of this.tasks) {
       task.shell?.stop();
       task.shell = null;
       if (task.end) continue;
       const durationMs = Date.now() - task.startedAt;
+      const partial = persistForRestart ? logTail(task.log) : "";
       task.end = {
         exitCode: null,
         signal: null,
-        output: "",
-        log: task.log,
+        output: persistForRestart
+          ? partial
+            ? `Stopped by a panel restart.\n${partial}`
+            : "Stopped by a panel restart."
+          : "",
+        log: persistForRestart ? clearDeletedLog(task.log) : task.log,
         durationMs,
         stopped: true,
       };
       this.background.delete(id);
       closed = true;
       if (!task.callId) continue;
+      if (persistForRestart) {
+        kept.push({ id, command: task.command, end: task.end, wake: false });
+      }
       this.emit("event", {
         kind: "subagent_done",
         content: "",
@@ -1666,9 +1951,9 @@ export class AgySession extends EventEmitter {
     }
     // At once, with SIGKILL: no timer outlives a server that exits now.
     for (const shell of this.spawned.splice(0)) shell.killGroup(true);
-    this.notes = [];
+    this.notes = kept;
     this.waking = null;
-    const dir = this.tasksDir;
+    this.inFlightNotes = [];
     this.tasksDir = null;
     if (dir) fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -1775,6 +2060,41 @@ function commandOf(u: ToolCall): string | undefined {
   return u.name === "run_command" ? str(args.CommandLine) || undefined : undefined;
 }
 
+// Recognises a panel MCP call in either eager (`mcp_panel_<tool>`) or lazy
+// (`call_mcp_tool` with `ServerName: "panel"`, agy 1.5.26+) form.
+function panelCall(u: ToolCall): { tool: string; args: Obj } | null {
+  const name = u.name ?? "";
+  const raw = obj(u.args ?? u.rawInput);
+  const direct = /^mcp_panel_(.+)$/.exec(name);
+  if (direct) return { tool: direct[1], args: raw };
+  if (name === "call_mcp_tool" && str(raw.ServerName) === "panel") {
+    const tool = str(raw.ToolName);
+    if (tool) return { tool, args: obj(raw.Arguments) };
+  }
+  return null;
+}
+
+function resolveToolResult(
+  u: ToolCall,
+  answer: { text: string; isError: boolean } | undefined,
+): StreamEvent & { content: string } {
+  const hasContent = (u.content ?? []).some(
+    (c) => (c.type === "content" && Boolean(str(c.content?.text))) || c.type === "diff",
+  );
+  const hasRaw =
+    typeof u.rawOutput === "string" ? Boolean(u.rawOutput) : Boolean(str(obj(u.rawOutput).output));
+  if (answer && !hasContent && !hasRaw) {
+    return {
+      kind: "tool_result",
+      content: answer.text,
+      ...((answer.isError || u.status === "failed") && { isError: true }),
+    };
+  }
+  const res = toolResult(u);
+  if (answer?.isError && !res.isError) return { ...res, isError: true };
+  return res;
+}
+
 // agy's tools as the Claude tools they match, so they render alike; the
 // rest by their own name and agy's title for the call. agy adds a
 // toolSummary of its own to every call's arguments.
@@ -1786,20 +2106,43 @@ function toolUse(u: ToolCall, panel: Set<string>): StreamEvent {
     toolName,
     content: formatToolUse({ name: toolName, input }),
   });
+  const p = panelCall(u);
+  if (p) {
+    const { toolSummary: __, ...pArgs } = p.args;
+    if (p.tool === "run") return claude("Bash", { command: str(pArgs.command) });
+    if (panel.has(p.tool)) return claude(`mcp__panel__${p.tool}`, pArgs);
+  }
   switch (name) {
     case "run_command":
       return claude("Bash", { command: str(args.CommandLine) });
-    // The panel's own command (agy-tasks.ts).
-    case "mcp_panel_run":
-      return claude("Bash", { command: str(args.command) });
     case "write_file":
       return claude("Write", { file_path: str(args.Path), content: str(args.Content) });
-    case "edit_file":
+    case "edit_file": {
+      const edits = Array.isArray(args.Edits) ? args.Edits.map(obj) : [];
+      if (edits.length > 0) {
+        const hunks = edits
+          .map((e) => {
+            const oldLines = str(e.Target)
+              .split("\n")
+              .map((l) => `- ${l}`);
+            const newLines = str(e.Replacement)
+              .split("\n")
+              .map((l) => `+ ${l}`);
+            return [...oldLines, ...newLines].join("\n");
+          })
+          .join("\n@@\n");
+        return {
+          kind: "tool_use",
+          toolName: "Edit",
+          content: `**Edit** \`${str(args.Path)}\`\n${fenced(hunks, "diff")}`,
+        };
+      }
       return claude("Edit", {
         file_path: str(args.Path),
         old_string: str(args.Target),
         new_string: str(args.Replacement),
       });
+    }
     // A subagent agy runs on its own, in a conversation of its own that
     // streams here only once loaded; the call returns at once
     // (agy/subagent).
@@ -1870,8 +2213,21 @@ function toolUse(u: ToolCall, panel: Set<string>): StreamEvent {
       };
     }
   }
-  const mcp = /^mcp_panel_(.+)$/.exec(name);
-  if (mcp && panel.has(mcp[1])) return claude(`mcp__panel__${mcp[1]}`, args);
+  if (name === "call_mcp_tool") {
+    const server = str(args.ServerName);
+    const tool = str(args.ToolName);
+    if (server && tool) {
+      const toolArgs = obj(args.Arguments);
+      const hasArgs = Object.keys(toolArgs).length > 0;
+      return {
+        kind: "tool_use",
+        toolName: `mcp__${server}__${tool}`,
+        content: hasArgs
+          ? `**${server}/${tool}**\n${fenced(JSON.stringify(toolArgs, null, 2), "json")}`
+          : `**${server}/${tool}**`,
+      };
+    }
+  }
   const label = name || u.kind || "tool";
   const title = u.title?.trim();
   return {
@@ -1916,7 +2272,8 @@ function toolResult(u: ToolCall): StreamEvent & { content: string } {
       ...error,
     };
   }
-  const body = str(out.output) || texts.join("\n") || (failed ? "failed" : "done");
+  const rawText = typeof u.rawOutput === "string" ? u.rawOutput : "";
+  const body = str(out.output) || texts.join("\n") || rawText || (failed ? "failed" : "done");
   return { kind: "tool_result", content: body, ...error };
 }
 
@@ -1927,6 +2284,14 @@ function commandOutput(report: string): string {
   const at = report.indexOf("Command output:\n");
   const output = at >= 0 ? report.slice(at + "Command output:\n".length) : report;
   return output.replace(/\r\n/g, "\n").replace(/\n$/, "") || "(no output)";
+}
+
+function safeFileSize(filePath: string): number | null {
+  try {
+    return fs.statSync(filePath).size;
+  } catch {
+    return null;
+  }
 }
 
 function diffText(c: { path?: string; oldText?: string | null; newText?: string }): string {

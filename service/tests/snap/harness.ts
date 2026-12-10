@@ -192,6 +192,14 @@ class AppServerPlayer {
         if (Array.isArray(p.mcpServers)) {
           p.mcpServers = p.mcpServers.map((s: { name?: string }) => ({ name: s.name }));
         }
+        // Appended system prompt copy beyond the first 400 chars may evolve
+        // without changing protocol shape; keep the prefix check intact.
+        const sp = (
+          p._meta as { antigravity?: { systemPrompt?: { append?: unknown } } } | undefined
+        )?.antigravity?.systemPrompt;
+        if (typeof sp?.append === "string") {
+          sp.append = sp.append.replace(/…\(\+\d+\)$/, "…");
+        }
         return p;
       };
       expect(params(m), `params of ${what(m)} (${where})`).toEqual(params(rec));

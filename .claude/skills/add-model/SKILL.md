@@ -69,12 +69,12 @@ npm run smoke:cursor -- cursor/grok-4.7 high       # events, report_progress cal
 
 The user's own `agy` (Antigravity CLI, `~/.local/bin`, updates itself) on their Google AI Ultra login; the server spawns `agy acp`. What it offers comes from `session/new`, which calls no model: its `configOptions` list the `model` values and each model's `thought_level` values (also as combined ids in `models.availableModels`, e.g. `gemini-4-carbon-high`). Read them with a probe that sends `initialize` and `session/new` only (no prompt), in an empty temp folder.
 
-The preset: id `agy/<model value>`, `backend: "agy"`, `effortLevels` = its thought levels, `defaultEffort` = agy's default (medium), `effort` for a fresh agent when it should differ. Only Gemini is listed (decision d2 on the board: agy's Claude and GPT-OSS pool are left out until the user says otherwise).
+The preset: id `agy/<model value>`, `backend: "agy"`, `effortLevels` = its thought levels, `defaultEffort` = agy's default (high for Gemini 4 models in 1.5.27), `effort` for a fresh agent when it should differ. Only Gemini is listed (decision d2 on the board: agy's Claude and GPT-OSS pool are left out until the user says otherwise).
 
 Smoke test, one real session through `AgySession` in a fresh temp folder, panel tools included (spends Gemini quota: `pgrep -a agy` first, never alongside another agy run):
 
 ```bash
-npm run smoke:agy -- agy/gemini-3.8-flash low      # events, report_progress call, usage, the folder's files
+npm run smoke:agy -- agy/gemini-4-carbon low       # events, report_progress call, usage, the folder's files
 ```
 
 ## Retiring a model

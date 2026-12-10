@@ -1,8 +1,9 @@
 import { describe, it, expect, afterEach } from "vitest";
 import { spawn } from "node:child_process";
+import * as fs from "node:fs";
 import * as readline from "node:readline";
 import { z } from "zod";
-import { PanelMcpSocket, forGemini } from "../../src/session/panel-mcp";
+import { PanelMcpSocket, currentMcpCallMeta, forGemini } from "../../src/session/panel-mcp";
 import {
   leadToolset,
   workerToolset,
@@ -76,6 +77,7 @@ describe("the panel's MCP server", () => {
       });
       const list = (await call("tools/list")).result as { tools: Array<Record<string, unknown>> };
       expect(list.tools.map((t) => t.name)).toEqual(["report", "refuse", "echo"]);
+      expect(list.tools[0]._meta).toEqual({ "antigravity/alwaysLoad": true });
       expect(list.tools[0].inputSchema).toMatchObject({
         type: "object",
         properties: { text: { type: "string" } },
@@ -116,6 +118,79 @@ describe("the panel's MCP server", () => {
     } finally {
       child.kill();
     }
+  });
+
+  it("exposes call _meta to handlers and enforces subagentRefusal for subagent conversations", async () => {
+    const seen: unknown[] = [];
+    server = new PanelMcpSocket(
+      () => ({
+        instructions: "x",
+        tools: [
+          {
+            name: "finish",
+            description: "Finish task",
+            shape: {},
+            subagentRefusal: "Only the main session may finish.",
+            handler: () => {
+              seen.push(currentMcpCallMeta());
+              return Promise.resolve("finished");
+            },
+          },
+        ],
+      }),
+      undefined,
+      (meta) =>
+        Boolean(
+          meta.parentConversationId || (meta.conversationId && meta.conversationId !== "main-1"),
+        ),
+      false,
+    );
+    await server.listen();
+    const { call, child } = client(server);
+    try {
+      const list = (await call("tools/list")).result as { tools: Array<Record<string, unknown>> };
+      expect(list.tools[0]._meta).toBeUndefined();
+      const mainRes = await call("tools/call", {
+        name: "finish",
+        arguments: {},
+        _meta: {
+          "antigravity.google/conversation_id": "main-1",
+          "antigravity.google/root_conversation_id": "main-1",
+        },
+      });
+      expect(mainRes.result).toEqual({ content: [{ type: "text", text: "finished" }] });
+      expect(seen).toEqual([{ conversationId: "main-1", rootConversationId: "main-1" }]);
+      const subRes = await call("tools/call", {
+        name: "finish",
+        arguments: {},
+        _meta: {
+          "antigravity.google/conversation_id": "child-9",
+          "antigravity.google/parent_conversation_id": "main-1",
+          "antigravity.google/root_conversation_id": "main-1",
+        },
+      });
+      expect(subRes.result).toEqual({
+        content: [{ type: "text", text: "Only the main session may finish." }],
+        isError: true,
+      });
+      expect(seen).toHaveLength(1);
+    } finally {
+      child.kill();
+    }
+  });
+
+  it("removes its socket synchronously on close and guards close during listen", async () => {
+    const s1 = new PanelMcpSocket(() => toolset);
+    await s1.listen();
+    expect(fs.existsSync(s1.path)).toBe(true);
+    s1.close();
+    expect(fs.existsSync(s1.path)).toBe(false);
+
+    const s2 = new PanelMcpSocket(() => toolset);
+    const listening = s2.listen();
+    s2.close();
+    await expect(listening).rejects.toThrow(/closed/i);
+    expect(fs.existsSync(s2.path)).toBe(false);
   });
 });
 

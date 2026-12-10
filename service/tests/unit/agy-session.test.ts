@@ -3,9 +3,17 @@ import { spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { AGY_INSTRUCTIONS, AGY_TIMINGS, AgySession } from "../../src/session/agy";
-import { logTail } from "../../src/session/agy-tasks";
+import {
+  AGY_INSTRUCTIONS,
+  AGY_MEDIA_WARN_BYTES,
+  AGY_TIMINGS,
+  AgySession,
+} from "../../src/session/agy";
+import { createLogTailer, parseAgyRetryLog } from "../../src/session/acp";
+import { endedText, logTail } from "../../src/session/agy-tasks";
+import { PanelMcpSocket } from "../../src/session/panel-mcp";
 import { HostRegistry, LocalHost } from "../../src/session/host";
+import { closeHistory, loadAll, saveIndex, saveWorkspace } from "../../src/workspace/state";
 import { Workspace } from "../../src/workspace/workspace";
 import type { RpcMessage, Transport } from "../../src/session/codex-rpc";
 import type { StreamEvent } from "../../src/session/claude";
@@ -75,7 +83,8 @@ class FakeAgy {
     try {
       reply = { id: m.id, result: handler ? await handler((m.params ?? {}) as Params) : {} };
     } catch (e) {
-      reply = { id: m.id, error: { code: -32603, message: (e as Error).message } };
+      const code = (e as { code?: number }).code ?? -32603;
+      reply = { id: m.id, error: { code, message: (e as Error).message } };
     }
     for (const cb of listeners) cb(reply);
   }
@@ -1828,5 +1837,1174 @@ describe("the workspace and an agy agent's tasks", () => {
     fake.turn([agent("two")]);
     await sleep(30);
     ws.dispose();
+  });
+});
+
+describe("agy 1.5.27+ adaptations", () => {
+  it("handles lazy call_mcp_tool for panel/run (foreground, background card, wake-up) and panel tools", async () => {
+    const { s, events } = session();
+    s.setPanelTools({
+      instructions: "",
+      tools: [{ name: "report", description: "", shape: {}, handler: () => Promise.resolve("") }],
+    });
+    const due: boolean[] = [];
+    s.on("wakeDue", () => due.push(s.wakeDue));
+    void s.send("go");
+    await flush();
+
+    // 1) Lazy panel/report with 1.5.19+ content & rawOutput
+    fake.update({
+      sessionUpdate: "tool_call",
+      toolCallId: "lr1",
+      name: "call_mcp_tool",
+      title: "MCP Tool report",
+      args: { ServerName: "panel", ToolName: "report", Arguments: { text: "hello" } },
+      status: "in_progress",
+    });
+    s.noteToolAnswer("report", { text: "hello" }, "Reported.", false);
+    fake.update({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "lr1",
+      name: "call_mcp_tool",
+      args: { ServerName: "panel", ToolName: "report", Arguments: { text: "hello" } },
+      status: "completed",
+      rawOutput: "Reported.",
+      content: [{ type: "content", content: { type: "text", text: "Reported." } }],
+    });
+    expect(events.find((e) => e.toolUseId === "lr1" && e.kind === "tool_use")).toMatchObject({
+      toolName: "mcp__panel__report",
+    });
+    expect(events.find((e) => e.toolUseId === "lr1" && e.kind === "tool_result")).toMatchObject({
+      content: "Reported.",
+    });
+
+    // 2) Lazy panel/run exceeding wait_seconds: matched to main call, gets card, does not block
+    const runArgs = {
+      command: "sleep 0.3; echo lazy-ok",
+      description: "lazy test",
+      wait_seconds: 0,
+    };
+    fake.update({
+      sessionUpdate: "tool_call",
+      toolCallId: "lr2",
+      name: "call_mcp_tool",
+      title: "MCP Tool run",
+      args: { ServerName: "panel", ToolName: "run", Arguments: runArgs },
+      status: "in_progress",
+    });
+    const text = await s.toolset.tools.find((t) => t.name === "run")!.handler(runArgs);
+    expect(text).toContain("goes on in the background as task");
+    const taskId = /as task (\S+),/.exec(text)![1];
+    s.noteToolAnswer("run", runArgs, text, false);
+    fake.update({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "lr2",
+      name: "call_mcp_tool",
+      args: { ServerName: "panel", ToolName: "run", Arguments: runArgs },
+      status: "completed",
+      rawOutput: text,
+      content: [{ type: "content", content: { type: "text", text } }],
+    });
+    expect(events.find((e) => e.toolUseId === "lr2" && e.kind === "tool_use")).toMatchObject({
+      toolName: "Bash",
+      content: "**Bash**\n```bash\nsleep 0.3; echo lazy-ok\n```",
+    });
+    expect(events.find((e) => e.kind === "subagent_start")).toMatchObject({
+      toolUseId: "lr2",
+      subagent: { taskId, taskType: "local_bash", description: "lazy test" },
+    });
+
+    // 3) Non-panel call_mcp_tool renders cleanly with server/tool and arguments
+    fake.update({
+      sessionUpdate: "tool_call",
+      toolCallId: "ext1",
+      name: "call_mcp_tool",
+      title: "MCP Tool list_issues",
+      args: { ServerName: "github", ToolName: "list_issues", Arguments: { repo: "a/b" } },
+      status: "in_progress",
+    });
+    fake.update({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "ext1",
+      name: "call_mcp_tool",
+      status: "completed",
+      rawOutput: "2 issues",
+    });
+    expect(events.find((e) => e.toolUseId === "ext1" && e.kind === "tool_use")).toMatchObject({
+      toolName: "mcp__github__list_issues",
+      content: expect.stringContaining("**github/list_issues**") as string,
+    });
+    expect(events.find((e) => e.toolUseId === "ext1" && e.kind === "tool_result")).toMatchObject({
+      content: "2 issues",
+    });
+
+    fake.turn([agent("started")]);
+    await flush();
+    await until(() => due.length > 0);
+    expect(events.find((e) => e.kind === "subagent_done")?.subagent).toMatchObject({
+      taskId,
+      status: "completed",
+      summary: "lazy-ok",
+    });
+    s.abort();
+  });
+
+  it("matches lazy call_mcp_tool panel calls inside a subagent's loaded conversation", async () => {
+    AgySession.hooks = { ...AgySession.hooks, findSubagent: () => "child-lazy" };
+    const { s, events } = session();
+    void s.send("go");
+    await flush();
+    fake.update({
+      sessionUpdate: "tool_call",
+      toolCallId: "sa-lazy",
+      name: "invoke_subagent",
+      args: { Prompt: "run cmd", Role: "Runner", TypeName: "self" },
+      status: "completed",
+    });
+    fake.update(used(10));
+    s.checkHeld();
+    await flush();
+    s.noteToolAnswer("run", { command: "echo child-lazy" }, "child-lazy", false);
+    fake.children.set("child-lazy", [
+      {
+        sessionUpdate: "tool_call",
+        toolCallId: "c-lazy-1",
+        name: "call_mcp_tool",
+        args: { ServerName: "panel", ToolName: "run", Arguments: { command: "echo child-lazy" } },
+        status: "completed",
+      },
+      {
+        sessionUpdate: "tool_call",
+        toolCallId: "c-lazy-2",
+        name: "send_message",
+        args: { Message: "child-lazy", Recipient: "s1" },
+        status: "completed",
+      },
+    ]);
+    fake.end();
+    await flush();
+    const inner = events
+      .filter((e) => e.kind === "subagent_progress")
+      .map((e) => e.subagent!._innerEvent!);
+    expect(inner.find((e) => e.toolUseId === "c-lazy-1" && e.kind === "tool_use")).toMatchObject({
+      toolName: "Bash",
+      content: "**Bash**\n```bash\necho child-lazy\n```",
+    });
+    expect(inner.find((e) => e.toolUseId === "c-lazy-1" && e.kind === "tool_result")).toMatchObject(
+      { content: "child-lazy" },
+    );
+    s.abort();
+  });
+
+  it("uses MCP _meta conversation_id to keep a subagent's identical run separate from the main session", async () => {
+    const { s, events } = session();
+    void s.send("go");
+    await flush();
+    const mcp = new PanelMcpSocket(
+      () => s.toolset,
+      (t, a, text, err) => s.noteToolAnswer(t, a, text, err),
+      (meta) =>
+        Boolean(
+          meta.parentConversationId || (meta.conversationId && meta.conversationId !== s.sessionId),
+        ),
+    );
+    await mcp.listen();
+    const cmd = mcp.command("panel");
+    const child = spawn(cmd.command, cmd.args, { stdio: ["pipe", "pipe", "ignore"] });
+    const waiting = new Map<number, (m: Record<string, unknown>) => void>();
+    let reqId = 0;
+    let buf = "";
+    child.stdout.on("data", (d: Buffer) => {
+      buf += d.toString();
+      const lines = buf.split("\n");
+      buf = lines.pop() ?? "";
+      for (const line of lines) {
+        if (!line) continue;
+        const m = JSON.parse(line) as { id?: number };
+        if (m.id != null) waiting.get(m.id)?.(m);
+      }
+    });
+    const callMcp = (params: Record<string, unknown>) =>
+      new Promise<Record<string, unknown>>((resolve) => {
+        const id = ++reqId;
+        waiting.set(id, resolve);
+        child.stdin.write(
+          JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params }) + "\n",
+        );
+      });
+    try {
+      const sameArgs = { command: "sleep 30", wait_seconds: 0 };
+      // Open a main-session call with the same arguments first.
+      fake.update({
+        sessionUpdate: "tool_call",
+        toolCallId: "main-r1",
+        name: "mcp_panel_run",
+        args: sameArgs,
+        status: "in_progress",
+      });
+      // Subagent calls with identical arguments: _meta identifies it immediately
+      // so it must NOT steal the main call's card or wait 2s.
+      const t0 = Date.now();
+      const subReply = await callMcp({
+        name: "run",
+        arguments: sameArgs,
+        _meta: {
+          "antigravity.google/conversation_id": "sub-conv-1",
+          "antigravity.google/parent_conversation_id": "s1",
+        },
+      });
+      expect(Date.now() - t0).toBeLessThan(1_000);
+      const subText = (subReply.result as { content: Array<{ text: string }> }).content[0].text;
+      expect(subText).toContain("ask task_output");
+      expect(events.some((e) => e.kind === "subagent_start")).toBe(false);
+
+      // Now main session's call runs and binds to main-r1.
+      const mainReply = await callMcp({
+        name: "run",
+        arguments: sameArgs,
+        _meta: { "antigravity.google/conversation_id": "s1" },
+      });
+      const mainText = (mainReply.result as { content: Array<{ text: string }> }).content[0].text;
+      expect(mainText).toContain("do not poll it");
+      expect(events.find((e) => e.kind === "subagent_start")?.toolUseId).toBe("main-r1");
+    } finally {
+      child.kill();
+      mcp.close();
+      s.abort();
+    }
+  });
+
+  it("renders multi-hunk edit_file Edits arrays as diff blocks", async () => {
+    const { s, events } = session();
+    void s.send("go");
+    await flush();
+    fake.turn([
+      {
+        sessionUpdate: "tool_call",
+        toolCallId: "e1",
+        name: "edit_file",
+        args: {
+          Path: "/tmp/a.txt",
+          Edits: [
+            { Target: "one", Replacement: "ONE" },
+            { Target: "three", Replacement: "THREE" },
+          ],
+        },
+        status: "completed",
+      },
+      agent("edited"),
+    ]);
+    await flush();
+    const edit = events.find((e) => e.kind === "tool_use" && e.toolName === "Edit");
+    expect(edit?.content).toBe(
+      "**Edit** `/tmp/a.txt`\n```diff\n- one\n+ ONE\n@@\n- three\n+ THREE\n```",
+    );
+  });
+
+  it("recovers with session/new when session/load or session/resume returns -32002", async () => {
+    const state = {
+      sessionId: "gone-1",
+      config: { cwd: "/tmp", backend: "agy" as const, model: "agy/gemini-4-carbon", effort: "low" },
+      usage: {
+        input_tokens: 0,
+        output_tokens: 0,
+        cache_read_tokens: 0,
+        cache_creation_tokens: 0,
+        turns: 0,
+        duration_ms: 0,
+      },
+    };
+    // Case 1: resume fails with -32603, load rejects with -32002
+    const s1 = AgySession.fromState(state);
+    const e1: StreamEvent[] = [];
+    s1.on("event", (e: StreamEvent) => e1.push(e));
+    fake.handlers["session/resume"] = () => {
+      throw new Error("Failed to read session gone-1; retry, or load it with session/load");
+    };
+    fake.handlers["session/load"] = () => {
+      throw Object.assign(new Error("Session not found: gone-1"), { code: -32002 });
+    };
+    void s1.send("hi");
+    await flush();
+    expect(fake.sent("session/load")).toHaveLength(1);
+    expect(fake.sent("session/new")).toHaveLength(1);
+    expect(s1.sessionId).toBe("s1");
+    expect(e1[0]).toMatchObject({ kind: "notice", level: "warning" });
+    fake.turn([agent("fresh")]);
+    await flush();
+    expect(e1.find((e) => e.kind === "text_delta")?.content).toBe("fresh");
+
+    // Case 2: resume directly rejects with -32002 (foreign session)
+    fake = new FakeAgy();
+    const s2 = AgySession.fromState(state);
+    const e2: StreamEvent[] = [];
+    s2.on("event", (e: StreamEvent) => e2.push(e));
+    fake.handlers["session/resume"] = () => {
+      throw Object.assign(new Error("Session not found: gone-1"), { code: -32002 });
+    };
+    void s2.send("hi");
+    await flush();
+    expect(fake.sent("session/load")).toEqual([]);
+    expect(fake.sent("session/new")).toHaveLength(1);
+    expect(s2.sessionId).toBe("s1");
+    expect(e2[0]).toMatchObject({ kind: "notice", level: "warning" });
+    fake.turn([agent("ok")]);
+    await flush();
+  });
+
+  it("persists running panel task stops across a panel restart and delivers them on the next message", async () => {
+    const { s, events } = session();
+    void s.send("go");
+    await flush();
+    const args = { command: "sleep 30", description: "long job", wait_seconds: 0 };
+    fake.update({
+      sessionUpdate: "tool_call",
+      toolCallId: "r-restart",
+      name: "mcp_panel_run",
+      args,
+      status: "in_progress",
+    });
+    const text = await s.toolset.tools.find((t) => t.name === "run")!.handler(args);
+    const id = /as task (\S+),/.exec(text)![1];
+    fake.turn([agent("started")]);
+    await flush();
+
+    // Panel restart: closes card, kills task, keeps note in SessionState.
+    s.abort("restart");
+    expect(events.find((e) => e.kind === "subagent_done")?.subagent?.status).toBe("stopped");
+    const saved = s.getState();
+    expect(saved.pendingTaskNotes).toHaveLength(1);
+    expect(saved.pendingTaskNotes![0]).toMatchObject({
+      id,
+      command: "sleep 30",
+      end: { stopped: true, output: "Stopped by a panel restart." },
+    });
+
+    // Restored session does not auto-wake, holds note across a slash command,
+    // and prepends it to the next regular message with no wakeup banner.
+    fake = new FakeAgy();
+    const restored = AgySession.fromState(saved);
+    const rEvents: StreamEvent[] = [];
+    restored.on("event", (e: StreamEvent) => rEvents.push(e));
+    expect(restored.wakeDue).toBe(false);
+
+    void restored.send("/compact");
+    await flush();
+    const firstPrompt = (fake.sent("session/prompt")[0].prompt as Array<{ text: string }>)[0].text;
+    expect(firstPrompt).toBe("/compact");
+    fake.turn([agent("compacted")]);
+    await flush();
+
+    void restored.send("continue");
+    await flush();
+    const secondPrompt = (fake.sent("session/prompt")[1].prompt as Array<{ text: string }>)[0].text;
+    expect(secondPrompt).toContain(`Background task ${id} (\`sleep 30\`) was stopped`);
+    expect(secondPrompt).toContain("Stopped by a panel restart.");
+    expect(secondPrompt).toMatch(/\n\ncontinue$/);
+    expect(rEvents.filter((e) => e.kind === "notice")).toEqual([]);
+    fake.turn([agent("ok")]);
+    await flush();
+    expect(restored.getState().pendingTaskNotes).toBeUndefined();
+
+    // A user abort drops pending notes instead of persisting them.
+    restored.abort("user");
+    expect(restored.getState().pendingTaskNotes).toBeUndefined();
+  });
+
+  it("parses agy retry log lines and emits retry banners and activity during a turn", async () => {
+    expect(
+      parseAgyRetryLog(
+        "I1210 14:03:41.126281 112132 machine_generate.go:597] Run: attempt 1 failed (request failed: stream idle timeout (5m0s): context deadline exceeded), retrying in 4s",
+      ),
+    ).toEqual({ attempt: 1, reason: "stream idle timeout (5m0s)", delay: "4s" });
+    expect(
+      parseAgyRetryLog(
+        'I1210 14:22:15.786070 114224 machine_generate.go:597] Run: attempt 2 failed (request failed: Post "https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse": EOF), retrying in 5.236609016s',
+      ),
+    ).toEqual({ attempt: 2, reason: "EOF", delay: "5s" });
+    expect(parseAgyRetryLog("I1210 14:21:30.403 http_helpers.go:818] URL: https://x")).toBeNull();
+
+    let emitLog: ((line: string) => void) | undefined;
+    AgySession.hooks = {
+      ...AgySession.hooks,
+      transport: (_s, _a, onLogLine) => {
+        emitLog = onLogLine;
+        return fake.transport();
+      },
+    };
+    const { s, events } = session();
+    const activity: Array<string | null> = [];
+    s.on("activity", (a: string | null) => activity.push(a));
+    void s.send("go");
+    await flush();
+    emitLog!(
+      "I1210 14:03:41.126 112 machine_generate.go:597] Run: attempt 1 failed (request failed: stream idle timeout (5m0s): context deadline exceeded), retrying in 4s",
+    );
+    expect(events).toContainEqual({
+      kind: "retry",
+      level: "warning",
+      content: "API retry #1 in 4s — stream idle timeout (5m0s)",
+    });
+    expect(activity.at(-1)).toBe("retrying (#1)");
+    // Once output resumes, the retrying activity clears.
+    fake.update(agent("recovered"));
+    expect(activity.at(-1)).toBeNull();
+    fake.end();
+    await flush();
+    // Lines outside a turn are ignored.
+    const count = events.length;
+    emitLog!(
+      "I1210 14:04:00.000 112 machine_generate.go:597] Run: attempt 1 failed (stream reading error: unexpected EOF), retrying in 4s",
+    );
+    expect(events).toHaveLength(count);
+  });
+
+  it("warns when cumulative media read_file bytes cross 20 MB, persists across restart, and resets on /compact or auto-compaction", async () => {
+    expect(AGY_INSTRUCTIONS).toContain("invoke_subagent");
+    expect(AGY_INSTRUCTIONS).toContain("/compact");
+    const sizes = new Map<string, number>([
+      ["/tmp/a.mp4", 12 * 1024 * 1024],
+      ["/tmp/b.wav", 10 * 1024 * 1024],
+      ["/tmp/c.png", 5 * 1024 * 1024],
+      ["/tmp/d.mp4", 18 * 1024 * 1024],
+      ["/tmp/big.ts", 50 * 1024 * 1024],
+    ]);
+    AgySession.hooks = { ...AgySession.hooks, statSize: (p) => sizes.get(p) ?? null };
+    const { s, events } = session();
+    const readMedia = (
+      id: string,
+      filePath: string,
+      status: "completed" | "failed" = "completed",
+    ) => {
+      fake.update({
+        sessionUpdate: "tool_call",
+        toolCallId: id,
+        name: "read_file",
+        args: { Path: filePath },
+        status: "in_progress",
+      });
+      fake.update({
+        sessionUpdate: "tool_call_update",
+        toolCallId: id,
+        name: "read_file",
+        args: { Path: filePath },
+        status,
+      });
+    };
+
+    void s.send("inspect");
+    await flush();
+    // Non-media text file and failed media read never count.
+    readMedia("m0", "/tmp/big.ts");
+    readMedia("m0b", "/tmp/a.mp4", "failed");
+    readMedia("m1", "/tmp/a.mp4"); // 12 MB < 20 MB
+    expect(events.filter((e) => e.kind === "notice")).toEqual([]);
+    readMedia("m2", "/tmp/b.wav"); // 22 MB >= 20 MB -> warns once
+    const warns = () => events.filter((e) => e.kind === "notice" && e.level === "warning");
+    expect(warns()).toHaveLength(1);
+    expect(warns()[0].content).toContain("2 media files");
+    expect(warns()[0].content).toContain("22.0 MB raw");
+    expect(warns()[0].content).toContain("/compact");
+    // Adding 5 MB (27 MB < 40 MB) does not spam another warning.
+    readMedia("m3", "/tmp/c.png");
+    expect(warns()).toHaveLength(1);
+    fake.turn([agent("ok")]);
+    await flush();
+
+    // Restart preserves the accumulated media count and next warning threshold (40 MB).
+    const saved = s.getState();
+    expect(saved.mediaContext).toEqual({ bytes: 27 * 1024 * 1024, files: 3 });
+    fake = new FakeAgy();
+    const restored = AgySession.fromState(saved);
+    const rEvents: StreamEvent[] = [];
+    restored.on("event", (e: StreamEvent) => rEvents.push(e));
+    void restored.send("more");
+    await flush();
+    readMedia("m4", "/tmp/d.mp4"); // 45 MB >= 40 MB -> warns again
+    expect(rEvents.filter((e) => e.kind === "notice" && e.level === "warning")).toHaveLength(1);
+    fake.turn([agent("done")]);
+    await flush();
+
+    // /compact clears media tracking once the turn completes normally.
+    void restored.send("/compact");
+    await flush();
+    fake.turn([agent("compacted")]);
+    await flush();
+    expect(restored.getState().mediaContext).toBeUndefined();
+
+    // Auto-compaction (large context dropping sharply) also resets tracking.
+    void restored.send("next");
+    await flush();
+    fake.update({ sessionUpdate: "usage_update", used: 300_000, size: 1_048_576 });
+    readMedia("m5", "/tmp/a.mp4");
+    expect(restored.getState().mediaContext?.bytes).toBe(12 * 1024 * 1024);
+    fake.update({ sessionUpdate: "usage_update", used: 40_000, size: 1_048_576 });
+    expect(restored.getState().mediaContext).toBeUndefined();
+    expect(AGY_MEDIA_WARN_BYTES).toBe(20 * 1024 * 1024);
+    fake.turn([agent("ok")]);
+    await flush();
+  });
+
+  it("preserves in-flight notes when a panel restart happens before agy streams anything", async () => {
+    const { s } = session();
+    void s.send("go");
+    await flush();
+    const args = { command: "echo done", wait_seconds: 0 };
+    fake.update({
+      sessionUpdate: "tool_call",
+      toolCallId: "r-if",
+      name: "mcp_panel_run",
+      args,
+      status: "in_progress",
+    });
+    const text = await s.toolset.tools.find((t) => t.name === "run")!.handler(args);
+    const id = /as task (\S+),/.exec(text)![1];
+    await until(() => !s.backgroundTaskList.length);
+    fake.turn([agent("started")]);
+    await flush();
+    // Start a new turn carrying the task end, then restart before any update arrives.
+    void s.send("follow up");
+    await flush();
+    s.abort("restart");
+    const saved = s.getState();
+    expect(saved.pendingTaskNotes?.map((n) => n.id)).toEqual([id]);
+  });
+
+  it("preserves waking notes across restart during connect and protects gen 2 inFlightNotes when gen 1 held prompt settles", async () => {
+    // Case 1: abort("restart") while takeWake() prompt is still connecting
+    const { s, events } = session();
+    void s.send("go");
+    await flush();
+    const args = { command: "echo wake-race", wait_seconds: 0 };
+    fake.update({
+      sessionUpdate: "tool_call",
+      toolCallId: "r-wr",
+      name: "mcp_panel_run",
+      args,
+      status: "in_progress",
+    });
+    const text = await s.toolset.tools.find((t) => t.name === "run")!.handler(args);
+    const id = /as task (\S+),/.exec(text)![1];
+    fake.turn([agent("started")]);
+    await flush();
+    fake.exit();
+    await flush();
+    await until(() => s.wakeDue);
+    let initResolve: (v: unknown) => void = () => {};
+    const origInit = fake.handlers.initialize;
+    fake.handlers.initialize = () => new Promise((r) => (initResolve = r));
+    void s.send(s.takeWake()!.prompt);
+    await flush();
+    s.abort("restart");
+    initResolve({ protocolVersion: 1 });
+    await flush();
+    fake.handlers.initialize = origInit;
+    expect(s.getState().pendingTaskNotes?.map((n) => n.id)).toEqual([id]);
+
+    // Case 2: gen 1 held prompt resolving while gen 2 carries inFlightNotes must not wipe gen 2's notes
+    fake = new FakeAgy();
+    const { s: s2 } = session();
+    const heldResolvers: Array<(v: unknown) => void> = [];
+    fake.handlers["session/prompt"] = () => new Promise((r) => heldResolvers.push(r));
+    void s2.send("start held");
+    await flush();
+    fake.update(used(10));
+    fake.update(command("c-hold", "sleep 50", "in_progress"));
+    const id2 = /as task (\S+),/.exec(
+      await (async () => {
+        const a2 = { command: "echo gen2-note", wait_seconds: 0 };
+        fake.update({
+          sessionUpdate: "tool_call",
+          toolCallId: "r-g2",
+          name: "mcp_panel_run",
+          args: a2,
+          status: "in_progress",
+        });
+        const out = await s2.toolset.tools.find((t) => t.name === "run")!.handler(a2);
+        fake.update({
+          sessionUpdate: "tool_call_update",
+          toolCallId: "r-g2",
+          name: "mcp_panel_run",
+          args: a2,
+          status: "completed",
+        });
+        return out;
+      })(),
+    )![1];
+    fake.update(agent("holding"));
+    fake.update(used(20));
+    s2.checkHeld();
+    await flush();
+    await until(() => s2.wakeDue);
+    // Start gen 2 carrying id2 as waking/inFlightNotes (do not stream any update yet)
+    void s2.send(s2.takeWake()!.prompt);
+    await flush();
+    expect(heldResolvers).toHaveLength(2);
+    // Now gen 1's held prompt resolves before gen 2 streams anything
+    heldResolvers[0]({ stopReason: "end_turn", usage: { inputTokens: 5 } });
+    await flush();
+    // Restart right now: gen 2's inFlightNotes must still be intact!
+    s2.abort("restart");
+    expect(s2.getState().pendingTaskNotes?.map((n) => n.id)).toEqual([id2]);
+    expect(events.length).toBeGreaterThan(0);
+  });
+
+  it("ignores -32002 from a stale replaced open() without clobbering sessionId or emitting warnings", async () => {
+    const state = {
+      sessionId: "keep-me",
+      config: { cwd: "/tmp", backend: "agy" as const, model: "agy/gemini-4-carbon", effort: "low" },
+      usage: {
+        input_tokens: 0,
+        output_tokens: 0,
+        cache_read_tokens: 0,
+        cache_creation_tokens: 0,
+        turns: 0,
+        duration_ms: 0,
+      },
+    };
+    const s = AgySession.fromState(state);
+    const events: StreamEvent[] = [];
+    s.on("event", (e: StreamEvent) => events.push(e));
+    let rejectResume: (e: Error) => void = () => {};
+    fake.handlers["session/resume"] = () => new Promise((_, rej) => (rejectResume = rej));
+    const sendPromise = s.send("hi").catch(() => {});
+    await flush();
+    s.abort("restart");
+    rejectResume(Object.assign(new Error("Session not found: keep-me"), { code: -32002 }));
+    await sendPromise;
+    await flush();
+    expect(s.sessionId).toBe("keep-me");
+    expect(fake.sent("session/new")).toEqual([]);
+    expect(events.filter((e) => e.kind === "notice")).toEqual([]);
+  });
+
+  it("resolves relative read_file paths, counts partial tool_call_update, respects leading-space /compact, and clears stale state on lost conversation or clearContext", async () => {
+    const sizes = new Map<string, number>([
+      ["/tmp/media/clip.mp4", 15 * 1024 * 1024],
+      ["/tmp/media/clip2.wav", 10 * 1024 * 1024],
+    ]);
+    AgySession.hooks = { ...AgySession.hooks, statSize: (p) => sizes.get(p) ?? null };
+    const { s, events } = session();
+    void s.send("go");
+    await flush();
+    // Relative path with partial completing tool_call_update (omits name & args)
+    fake.update({
+      sessionUpdate: "tool_call",
+      toolCallId: "rm1",
+      name: "read_file",
+      args: { Path: "media/clip.mp4" },
+      status: "in_progress",
+    });
+    fake.update({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "rm1",
+      status: "completed",
+    });
+    expect(s.getState().mediaContext).toEqual({ bytes: 15 * 1024 * 1024, files: 1 });
+    fake.update({
+      sessionUpdate: "tool_call",
+      toolCallId: "rm2",
+      name: "read_file",
+      args: { Path: "media/clip2.wav" },
+      status: "completed",
+    });
+    expect(s.getState().mediaContext).toEqual({ bytes: 25 * 1024 * 1024, files: 2 });
+    expect(events.filter((e) => e.kind === "notice" && e.level === "warning")).toHaveLength(1);
+    fake.turn([agent("ok")]);
+    await flush();
+
+    // Leading-space " /compact" is not a slash command and must NOT reset media tracking
+    void s.send(" /compact");
+    await flush();
+    fake.turn([agent("not compacted")]);
+    await flush();
+    expect(s.getState().mediaContext).toEqual({ bytes: 25 * 1024 * 1024, files: 2 });
+
+    // clearContext (sessionId = null) resets media tracking immediately
+    s.sessionId = null;
+    expect(s.getState().mediaContext).toBeUndefined();
+
+    // Lost conversation (-32002) clears stale pendingTaskNotes and mediaContext before session/new
+    const restored = AgySession.fromState({
+      sessionId: "lost-id",
+      config: { cwd: "/tmp", backend: "agy", model: "agy/gemini-4-carbon", effort: "low" },
+      usage: {
+        input_tokens: 0,
+        output_tokens: 0,
+        cache_read_tokens: 0,
+        cache_creation_tokens: 0,
+        turns: 0,
+        duration_ms: 0,
+      },
+      pendingTaskNotes: [
+        {
+          id: "t1-old",
+          command: "echo stale",
+          end: {
+            exitCode: 0,
+            signal: null,
+            output: "stale",
+            log: "",
+            durationMs: 10,
+            stopped: false,
+          },
+        },
+      ],
+      mediaContext: { bytes: 25 * 1024 * 1024, files: 2 },
+    });
+    fake = new FakeAgy();
+    fake.handlers["session/resume"] = () => {
+      throw Object.assign(new Error("Session not found: lost-id"), { code: -32002 });
+    };
+    void restored.send("fresh msg");
+    await flush();
+    const sentPrompt = (fake.sent("session/prompt")[0].prompt as Array<{ text: string }>)[0].text;
+    expect(sentPrompt).toBe("fresh msg");
+    expect(restored.getState().mediaContext).toBeUndefined();
+    expect(restored.getState().pendingTaskNotes).toBeUndefined();
+    fake.turn([agent("ok")]);
+    await flush();
+
+    // Empty reload() replay also clears stale pendingTaskNotes and mediaContext
+    const restored2 = AgySession.fromState({
+      sessionId: "empty-load",
+      config: { cwd: "/tmp", backend: "agy", model: "agy/gemini-4-carbon", effort: "low" },
+      usage: {
+        input_tokens: 0,
+        output_tokens: 0,
+        cache_read_tokens: 0,
+        cache_creation_tokens: 0,
+        turns: 0,
+        duration_ms: 0,
+      },
+      pendingTaskNotes: [
+        {
+          id: "t2-old",
+          command: "echo stale2",
+          end: {
+            exitCode: 0,
+            signal: null,
+            output: "stale2",
+            log: "",
+            durationMs: 10,
+            stopped: false,
+          },
+        },
+      ],
+      mediaContext: { bytes: 25 * 1024 * 1024, files: 2 },
+    });
+    fake = new FakeAgy();
+    fake.handlers["session/resume"] = () => {
+      throw new Error("Failed to read session empty-load; retry, or load it with session/load");
+    };
+    fake.handlers["session/load"] = () => ({});
+    void restored2.send("fresh msg 2");
+    await flush();
+    const sentPrompt2 = (fake.sent("session/prompt")[0].prompt as Array<{ text: string }>)[0].text;
+    expect(sentPrompt2).toBe("fresh msg 2");
+    expect(restored2.getState().mediaContext).toBeUndefined();
+    expect(restored2.getState().pendingTaskNotes).toBeUndefined();
+    restored2.abort();
+  });
+
+  it("interrupts a fromMain run immediately even before its tool_call arrives, without affecting a concurrent identical subagent run", async () => {
+    const { s } = session();
+    void s.send("go");
+    await flush();
+    const mcp = new PanelMcpSocket(
+      () => s.toolset,
+      (t, a, text, err) => s.noteToolAnswer(t, a, text, err),
+      (meta) =>
+        Boolean(
+          meta.parentConversationId || (meta.conversationId && meta.conversationId !== s.sessionId),
+        ),
+    );
+    await mcp.listen();
+    const cmd = mcp.command("panel");
+    const child = spawn(cmd.command, cmd.args, { stdio: ["pipe", "pipe", "ignore"] });
+    const waiting = new Map<number, (m: Record<string, unknown>) => void>();
+    let reqId = 0;
+    let buf = "";
+    child.stdout.on("data", (d: Buffer) => {
+      buf += d.toString();
+      const lines = buf.split("\n");
+      buf = lines.pop() ?? "";
+      for (const line of lines) {
+        if (!line) continue;
+        const m = JSON.parse(line) as { id?: number };
+        if (m.id != null) waiting.get(m.id)?.(m);
+      }
+    });
+    const callMcp = (params: Record<string, unknown>) =>
+      new Promise<Record<string, unknown>>((resolve) => {
+        const id = ++reqId;
+        waiting.set(id, resolve);
+        child.stdin.write(
+          JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params }) + "\n",
+        );
+      });
+    try {
+      const sameArgs = { command: "sleep 0.5; echo ok", wait_seconds: 5 };
+      // Start main run (no tool_call frame yet!) and identical subagent run simultaneously.
+      const mainP = callMcp({
+        name: "run",
+        arguments: sameArgs,
+        _meta: { "antigravity.google/conversation_id": "s1" },
+      });
+      const subP = callMcp({
+        name: "run",
+        arguments: sameArgs,
+        _meta: {
+          "antigravity.google/conversation_id": "sub-1",
+          "antigravity.google/parent_conversation_id": "s1",
+        },
+      });
+      await sleep(100);
+      const t0 = Date.now();
+      await s.interrupt();
+      const mainRes = await mainP;
+      expect(Date.now() - t0).toBeLessThan(1_000);
+      const mainText = (mainRes.result as { content: Array<{ text: string }> }).content[0].text;
+      expect(mainText).toContain("was stopped");
+      // Subagent run must survive main interrupt and complete normally.
+      const subRes = await subP;
+      const subText = (subRes.result as { content: Array<{ text: string }> }).content[0].text;
+      expect(subText).toContain("exited with code 0");
+      expect(subText).toContain("ok");
+      expect(s.backgroundTaskList).toEqual([]);
+    } finally {
+      child.kill();
+      mcp.close();
+      s.abort();
+    }
+  });
+
+  it("drains polled retry logs at turn boundaries and handles UTF-8 splits and truncation in createLogTailer", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agy-tailer-"));
+    try {
+      const file = path.join(dir, "acp.log");
+      const seen: string[] = [];
+      const tailer = createLogTailer(file, (l) => seen.push(l));
+      // Split a 3-byte UTF-8 char across two writes
+      const bytes = Buffer.from("line1-中\npartial", "utf8");
+      fs.writeFileSync(file, bytes.subarray(0, 7)); // cuts inside '中'
+      tailer.drain();
+      expect(seen).toEqual([]);
+      fs.appendFileSync(file, bytes.subarray(7));
+      tailer.drain();
+      expect(seen).toEqual(["line1-中"]);
+      tailer.drain(true);
+      expect(seen).toEqual(["line1-中", "partial"]);
+      // Truncate/rotate file (size < offset)
+      fs.writeFileSync(file, "after-rotate\n");
+      tailer.drain();
+      expect(seen).toEqual(["line1-中", "partial", "after-rotate"]);
+      tailer.stop();
+      fs.appendFileSync(file, "ignored\n");
+      tailer.drain(true);
+      expect(seen).toEqual(["line1-中", "partial", "after-rotate"]);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+
+    // Cross-turn bleed & post-recovery drain
+    const pendingLog: string[] = [];
+    AgySession.hooks = {
+      ...AgySession.hooks,
+      transport: (_s, _a, onLogLine) => {
+        const base = fake.transport();
+        return {
+          ...base,
+          drainLog: () => {
+            for (const line of pendingLog.splice(0)) onLogLine?.(line);
+          },
+        };
+      },
+    };
+    const { s, events } = session();
+    void s.send("turn 1");
+    await flush();
+    // Retry line queued in log right as recovery chunk streams: onTurnUpdate drains it quietly
+    pendingLog.push(
+      "I1210 14:03:41.126 112 machine_generate.go:597] Run: attempt 1 failed (EOF), retrying in 4s",
+    );
+    fake.update(agent("recovered"));
+    expect(events.filter((e) => e.kind === "retry")).toEqual([]);
+    fake.end();
+    await flush();
+    // Stale retry line queued while idle between turns: drained before turn 2 prompts
+    pendingLog.push(
+      "I1210 14:04:00.000 112 machine_generate.go:597] Run: attempt 2 failed (EOF), retrying in 4s",
+    );
+    void s.send("turn 2");
+    await flush();
+    expect(events.filter((e) => e.kind === "retry")).toEqual([]);
+    expect(pendingLog).toEqual([]);
+    fake.turn([agent("ok")]);
+    await flush();
+  });
+
+  it("falls back to panel answer on empty rawOutput/content and preserves answer.isError", async () => {
+    const { s, events } = session();
+    s.setPanelTools({
+      instructions: "",
+      tools: [{ name: "report", description: "", shape: {}, handler: () => Promise.resolve("") }],
+    });
+    void s.send("go");
+    await flush();
+    // Empty rawOutput "" and empty content text should fall back to panel answer
+    fake.update({
+      sessionUpdate: "tool_call",
+      toolCallId: "e-empty",
+      name: "mcp_panel_report",
+      args: { a: 1 },
+      status: "in_progress",
+    });
+    s.noteToolAnswer("report", { a: 1 }, "actual panel text", false);
+    fake.update({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "e-empty",
+      name: "mcp_panel_report",
+      args: { a: 1 },
+      status: "completed",
+      rawOutput: "",
+      content: [{ type: "content", content: { type: "text", text: "" } }],
+    });
+    expect(events.find((e) => e.toolUseId === "e-empty" && e.kind === "tool_result")).toMatchObject(
+      { content: "actual panel text" },
+    );
+
+    // answer.isError preserved even when ACP reports status: "completed" with non-empty output
+    fake.update({
+      sessionUpdate: "tool_call",
+      toolCallId: "e-err",
+      name: "mcp_panel_report",
+      args: { a: 2 },
+      status: "in_progress",
+    });
+    s.noteToolAnswer("report", { a: 2 }, "refused", true);
+    fake.update({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "e-err",
+      name: "mcp_panel_report",
+      args: { a: 2 },
+      status: "completed",
+      rawOutput: "refused",
+      content: [{ type: "content", content: { type: "text", text: "refused" } }],
+    });
+    expect(events.find((e) => e.toolUseId === "e-err" && e.kind === "tool_result")).toMatchObject({
+      content: "refused",
+      isError: true,
+    });
+    fake.turn([agent("ok")]);
+    await flush();
+  });
+
+  it("keeps partial log tail and drops deleted log path when restart stops a running task", async () => {
+    const { s } = session();
+    void s.send("go");
+    await flush();
+    const args = { command: "echo partial-line; sleep 30", wait_seconds: 0 };
+    fake.update({
+      sessionUpdate: "tool_call",
+      toolCallId: "r-tail",
+      name: "mcp_panel_run",
+      args,
+      status: "in_progress",
+    });
+    const text = await s.toolset.tools.find((t) => t.name === "run")!.handler(args);
+    const log = /its output in (\S+)\./.exec(text)![1];
+    await until(() => /partial-line/.test(fs.readFileSync(log, "utf8")));
+    fake.turn([agent("started")]);
+    await flush();
+
+    s.abort("restart");
+    expect(fs.existsSync(log)).toBe(false);
+    const note = s.getState().pendingTaskNotes![0];
+    expect(note.end.log).toBe("");
+    expect(note.end.output).toContain("Stopped by a panel restart.");
+    expect(note.end.output).toContain("partial-line");
+    const rendered = endedText(note.id, note.command, note.end);
+    expect(rendered).not.toContain("all of it in");
+    expect(rendered).toContain("Output (its last lines):");
+  });
+
+  it("strips retry before empty-output diagnostic and round-trips agy restart state through Workspace + sqlite", async () => {
+    let emitLog: ((line: string) => void) | undefined;
+    const sizes = new Map<string, number>([["/tmp/big.mp4", 12 * 1024 * 1024]]);
+    AgySession.hooks = {
+      ...AgySession.hooks,
+      statSize: (p) => sizes.get(p) ?? null,
+      transport: (_s, _a, onLogLine) => {
+        emitLog = onLogLine;
+        return fake.transport();
+      },
+    };
+    const registry = new HostRegistry();
+    registry.register(new LocalHost("local", "Local"));
+    const ws = new Workspace("ws-rt", "t", "p", "local", "/tmp", registry, {
+      onNewMessage: () => {},
+      onStreamEvent: () => {},
+      onMessageDone: () => {},
+    });
+    const info = ws.addAgent("A", "agy/gemini-4-carbon", "a", "#888", {
+      backend: "agy",
+      effort: "low",
+    });
+    const s = ws.agents.get(info.id)!.session as unknown as AgySession;
+
+    // 1) Retry followed by empty result renders diagnostic instead of empty bubble
+    void ws.sendMessage("first");
+    await flush();
+    emitLog!(
+      "I1210 14:03:41.126 112 machine_generate.go:597] Run: attempt 1 failed (EOF), retrying in 4s",
+    );
+    fake.end();
+    await flush();
+    const firstReply = ws.messages.filter((m) => m.kind === "agent")[0];
+    expect(firstReply.events?.some((e) => e.kind === "retry")).toBe(false);
+    expect(firstReply.content).toContain("no output");
+
+    // 2) Running task + media + queued message -> abortAll("restart") must NOT dequeue and must persist through SQLite
+    void ws.sendMessage("second");
+    await flush();
+    fake.update({
+      sessionUpdate: "tool_call",
+      toolCallId: "rm-ws",
+      name: "read_file",
+      args: { Path: "/tmp/big.mp4" },
+      status: "completed",
+    });
+    const runArgs = { command: "sleep 30", wait_seconds: 0 };
+    fake.update({
+      sessionUpdate: "tool_call",
+      toolCallId: "r-ws",
+      name: "mcp_panel_run",
+      args: runArgs,
+      status: "in_progress",
+    });
+    const text = await s.toolset.tools.find((t) => t.name === "run")!.handler(runArgs);
+    const id = /as task (\S+),/.exec(text)![1];
+    void ws.sendMessage("queued-during-restart");
+    await flush();
+    const promptsBefore = fake.sent("session/prompt").length;
+    ws.abortAll("restart");
+    await sleep(30);
+    // Restart abort must not dequeue the queued message.
+    expect(fake.sent("session/prompt")).toHaveLength(promptsBefore);
+
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), "agent-team-agy-rt-"));
+    try {
+      const state = ws.getState();
+      saveWorkspace(base, state);
+      saveIndex(base, [state.id]);
+      const loaded = loadAll(base);
+      expect(loaded).toHaveLength(1);
+      const restoredWs = Workspace.fromState(loaded[0], registry, {
+        onNewMessage: () => {},
+        onStreamEvent: () => {},
+        onMessageDone: () => {},
+      });
+      const restoredSession = restoredWs.agents.get(info.id)!.session as unknown as AgySession;
+      expect(restoredSession.getState().pendingTaskNotes?.map((n) => n.id)).toEqual([id]);
+      expect(restoredSession.getState().mediaContext).toEqual({
+        bytes: 12 * 1024 * 1024,
+        files: 1,
+      });
+      expect(restoredWs.clearContext(info.id)).toBe(true);
+      expect(restoredSession.getState().mediaContext).toBeUndefined();
+      restoredWs.dispose();
+    } finally {
+      closeHistory(base);
+      fs.rmSync(base, { recursive: true, force: true });
+      ws.dispose();
+    }
+  });
+
+  it("does not resurrect lost-conversation waking notes, preserves waking notes across pre-prompt agyWork, and clears inFlightNotes on checkHeld", async () => {
+    // 1) Lost conversation during takeWake() reconnect must not resurrect waking notes even if session/new fails
+    const { s } = session();
+    void s.send("go");
+    await flush();
+    const args = { command: "echo lost-wake", wait_seconds: 0 };
+    fake.update({
+      sessionUpdate: "tool_call",
+      toolCallId: "r-lw",
+      name: "mcp_panel_run",
+      args,
+      status: "in_progress",
+    });
+    await s.toolset.tools.find((t) => t.name === "run")!.handler(args);
+    fake.turn([agent("started")]);
+    await flush();
+    fake.exit();
+    await flush();
+    await until(() => s.wakeDue);
+    fake.handlers["session/resume"] = () => {
+      throw Object.assign(new Error("Session not found: s1"), { code: -32002 });
+    };
+    fake.handlers["session/new"] = () => {
+      throw new Error("network down");
+    };
+    await s.send(s.takeWake()!.prompt).catch(() => {});
+    await flush();
+    expect(s.getState().pendingTaskNotes).toBeUndefined();
+
+    // 2) Pre-prompt agyWork update must not wipe new turn's waking inFlightNotes,
+    //    and checkHeld() without WORK chunks must clear inFlightNotes once released.
+    fake = new FakeAgy();
+    const { s: s2 } = session();
+    const resolvers: Array<(v: unknown) => void> = [];
+    fake.handlers["session/prompt"] = () => new Promise((r) => resolvers.push(r));
+    void s2.send("hold subagent");
+    await flush();
+    fake.update(used(10));
+    fake.update({
+      sessionUpdate: "tool_call",
+      toolCallId: "sa-hold",
+      name: "invoke_subagent",
+      args: { Prompt: "work", Role: "W", TypeName: "self" },
+      status: "completed",
+    });
+    const a2 = { command: "echo pre-work", wait_seconds: 0 };
+    fake.update({
+      sessionUpdate: "tool_call",
+      toolCallId: "r-pw",
+      name: "mcp_panel_run",
+      args: a2,
+      status: "in_progress",
+    });
+    const t2 = await s2.toolset.tools.find((t) => t.name === "run")!.handler(a2);
+    const id2 = /as task (\S+),/.exec(t2)![1];
+    fake.update({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "r-pw",
+      name: "mcp_panel_run",
+      args: a2,
+      status: "completed",
+    });
+    fake.update(agent("holding"));
+    fake.update(used(20));
+    s2.checkHeld();
+    await flush();
+    await until(() => s2.wakeDue);
+    // Pause applyConfig while gen 2 carries waking notes; agyWork streams a chunk from held gen 1.
+    let cfgResolve: (v: unknown) => void = () => {};
+    fake.handlers["session/set_config_option"] = () => new Promise((r) => (cfgResolve = r));
+    s2.setEffort("high");
+    void s2.send(s2.takeWake()!.prompt);
+    await flush();
+    fake.update(agent("late held chunk"));
+    await flush();
+    // Before session/prompt is sent, waking notes must still be in getState().
+    expect(s2.getState().pendingTaskNotes?.map((n) => n.id)).toEqual([id2]);
+    cfgResolve({ configOptions: options("gemini-4-carbon", "high") });
+    await flush();
+    // Release gen 2 via checkHeld() with usage_update alone (no WORK chunk on gen 2).
+    fake.update(used(30));
+    s2.checkHeld();
+    await flush();
+    expect(s2.getState().pendingTaskNotes).toBeUndefined();
+    s2.abort();
   });
 });

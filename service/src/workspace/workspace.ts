@@ -774,6 +774,10 @@ export class Workspace {
         // text comes via text_delta streaming; finalized text event is redundant
       } else if (event.kind === "result") {
         if (entry.currentMsg) {
+          // The retry succeeded; "API retry 2/10 in 5s" is no longer true.
+          if (entry.currentMsg.events?.some((e) => e.kind === "retry")) {
+            entry.currentMsg.events = entry.currentMsg.events.filter((e) => e.kind !== "retry");
+          }
           // Defense in depth: a turn that ends with neither text nor any
           // visible event is a failure (CLI crash, network drop, spawn
           // problem) — render a diagnostic instead of a silent empty bubble.
@@ -785,10 +789,6 @@ export class Workspace {
               "*(no output — the session ended without producing anything; check network/credentials or server logs)*";
           }
           entry.currentMsg.status = "done";
-          // The retry succeeded; "API retry 2/10 in 5s" is no longer true.
-          if (entry.currentMsg.events?.some((e) => e.kind === "retry")) {
-            entry.currentMsg.events = entry.currentMsg.events.filter((e) => e.kind !== "retry");
-          }
           const finalContext = event.context ?? entry.currentMsg.context;
           if (event.context) {
             const changed =
@@ -1659,9 +1659,11 @@ export class Workspace {
   }
 
   abortAll(by: "user" | "restart" = "user"): void {
+    // A restart is shutting this instance down: nothing queued may start after.
+    if (by === "restart") this.disposed = true;
     for (const entry of this.agents.values()) {
       const busy = this.hasWork(entry);
-      entry.session.abort();
+      entry.session.abort(by);
       this.finalizeAbort(entry, busy, by);
     }
   }
@@ -1721,7 +1723,7 @@ export class Workspace {
     entry.turnContext = undefined;
     this.settleStale(entry);
     this.cb?.onAgentIdle?.(this.id, entry.info.id);
-    setTimeout(() => this.dequeueNext(entry.info.id), 0);
+    if (by !== "restart") setTimeout(() => this.dequeueNext(entry.info.id), 0);
   }
 
   clearContext(agentId: string): boolean {

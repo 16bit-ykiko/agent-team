@@ -100,16 +100,18 @@ describe("the model list", () => {
     expect(MODEL_OPTIONS.filter((m) => m.backend === "agy").map((m) => m.id)).toEqual([
       "agy/gemini-4-carbon",
       "agy/gemini-4-neon",
-      "agy/gemini-4-argon",
       "agy/gemini-4-hydrogen",
-      "agy/gemini-3.8-flash",
     ]);
     expect(backendForModel("agy/gemini-4-carbon")).toBe("agy");
     expect(backendForModel("agy/gemini-5")).toBe("agy");
     expect(agyModelId("agy/gemini-3.8-flash")).toBe("gemini-3.8-flash");
     expect(defaultEffortForModel("agy/gemini-4-carbon")).toBe("high");
-    expect(defaultEffortForModel("agy/gemini-4-argon")).toBe("medium");
+    expect(defaultEffortForModel("agy/gemini-4-hydrogen")).toBe("high");
     expect(defaultEffortForModel("agy/gemini-4-neon")).toBe("high");
+    // Retired agy models move to LEGACY_MODELS so existing agents keep their levels.
+    expect(defaultEffortForModel("agy/gemini-4-argon")).toBe("medium");
+    expect(effortLevelsForModel("agy/gemini-4-argon")).toEqual(["low", "medium", "high"]);
+    expect(effortLevelsForModel("agy/gemini-3.8-flash")).toEqual(["low", "medium", "high"]);
     expect(effortLevelsForModel("agy/gemini-4-neon")).toEqual(["low", "medium", "high", "xhigh"]);
     expect(effortLevelsForModel("agy/gemini-4-hydrogen")).toEqual([
       "low",

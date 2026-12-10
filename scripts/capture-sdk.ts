@@ -653,7 +653,13 @@ function agyFrame(m: unknown): unknown {
   if (!update || !kept) return out;
   if (kept.content && typeof update.content?.text === "string")
     kept.content.text = update.content.text;
-  if (typeof update.name === "string" && update.name.startsWith("mcp_panel_")) {
+  const isPanelCall =
+    typeof update.name === "string" &&
+    (update.name.startsWith("mcp_panel_") ||
+      (update.name === "call_mcp_tool" &&
+        ((update.args as { ServerName?: unknown } | undefined)?.ServerName === "panel" ||
+          (update.rawInput as { ServerName?: unknown } | undefined)?.ServerName === "panel")));
+  if (isPanelCall) {
     if (update.args !== undefined) kept.args = update.args;
     if (update.rawInput !== undefined) kept.rawInput = update.rawInput;
   }
@@ -709,6 +715,7 @@ async function agyDriver(tape: Tape, model: string, fixture: Fixture): Promise<D
     },
     onToolAnswer: (tool, args, text, isError) =>
       tape.add({ control: { op: "toolAnswer", taskId: tool, response: { args, text, isError } } }),
+    lazyMcp: Boolean(fixture.options?.lazyMcp),
   };
   const session = new AgySession({
     cwd: RECORD_CWD,

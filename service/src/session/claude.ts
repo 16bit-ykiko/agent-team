@@ -1,6 +1,7 @@
 import { EventEmitter } from "events";
 import { claudeContextWindow, supportsAdaptiveThinking, type Backend } from "../config/presets";
 import type { PanelToolset } from "../project/tools";
+import type { TaskEnd } from "./agy-tasks";
 import type {
   Query,
   SDKMessage,
@@ -166,10 +167,22 @@ export interface SessionConfig {
   providerEnv?: Record<string, string>;
 }
 
+export interface PendingTaskNote {
+  id: string;
+  command: string;
+  end: TaskEnd;
+}
+
 export interface SessionState {
   sessionId: string | null;
   config: SessionConfig;
   usage: UsageStats;
+  // agy: panel task ends not yet delivered to agy (including tasks stopped
+  // by a panel restart), sent ahead of the next message.
+  pendingTaskNotes?: PendingTaskNote[];
+  // agy: cumulative size/count of media files read in the main conversation
+  // since the last compaction (used to warn before huge base64 re-uploads).
+  mediaContext?: { bytes: number; files: number };
 }
 
 // AskUserQuestion needs an answer round-trip the panel does not implement;

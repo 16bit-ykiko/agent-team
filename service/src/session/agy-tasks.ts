@@ -74,6 +74,10 @@ export class ShellTask {
     return !this.done;
   }
 
+  get isStopped(): boolean {
+    return this.stopped;
+  }
+
   // The whole group: what the command started in the background too.
   stop(): void {
     if (this.done) return;
@@ -173,9 +177,12 @@ export function finishedText(end: TaskEnd): string {
 
 // What agy is told when a task it left running ended.
 export function endedText(id: string, command: string, end: TaskEnd): string {
+  const header = end.log
+    ? `Output (its last lines; all of it in ${end.log}):`
+    : "Output (its last lines):";
   return [
     `[agent-team panel] Background task ${id} (\`${command}\`) ${exitText(end)} after ${seconds(end.durationMs)}.`,
-    `Output (its last lines; all of it in ${end.log}):`,
+    header,
     end.output || "(no output)",
   ].join("\n");
 }

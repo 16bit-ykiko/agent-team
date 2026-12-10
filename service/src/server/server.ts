@@ -966,7 +966,14 @@ export class Server {
   }
 
   private restartServer(): void {
-    console.log("[restart] Persisting all state before restart...");
+    console.log("[restart] Stopping active turns and persisting all state before restart...");
+    for (const ws of this.workspaces.values()) {
+      try {
+        ws.abortAll("restart");
+      } catch (e) {
+        console.error(`[restart] ${ws.id}:`, e);
+      }
+    }
     this.persistAll();
     this.broadcastUI({ type: "error", message: "Server is restarting..." });
 

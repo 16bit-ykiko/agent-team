@@ -31,7 +31,7 @@ export interface HostSessionHandle extends EventEmitter {
   steer?(message: string, inputId: string): Promise<boolean>;
   // False while the running turn takes no message (it waits to retry).
   readonly canSteer?: boolean;
-  abort(): void;
+  abort(by?: "user" | "restart"): void;
   setEffort?(level: string): void;
   setFastMode?(on: boolean): void;
   setModel?(model: string, effort: string | undefined, fast: boolean): void;

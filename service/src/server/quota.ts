@@ -26,20 +26,87 @@ export interface QuotaEntry {
 // The quota probe is a real (1-token) API request per account; only made
 // while someone is looking, and at most this often.
 const QUOTA_INTERVAL_MS = 5 * 60_000;
-// agy's is a process of its own (`agy -p /quota`, no model call, ~6 s):
+// agy's is a process of its own (`agy usage --json`, no model call, ~6 s):
 // only while agy agents exist, and less often.
 const AGY_INTERVAL_MS = 10 * 60_000;
 const AGY_TIMEOUT_MS = 60_000;
 
-// agy's pools by the name `/quota` gives them, Gemini first.
+// agy's pools by the name `agy usage` gives them, Gemini first.
 const AGY_POOLS: Array<[string, string]> = [
   ["Gemini Models", "Gemini"],
   ["Claude and GPT models", "agy Claude/GPT"],
 ];
 
-// `agy -p /quota` prints a line per pool and window: "<pool>\t<Weekly|Five
-// Hour> Limit Remaining\t<n>%\t<reset, ISO 8601>".
+interface AgyUsageJson {
+  command?: {
+    data?: {
+      groups?: Array<{
+        name?: string;
+        buckets?: Array<{
+          name?: string;
+          window?: string;
+          remaining_fraction?: number;
+          reset_time?: string;
+        }>;
+      }>;
+    };
+  };
+}
+
+function parseAgyQuotaJson(stdout: string, now: number): QuotaEntry[] | null {
+  const trimmed = stdout.trim();
+  if (!trimmed.startsWith("{")) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== "object") return null;
+  const groups = (parsed as AgyUsageJson).command?.data?.groups;
+  if (!Array.isArray(groups)) return null;
+  const pools = new Map<string, QuotaEntry>();
+  for (const group of groups) {
+    if (!group || typeof group !== "object") continue;
+    const label = AGY_POOLS.find(([name]) => name === group.name)?.[1];
+    if (!label || !Array.isArray(group.buckets)) continue;
+    for (const bucket of group.buckets) {
+      if (!bucket || typeof bucket !== "object") continue;
+      if (
+        typeof bucket.remaining_fraction !== "number" ||
+        Number.isNaN(bucket.remaining_fraction)
+      ) {
+        continue;
+      }
+      if (typeof bucket.reset_time !== "string") continue;
+      const at = Date.parse(bucket.reset_time);
+      if (Number.isNaN(at)) continue;
+      const entry = pools.get(label) ?? {
+        label,
+        source: "agy" as const,
+        fiveHour: null,
+        sevenDay: null,
+        fetchedAt: now,
+      };
+      const value = {
+        utilization: Math.max(0, Math.min(1, 1 - bucket.remaining_fraction)),
+        resetsAt: Math.round(at / 1000),
+      };
+      const name = typeof bucket.name === "string" ? bucket.name : "";
+      if (bucket.window === "weekly" || /^Weekly/i.test(name)) entry.sevenDay = value;
+      else if (bucket.window === "5h" || /^Five Hour/i.test(name)) entry.fiveHour = value;
+      else continue;
+      pools.set(label, entry);
+    }
+  }
+  return AGY_POOLS.flatMap(([, label]) => pools.get(label) ?? []);
+}
+
+// Parses `agy usage --json` (agy 1.5.22+) or legacy `agy -p /quota` tab lines:
+// "<pool>\t<Weekly|Five Hour> Limit Remaining\t<n>%\t<reset, ISO 8601>".
 export function parseAgyQuota(stdout: string, now = Date.now()): QuotaEntry[] {
+  const fromJson = parseAgyQuotaJson(stdout, now);
+  if (fromJson !== null) return fromJson;
   const pools = new Map<string, QuotaEntry>();
   for (const line of stdout.split("\n")) {
     const [pool, window, remaining, reset] = line.trim().split("\t");
@@ -63,7 +130,7 @@ export function parseAgyQuota(stdout: string, now = Date.now()): QuotaEntry[] {
   return AGY_POOLS.flatMap(([, label]) => pools.get(label) ?? []);
 }
 
-// One `agy -p /quota` in an empty folder of its own, its log there too.
+// One `agy usage --json` in an empty folder of its own.
 export function readAgyQuota(): Promise<QuotaEntry[] | null> {
   // A test that forgot its stand-in would run the real agy.
   if (process.env.VITEST) return Promise.resolve(null);
@@ -76,7 +143,7 @@ export function readAgyQuota(): Promise<QuotaEntry[] | null> {
     return Promise.resolve(null);
   }
   return new Promise((resolve) => {
-    const child = spawn(bin, ["-p", "/quota", "--log-file", path.join(dir, "agy.log")], {
+    const child = spawn(bin, ["usage", "--json"], {
       cwd: dir,
       stdio: ["ignore", "pipe", "ignore"],
     });
@@ -98,8 +165,21 @@ export function readAgyQuota(): Promise<QuotaEntry[] | null> {
     };
     child.on("error", () => done(null));
     child.on("close", (code) => {
-      const entries = code === 0 ? parseAgyQuota(out) : [];
-      done(entries.length ? entries : null);
+      if (code !== 0) {
+        done(null);
+        return;
+      }
+      try {
+        const json = parseAgyQuotaJson(out, Date.now());
+        if (json !== null) {
+          done(json);
+          return;
+        }
+        const legacy = parseAgyQuota(out);
+        done(legacy.length ? legacy : null);
+      } catch {
+        done(null);
+      }
     });
   });
 }
