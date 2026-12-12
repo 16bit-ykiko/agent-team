@@ -42,10 +42,10 @@ Codex has a machine-readable list Claude lacks: `~/.codex/models_cache.json` (re
 Smoke test:
 
 ```bash
-npm run smoke:codex -- gpt-6-astra high            # binary path/version + PONG, through CodexSession
+npm run smoke:codex -- gpt-6.3-astra high          # binary path/version + PONG, through CodexSession
 ```
 
-Preset fields for Codex: `codexModelId` strips the `[1m]` suffix; `[1m]` variants set `contextWindow: 872_000` and are passed as `model_context_window`; `fastTier: "priority"` backs `/fast`.
+Preset fields for Codex: `codexModelId` strips the `[1m]` suffix; plain ids use the CLI default window (`272_000` or `500_000` per `context_window`), while `[1m]` variants set `contextWindow: 872_000` (`max_context_window`) and are passed as `model_context_window`; `fastTier: "priority"` backs `/fast`. Effort sets come from `supported_reasoning_levels` (up to `persistent` on `gpt-6.3-astra`).
 
 ## Cursor
 

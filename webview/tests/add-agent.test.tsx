@@ -13,10 +13,10 @@ const models: ModelOption[] = [
     effortLevels: ["low", "medium", "high", "xhigh", "max"],
   },
   {
-    id: "gpt-6-astra",
-    label: "GPT-6 Astra",
+    id: "gpt-6.3-astra",
+    label: "GPT-6.3 Astra",
     backend: "codex",
-    effortLevels: ["low", "medium", "high", "xhigh"],
+    effortLevels: ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"],
     defaultEffort: "medium",
   },
   {
@@ -106,7 +106,7 @@ describe("adding an agent", () => {
         backend: "codex",
         label: "Codex",
         expanded: "true",
-        options: ["gpt-6-astra"],
+        options: ["gpt-6.3-astra"],
       },
       {
         backend: "claude",
@@ -135,6 +135,17 @@ describe("adding an agent", () => {
   it("offers the effort levels of the model chosen, its default first", () => {
     const d = dialog();
     expect(d.levels()).toEqual(["default (high)", "low", "medium", "high"]);
+    d.pickModel("gpt-6.3-astra");
+    expect(d.levels()).toEqual([
+      "default (medium)",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "ultra",
+      "persistent",
+    ]);
     d.pickModel("claude-opus-5-5");
     expect(d.levels()).toEqual(["default", "low", "medium", "high", "xhigh", "max"]);
     d.pickModel("cursor/gemini-4-argon");
@@ -148,6 +159,17 @@ describe("adding an agent", () => {
     fireEvent.change(d.effort()!, { target: { value: "high" } });
     d.pickModel("cursor/gemini-4-argon");
     expect(d.effort()!.value).toBe("high");
+    d.pickModel("gpt-6.3-astra");
+    expect(d.levels()).toEqual([
+      "default (medium)",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "ultra",
+      "persistent",
+    ]);
     d.pickModel("claude-opus-5-5");
     fireEvent.change(d.effort()!, { target: { value: "max" } });
     // Gemini has no max: back to its default.

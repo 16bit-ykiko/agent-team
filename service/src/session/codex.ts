@@ -1052,7 +1052,7 @@ export async function readCodexRateLimits(
     await client.initialize();
     const res = await client.request<{ rateLimits: RateLimitSnapshot }>(
       "account/rateLimits/read",
-      null,
+      {},
     );
     return res.rateLimits;
   };

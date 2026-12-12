@@ -215,16 +215,16 @@ describe("codex app-server session", () => {
   });
 
   it("sends model, effort and Fast with every turn, changing them without a restart", async () => {
-    const { session } = makeSession({ model: "gpt-6-astra[1m]" });
+    const { session } = makeSession({ model: "gpt-6.3-astra[1m]" });
     await session.send("one");
     server.startTurn();
     server.completeTurn();
-    session.setEffort("high");
+    session.setEffort("persistent");
     session.setFastMode(true);
     await session.send("two");
     const [start] = server.sent("thread/start");
     expect(start).toMatchObject({
-      model: "gpt-6-astra",
+      model: "gpt-6.3-astra",
       serviceTier: "default",
       sandbox: "danger-full-access",
       approvalPolicy: "never",
@@ -232,12 +232,12 @@ describe("codex app-server session", () => {
     });
     const [first, second] = server.sent("turn/start");
     expect(first).toMatchObject({
-      model: "gpt-6-astra",
+      model: "gpt-6.3-astra",
       serviceTier: "default",
       summary: "detailed",
     });
     expect(first).not.toHaveProperty("effort");
-    expect(second).toMatchObject({ effort: "high", serviceTier: "priority" });
+    expect(second).toMatchObject({ effort: "persistent", serviceTier: "priority" });
     expect(server.connections).toBe(1);
   });
 

@@ -41,6 +41,10 @@ describe("shortModel", () => {
     expect(shortModel("claude-opus-5-5[1m]")).toBe("opus 5.5 [1m]");
     expect(shortModel("claude-haiku-4-5-20251001")).toBe("haiku 4.5");
     expect(shortModel("gpt-5.6-sol")).toBe("gpt 5.6 sol");
+    expect(shortModel("gpt-6.3-astra")).toBe("gpt 6.3 astra");
+    expect(shortModel("gpt-6.3-astra[1m]")).toBe("gpt 6.3 astra [1m]");
+    expect(shortModel("gpt-6.2-sol")).toBe("gpt 6.2 sol");
+    expect(shortModel("gpt-6.1-terra")).toBe("gpt 6.1 terra");
     expect(shortModel("deepseek-v4-pro")).toBe("deepseek v4 pro");
     expect(shortModel("cursor/composer-2.5")).toBe("composer 2.5");
     expect(shortModel("cursor/gemini-4-argon")).toBe("gemini 4 argon");

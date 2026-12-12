@@ -38,17 +38,19 @@ export interface ModelOption {
 const EFFORT_FOUR = ["low", "medium", "high", "max"];
 const EFFORT_FIVE = ["low", "medium", "high", "xhigh", "max"];
 // Codex effort sets, from the server model metadata (~/.codex/models_cache.json).
-// "ultra" (max reasoning + automatic task delegation) is Sol/Terra only.
 const CODEX_EFFORT = ["low", "medium", "high", "xhigh"];
 const CODEX_EFFORT_MAX = [...CODEX_EFFORT, "max"];
 const CODEX_EFFORT_ULTRA = [...CODEX_EFFORT_MAX, "ultra"];
+const CODEX_EFFORT_PERSISTENT = [...CODEX_EFFORT_ULTRA, "persistent"];
 // Claude context windows: Opus 5.5 and the Fables come only with 1M; older
 // plain ids default to 200K unless suffixed with [1m].
 const CLAUDE_CONTEXT_200K = 200_000;
 const CLAUDE_CONTEXT_1M = 1_000_000;
-// Codex context windows (~/.codex/models_cache.json): the default 272K, and
-// the 872K "max" window the 1M-class models accept (1M minus output reserve).
+// Codex context windows (~/.codex/models_cache.json): 272K default (500K on
+// 6.2 Sol / 6.1 Terra / 6.1 Sol), and the 872K "max" window for [1m] variants
+// (1M minus output reserve).
 const CODEX_CONTEXT = 272_000;
+const CODEX_CONTEXT_500K = 500_000;
 const CODEX_CONTEXT_1M = 872_000;
 // Every ChatGPT codex model lists Fast as service tier "priority".
 const CODEX_FAST = "priority";
@@ -104,38 +106,37 @@ export const MODEL_OPTIONS: ModelOption[] = [
   },
   { id: "deepseek-v4-pro", label: "DeepSeek V4 Pro", backend: "claude", effortLevels: [] },
   { id: "deepseek-v4-flash", label: "DeepSeek V4 Flash", backend: "claude", effortLevels: [] },
-  // Codex models available on ChatGPT accounts. Bare gpt-5.6 / gpt-5.6-pro are
-  // API-key only and rejected with a ChatGPT login, so they are not listed.
+  // Codex models available on ChatGPT accounts (from ~/.codex/models_cache.json).
   {
-    id: "gpt-6-astra",
-    label: "GPT-6 Astra",
+    id: "gpt-6.3-astra",
+    label: "GPT-6.3 Astra",
     backend: "codex",
     defaultEffort: "medium",
-    effortLevels: CODEX_EFFORT_ULTRA,
+    effortLevels: CODEX_EFFORT_PERSISTENT,
     contextWindow: CODEX_CONTEXT,
     fastTier: CODEX_FAST,
   },
   {
-    id: "gpt-6-astra[1m]",
-    label: "GPT-6 Astra (1M)",
+    id: "gpt-6.3-astra[1m]",
+    label: "GPT-6.3 Astra (1M)",
     backend: "codex",
     defaultEffort: "medium",
-    effortLevels: CODEX_EFFORT_ULTRA,
+    effortLevels: CODEX_EFFORT_PERSISTENT,
     contextWindow: CODEX_CONTEXT_1M,
     fastTier: CODEX_FAST,
   },
   {
-    id: "gpt-5.6-sol",
-    label: "GPT-5.6 Sol",
+    id: "gpt-6.2-sol",
+    label: "GPT-6.2 Sol",
     backend: "codex",
     defaultEffort: "low",
     effortLevels: CODEX_EFFORT_ULTRA,
-    contextWindow: CODEX_CONTEXT,
+    contextWindow: CODEX_CONTEXT_500K,
     fastTier: CODEX_FAST,
   },
   {
-    id: "gpt-5.6-sol[1m]",
-    label: "GPT-5.6 Sol (1M)",
+    id: "gpt-6.2-sol[1m]",
+    label: "GPT-6.2 Sol (1M)",
     backend: "codex",
     defaultEffort: "low",
     effortLevels: CODEX_EFFORT_ULTRA,
@@ -143,49 +144,21 @@ export const MODEL_OPTIONS: ModelOption[] = [
     fastTier: CODEX_FAST,
   },
   {
-    id: "gpt-5.6-terra",
-    label: "GPT-5.6 Terra",
+    id: "gpt-6.1-terra",
+    label: "GPT-6.1 Terra",
     backend: "codex",
-    defaultEffort: "medium",
+    defaultEffort: "low",
     effortLevels: CODEX_EFFORT_ULTRA,
-    contextWindow: CODEX_CONTEXT,
+    contextWindow: CODEX_CONTEXT_500K,
     fastTier: CODEX_FAST,
   },
   {
-    id: "gpt-5.6-terra[1m]",
-    label: "GPT-5.6 Terra (1M)",
+    id: "gpt-6.1-terra[1m]",
+    label: "GPT-6.1 Terra (1M)",
     backend: "codex",
-    defaultEffort: "medium",
+    defaultEffort: "low",
     effortLevels: CODEX_EFFORT_ULTRA,
     contextWindow: CODEX_CONTEXT_1M,
-    fastTier: CODEX_FAST,
-  },
-  {
-    id: "gpt-5.6-luna",
-    label: "GPT-5.6 Luna",
-    backend: "codex",
-    defaultEffort: "medium",
-    effortLevels: CODEX_EFFORT_MAX,
-    contextWindow: CODEX_CONTEXT,
-    fastTier: CODEX_FAST,
-  },
-  {
-    id: "gpt-5.6-luna[1m]",
-    label: "GPT-5.6 Luna (1M)",
-    backend: "codex",
-    defaultEffort: "medium",
-    effortLevels: CODEX_EFFORT_MAX,
-    contextWindow: CODEX_CONTEXT_1M,
-    fastTier: CODEX_FAST,
-  },
-  // gpt-5.5 tops out at the default window.
-  {
-    id: "gpt-5.5",
-    label: "GPT-5.5",
-    backend: "codex",
-    defaultEffort: "medium",
-    effortLevels: CODEX_EFFORT,
-    contextWindow: CODEX_CONTEXT,
     fastTier: CODEX_FAST,
   },
   // Cursor's own models; efforts and defaults from its catalog
@@ -274,6 +247,161 @@ export const MODEL_OPTIONS: ModelOption[] = [
 ];
 
 export const LEGACY_MODELS: ModelOption[] = [
+  // Older or retiring Codex models kept out of the picker; existing agents
+  // keep their effort levels, 1M window overrides, and Fast tier until moved.
+  {
+    id: "gpt-6.2-astra",
+    label: "GPT-6.2 Astra",
+    backend: "codex",
+    defaultEffort: "low",
+    effortLevels: CODEX_EFFORT_ULTRA,
+    contextWindow: CODEX_CONTEXT,
+    fastTier: CODEX_FAST,
+  },
+  {
+    id: "gpt-6.2-astra[1m]",
+    label: "GPT-6.2 Astra (1M)",
+    backend: "codex",
+    defaultEffort: "low",
+    effortLevels: CODEX_EFFORT_ULTRA,
+    contextWindow: CODEX_CONTEXT_1M,
+    fastTier: CODEX_FAST,
+  },
+  {
+    id: "gpt-6.1-sol",
+    label: "GPT-6.1 Sol",
+    backend: "codex",
+    defaultEffort: "low",
+    effortLevels: CODEX_EFFORT_ULTRA,
+    contextWindow: CODEX_CONTEXT_500K,
+    fastTier: CODEX_FAST,
+  },
+  {
+    id: "gpt-6.1-sol[1m]",
+    label: "GPT-6.1 Sol (1M)",
+    backend: "codex",
+    defaultEffort: "low",
+    effortLevels: CODEX_EFFORT_ULTRA,
+    contextWindow: CODEX_CONTEXT_1M,
+    fastTier: CODEX_FAST,
+  },
+  {
+    id: "gpt-6-astra",
+    label: "GPT-6 Astra",
+    backend: "codex",
+    defaultEffort: "medium",
+    effortLevels: CODEX_EFFORT_ULTRA,
+    contextWindow: CODEX_CONTEXT,
+    fastTier: CODEX_FAST,
+  },
+  {
+    id: "gpt-6-astra[1m]",
+    label: "GPT-6 Astra (1M)",
+    backend: "codex",
+    defaultEffort: "medium",
+    effortLevels: CODEX_EFFORT_ULTRA,
+    contextWindow: CODEX_CONTEXT_1M,
+    fastTier: CODEX_FAST,
+  },
+  {
+    id: "gpt-6-sol",
+    label: "GPT-6 Sol",
+    backend: "codex",
+    defaultEffort: "medium",
+    effortLevels: CODEX_EFFORT_ULTRA,
+    contextWindow: CODEX_CONTEXT,
+    fastTier: CODEX_FAST,
+  },
+  {
+    id: "gpt-6-sol[1m]",
+    label: "GPT-6 Sol (1M)",
+    backend: "codex",
+    defaultEffort: "medium",
+    effortLevels: CODEX_EFFORT_ULTRA,
+    contextWindow: CODEX_CONTEXT_1M,
+    fastTier: CODEX_FAST,
+  },
+  {
+    id: "gpt-6-luna",
+    label: "GPT-6 Luna",
+    backend: "codex",
+    defaultEffort: "medium",
+    effortLevels: CODEX_EFFORT_MAX,
+    contextWindow: CODEX_CONTEXT,
+    fastTier: CODEX_FAST,
+  },
+  {
+    id: "gpt-6-luna[1m]",
+    label: "GPT-6 Luna (1M)",
+    backend: "codex",
+    defaultEffort: "medium",
+    effortLevels: CODEX_EFFORT_MAX,
+    contextWindow: CODEX_CONTEXT_1M,
+    fastTier: CODEX_FAST,
+  },
+  {
+    id: "gpt-5.6-sol",
+    label: "GPT-5.6 Sol",
+    backend: "codex",
+    defaultEffort: "low",
+    effortLevels: CODEX_EFFORT_ULTRA,
+    contextWindow: CODEX_CONTEXT,
+    fastTier: CODEX_FAST,
+  },
+  {
+    id: "gpt-5.6-sol[1m]",
+    label: "GPT-5.6 Sol (1M)",
+    backend: "codex",
+    defaultEffort: "low",
+    effortLevels: CODEX_EFFORT_ULTRA,
+    contextWindow: CODEX_CONTEXT_1M,
+    fastTier: CODEX_FAST,
+  },
+  {
+    id: "gpt-5.6-terra",
+    label: "GPT-5.6 Terra",
+    backend: "codex",
+    defaultEffort: "medium",
+    effortLevels: CODEX_EFFORT_ULTRA,
+    contextWindow: CODEX_CONTEXT,
+    fastTier: CODEX_FAST,
+  },
+  {
+    id: "gpt-5.6-terra[1m]",
+    label: "GPT-5.6 Terra (1M)",
+    backend: "codex",
+    defaultEffort: "medium",
+    effortLevels: CODEX_EFFORT_ULTRA,
+    contextWindow: CODEX_CONTEXT_1M,
+    fastTier: CODEX_FAST,
+  },
+  {
+    id: "gpt-5.6-luna",
+    label: "GPT-5.6 Luna",
+    backend: "codex",
+    defaultEffort: "medium",
+    effortLevels: CODEX_EFFORT_MAX,
+    contextWindow: CODEX_CONTEXT,
+    fastTier: CODEX_FAST,
+  },
+  {
+    id: "gpt-5.6-luna[1m]",
+    label: "GPT-5.6 Luna (1M)",
+    backend: "codex",
+    defaultEffort: "medium",
+    effortLevels: CODEX_EFFORT_MAX,
+    contextWindow: CODEX_CONTEXT_1M,
+    fastTier: CODEX_FAST,
+  },
+  {
+    id: "gpt-5.5",
+    label: "GPT-5.5",
+    backend: "codex",
+    defaultEffort: "medium",
+    effortLevels: CODEX_EFFORT,
+    contextWindow: CODEX_CONTEXT,
+    fastTier: CODEX_FAST,
+  },
   // Retired from agy's catalog (agy 1.5.27 rejects them with -32602); kept
   // here so existing agents keep their effort levels until moved with /model.
   {

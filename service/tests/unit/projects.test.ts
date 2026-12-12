@@ -437,9 +437,25 @@ describe("ProjectManager", () => {
     });
     const worker = [...workspaces.values()].find((w) => w.projectLink?.role === "worker")!;
     expect([...worker.agents.values()][0].info.model).toBe("cursor/grok-4.7");
-    await call(lead, "start_session", { title: "c", cwd: "wt", task: "t", model: "gpt-5.5" });
+    await call(lead, "start_session", {
+      title: "c",
+      cwd: "wt",
+      task: "t",
+      model: "gpt-6.3-astra",
+      effort: "persistent",
+    });
     const codex = [...workspaces.values()].filter((w) => w.projectLink?.role === "worker")[1];
-    expect([...codex.agents.values()][0].info.model).toBe("gpt-5.5");
+    expect([...codex.agents.values()][0].info.model).toBe("gpt-6.3-astra");
+    expect([...codex.agents.values()][0].session.getState().config.effort).toBe("persistent");
+    await expect(
+      call(lead, "start_session", {
+        title: "c2",
+        cwd: "wt",
+        task: "t",
+        model: "gpt-6.2-sol",
+        effort: "persistent",
+      }),
+    ).rejects.toThrow("gpt-6.2-sol has no effort persistent");
   });
 
   it("refuses bad input before creating anything", async () => {

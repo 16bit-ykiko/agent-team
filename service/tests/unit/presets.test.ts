@@ -14,25 +14,66 @@ import {
 } from "../../src/config/presets";
 
 describe("codex model presets", () => {
-  it("offers a 1M variant for every codex model with the larger window", () => {
-    const oneM = MODEL_OPTIONS.filter((m) => m.backend === "codex" && m.id.endsWith("[1m]"));
-    expect(oneM.map((m) => m.id)).toEqual([
-      "gpt-6-astra[1m]",
-      "gpt-5.6-sol[1m]",
-      "gpt-5.6-terra[1m]",
-      "gpt-5.6-luna[1m]",
+  it("lists current codex models with 1M variants and keeps retired ones in LEGACY_MODELS", () => {
+    const codex = MODEL_OPTIONS.filter((m) => m.backend === "codex");
+    expect(codex.map((m) => m.id)).toEqual([
+      "gpt-6.3-astra",
+      "gpt-6.3-astra[1m]",
+      "gpt-6.2-sol",
+      "gpt-6.2-sol[1m]",
+      "gpt-6.1-terra",
+      "gpt-6.1-terra[1m]",
     ]);
+    const oneM = codex.filter((m) => m.id.endsWith("[1m]"));
     for (const m of oneM) {
       expect(m.label).toContain("(1M)");
       expect(MODEL_OPTIONS.some((b) => b.id === codexModelId(m.id))).toBe(true);
     }
+    expect(effortLevelsForModel("gpt-6.3-astra")).toEqual([
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "ultra",
+      "persistent",
+    ]);
+    expect(defaultEffortForModel("gpt-6.3-astra")).toBe("medium");
+    expect(effortLevelsForModel("gpt-6.2-sol")).toEqual([
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "ultra",
+    ]);
+    expect(defaultEffortForModel("gpt-6.2-sol")).toBe("low");
+    expect(defaultEffortForModel("gpt-6.1-terra")).toBe("low");
+    // Retired/unlisted codex models keep their effort levels, 1M window, and Fast tier.
+    expect(effortLevelsForModel("gpt-6-astra")).toEqual([
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "ultra",
+    ]);
+    expect(effortLevelsForModel("gpt-5.6-luna")).toEqual(["low", "medium", "high", "xhigh", "max"]);
+    expect(effortLevelsForModel("gpt-5.5")).toEqual(["low", "medium", "high", "xhigh"]);
+    expect(codexContextWindow("gpt-6-astra[1m]")).toBe(872_000);
+    expect(codexContextWindow("gpt-5.6-sol[1m]")).toBe(872_000);
+    expect(supportsFastMode("gpt-5.6-terra[1m]")).toBe(true);
   });
 
   it("maps the 1M suffix to a context window override and a plain CLI model id", () => {
-    expect(codexModelId("gpt-6-astra[1m]")).toBe("gpt-6-astra");
-    expect(codexModelId("gpt-6-astra")).toBe("gpt-6-astra");
-    expect(codexContextWindow("gpt-6-astra[1m]")).toBe(872_000);
-    expect(codexContextWindow("gpt-6-astra")).toBeNull();
+    expect(codexModelId("gpt-6.3-astra[1m]")).toBe("gpt-6.3-astra");
+    expect(codexModelId("gpt-6.3-astra")).toBe("gpt-6.3-astra");
+    expect(codexContextWindow("gpt-6.3-astra[1m]")).toBe(872_000);
+    expect(codexContextWindow("gpt-6.3-astra")).toBeNull();
+    expect(codexContextWindow("gpt-6.2-sol[1m]")).toBe(872_000);
+    expect(codexContextWindow("gpt-6.2-sol")).toBeNull();
+    expect(codexContextWindow("gpt-6.1-terra[1m]")).toBe(872_000);
+    expect(codexContextWindow("gpt-6.1-terra")).toBeNull();
     expect(codexContextWindow("claude-opus-5[1m]")).toBeNull();
     expect(claudeContextWindow("claude-opus-5-5")).toBe(1_000_000);
     expect(claudeContextWindow("claude-opus-4-6")).toBe(200_000);
@@ -42,8 +83,9 @@ describe("codex model presets", () => {
   });
 
   it("knows which models can run fast and which tier codex needs", () => {
-    expect(supportsFastMode("gpt-6-astra[1m]")).toBe(true);
-    expect(codexFastTier("gpt-6-astra")).toBe("priority");
+    expect(supportsFastMode("gpt-6.3-astra[1m]")).toBe(true);
+    expect(codexFastTier("gpt-6.3-astra")).toBe("priority");
+    expect(supportsFastMode("gpt-6.2-sol")).toBe(true);
     expect(supportsFastMode("claude-opus-5")).toBe(true);
     expect(supportsFastMode("deepseek-v4-pro")).toBe(false);
     expect(supportsFastMode("unknown-model")).toBe(false);

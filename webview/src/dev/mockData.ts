@@ -185,7 +185,7 @@ export const MOCK_PRESETS: AgentPreset[] = [
 export const MOCK_MODELS: ModelOption[] = [
   { id: "claude-opus-5-5", label: "Opus 5.5", backend: "claude" },
   { id: "claude-fable-5-2", label: "Fable 5.2", backend: "claude" },
-  { id: "gpt-5.6-sol", label: "GPT-5.6 Sol", backend: "codex" },
+  { id: "gpt-6.3-astra", label: "GPT-6.3 Astra", backend: "codex" },
 ];
 
 // A project shaped like a real board (clice's objectives), for ?mock.

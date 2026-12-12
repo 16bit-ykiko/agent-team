@@ -29,7 +29,7 @@ Prompt shape: "Read `.claude/CLAUDE.md` and the stream-debug skill. Review `git 
 Codex, when installed, is a good extra reviewer with different blind spots:
 
 ```bash
-codex exec -m gpt-6-astra -c model_reasoning_effort=xhigh \
+codex exec -m gpt-6.3-astra -c model_reasoning_effort=xhigh \
   --dangerously-bypass-approvals-and-sandbox -o /tmp/codex-review-<topic>.md \
   "Read .claude/CLAUDE.md and .claude/skills/stream-debug/SKILL.md. Review 'git diff <base>...HEAD' for correctness and test coverage. Ranked findings with file:line and a concrete failure scenario." < /dev/null
 ```
