@@ -30,7 +30,10 @@ export function ImagePreview({
 
   return (
     <>
-      <span className={className ? `media-image-wrap ${className}` : "media-image-wrap"}>
+      <span
+        className={className ? `media-image-wrap ${className}` : "media-image-wrap"}
+        data-media-path={path || rawUrl}
+      >
         <button
           type="button"
           className="media-image-trigger"
@@ -88,7 +91,7 @@ export function VideoPlayer({
   const poster = videoPosterUrl(src);
 
   return (
-    <span className={compact ? "file-video is-compact" : "file-video"}>
+    <span className={compact ? "file-video is-compact" : "file-video"} data-media-path={src}>
       {failed ? (
         <span className="file-note">
           This video format cannot be played in this browser ·{" "}
@@ -123,7 +126,7 @@ export function AudioPlayer({ src, name, size }: { src: string; name: string; si
   const [failed, setFailed] = useState(false);
 
   return (
-    <span className="file-audio">
+    <span className="file-audio" data-media-path={src}>
       <span className="file-audio-head">
         <span className="file-audio-name clip" title={name}>
           {name}

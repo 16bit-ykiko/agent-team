@@ -13,6 +13,7 @@ import { groupWorkspaces } from "./sidebar/groups";
 import { agentQueues, agentState, isAgentActive, pillLabel } from "./workspace/agents";
 import { SidePanel } from "./panels/SidePanel";
 import { Rail, type RailItem } from "./panels/Rail";
+import { Icon } from "./panels/Icon";
 import { AgentPopover, type AgentPopoverActions } from "./workspace/AgentPopover";
 import { workCount } from "./panels/SessionTasks";
 import { FilesPanel, type CodeQuote } from "./panels/FilesPanel";
@@ -31,6 +32,17 @@ import { isImeKeyEvent } from "./chat/ime";
 import { AgentAvatar } from "./workspace/avatar";
 import { formatRelative, shortModel } from "./format";
 import { MessageItem, MessageBoundary, originLabel, SessionLinkContext } from "./chat/messages";
+import { SelectionBar, AttachedPicksBar } from "./chat/SelectionBar";
+import {
+  buildBlockPick,
+  buildWholeMessagePick,
+  formatPicksMessage,
+  movePick,
+  resolvePickTarget,
+  syncPickHighlights,
+  togglePick,
+  type PickItem,
+} from "./chat/multiSelect";
 import { AddAgentDialog, CreateWorkspaceDialog, ConfirmDialog } from "./workspace/dialogs";
 import { Sidebar } from "./sidebar/Sidebar";
 import { GitBar } from "./workspace/GitBar";
@@ -418,6 +430,26 @@ export function App() {
   const handleQuote = useCallback((msg: Message) => {
     setQuotedMsg({ id: msg.id, agentId: msg.agentId, content: msg.content, from: msg.from });
   }, []);
+
+  const [pickMode, setPickMode] = useState(false);
+  const [draftPicks, setDraftPicks] = useState<PickItem[]>([]);
+  const [pickTrayOpen, setPickTrayOpen] = useState(false);
+  const [attachedPicksByWs, setAttachedPicksByWs] = useState<Record<string, PickItem[]>>({});
+  const attachedPicksByWsRef = useRef(attachedPicksByWs);
+  attachedPicksByWsRef.current = attachedPicksByWs;
+  const attachedPicks = useMemo(
+    () => (activeWsId ? (attachedPicksByWs[activeWsId] ?? []) : []),
+    [activeWsId, attachedPicksByWs],
+  );
+  const wholePickOrders = useMemo(() => {
+    const map = new Map<string, number>();
+    if (!pickMode) return map;
+    for (let i = 0; i < draftPicks.length; i++) {
+      const p = draftPicks[i];
+      if (p.kind === "message") map.set(p.messageId, i + 1);
+    }
+    return map;
+  }, [pickMode, draftPicks]);
 
   const [searchQuery, setSearchQuery] = useState("");
   const [highlightMsgId, setHighlightMsgId] = useState<string | null>(null);
@@ -1180,10 +1212,181 @@ export function App() {
   // Set while a send is in flight (uploading, or waiting on a liveness probe)
   // so a second tap cannot send the same draft twice.
   const sendingRef = useRef(false);
-  const handleSend = useCallback(async () => {
-    const text = (textareaRef.current?.value ?? "").trim();
+
+  const blurActiveInput = useCallback(() => {
+    textareaRef.current?.blur();
+    const active = document.activeElement;
+    if (active instanceof HTMLTextAreaElement || active instanceof HTMLInputElement) {
+      active.blur();
+    }
+    window.getSelection()?.removeAllRanges();
+  }, []);
+
+  const enterPickMode = useCallback(() => {
+    blurActiveInput();
+    setCmdQuery(null);
+    setMentionQuery(null);
+    const wsId = activeWsIdRef.current;
+    const seeded = wsId ? (attachedPicksByWsRef.current[wsId] ?? []) : [];
+    setDraftPicks(seeded);
+    setPickTrayOpen(false);
+    setPickMode(true);
+  }, [blurActiveInput]);
+
+  const exitPickMode = useCallback(() => {
+    setPickMode(false);
+    setDraftPicks([]);
+    setPickTrayOpen(false);
+  }, []);
+
+  useEffect(() => {
+    setPickMode(false);
+    setDraftPicks([]);
+    setPickTrayOpen(false);
+  }, [activeWsId]);
+
+  useEffect(() => {
+    if (!pickMode) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        exitPickMode();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [pickMode, exitPickMode]);
+
+  useLayoutEffect(() => {
+    syncPickHighlights(messagesContainerRef.current, pickMode ? draftPicks : []);
+  }, [pickMode, draftPicks, activeWs?.messages]);
+
+  const handleToggleWholePick = useCallback((msg: Message) => {
     const ws = activeWsRef.current;
-    if ((!text && pendingImages.length === 0) || !ws || sendingRef.current) return;
+    if (!ws) return;
+    const item = buildWholeMessagePick(msg, ws.agents);
+    setDraftPicks((prev) => togglePick(prev, item));
+  }, []);
+
+  const handleMessagesPickClick = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
+    const target = e.target as Element | null;
+    if (!target) return;
+    if (target.closest(".pick-msg-toggle, .history-hint")) return;
+    const msgEl = target.closest(".message");
+    if (!msgEl) return;
+    const msgId = msgEl.id.startsWith("msg-") ? msgEl.id.slice(4) : "";
+    const ws = activeWsRef.current;
+    const msg = ws?.messages.find((m) => m.id === msgId);
+    if (!ws || !msg) return;
+    const resolved = resolvePickTarget(target, msgEl);
+    if (resolved) {
+      e.preventDefault();
+      e.stopPropagation();
+      const item = buildBlockPick(msg, ws.agents, resolved);
+      setDraftPicks((prev) => togglePick(prev, item));
+      return;
+    }
+    if (target.closest("a, .file-ref, .message-avatar-btn, .from-author, .media-image-trigger")) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  }, []);
+
+  const handleRemoveDraftPick = useCallback((key: string) => {
+    setDraftPicks((prev) => {
+      const next = prev.filter((p) => p.key !== key);
+      if (next.length === 0) setPickTrayOpen(false);
+      return next;
+    });
+  }, []);
+
+  const handleMoveDraftPick = useCallback((index: number, delta: -1 | 1) => {
+    setDraftPicks((prev) => movePick(prev, index, delta));
+  }, []);
+
+  const handleClearDraftPicks = useCallback(() => {
+    setDraftPicks([]);
+    setPickTrayOpen(false);
+  }, []);
+
+  const handleAttachPicks = useCallback(() => {
+    const wsId = activeWsIdRef.current;
+    if (!wsId || draftPicks.length === 0) return;
+    setAttachedPicksByWs((prev) => ({ ...prev, [wsId]: draftPicks }));
+    setPickMode(false);
+    setDraftPicks([]);
+    setPickTrayOpen(false);
+  }, [draftPicks]);
+
+  const handleRemoveAttachedPick = useCallback((key: string) => {
+    const wsId = activeWsIdRef.current;
+    if (!wsId) return;
+    setAttachedPicksByWs((prev) => {
+      const cur = prev[wsId] ?? [];
+      const next = cur.filter((p) => p.key !== key);
+      if (next.length === 0) {
+        const copy = { ...prev };
+        delete copy[wsId];
+        return copy;
+      }
+      return { ...prev, [wsId]: next };
+    });
+  }, []);
+
+  const handleClearAttachedPicks = useCallback(() => {
+    const wsId = activeWsIdRef.current;
+    if (!wsId) return;
+    setAttachedPicksByWs((prev) => {
+      if (!(wsId in prev)) return prev;
+      const copy = { ...prev };
+      delete copy[wsId];
+      return copy;
+    });
+  }, []);
+
+  const handleSendPicksNow = useCallback(async () => {
+    const ws = activeWsRef.current;
+    if (!ws || draftPicks.length === 0 || sendingRef.current) return;
+    const toSend = draftPicks;
+    const text = formatPicksMessage(toSend);
+    if (!text) return;
+    sendingRef.current = true;
+    let sent = false;
+    try {
+      sent = await sendMessage(ws.id, text);
+    } finally {
+      sendingRef.current = false;
+    }
+    if (!sent) return;
+    const sentKeys = new Set(toSend.map((p) => p.key));
+    setAttachedPicksByWs((prev) => {
+      const cur = prev[ws.id];
+      if (!cur) return prev;
+      const remaining = cur.filter((p) => !sentKeys.has(p.key));
+      if (remaining.length === 0) {
+        const copy = { ...prev };
+        delete copy[ws.id];
+        return copy;
+      }
+      return { ...prev, [ws.id]: remaining };
+    });
+    setDraftPicks([]);
+    setPickTrayOpen(false);
+    setPickMode(false);
+  }, [draftPicks, sendMessage]);
+
+  const handleSend = useCallback(async () => {
+    const rawText = (textareaRef.current?.value ?? "").trim();
+    const ws = activeWsRef.current;
+    const wsPicks = ws ? (attachedPicksByWsRef.current[ws.id] ?? []) : [];
+    if (
+      (!rawText && pendingImages.length === 0 && wsPicks.length === 0) ||
+      !ws ||
+      sendingRef.current
+    ) {
+      return;
+    }
+    const outgoingText = wsPicks.length > 0 ? formatPicksMessage(wsPicks, rawText) : rawText;
     sendingRef.current = true;
     let sent = false;
     try {
@@ -1202,7 +1405,7 @@ export function App() {
       }
       sent = await sendMessage(
         ws.id,
-        text,
+        outgoingText,
         undefined,
         images,
         quotedMsg
@@ -1218,13 +1421,21 @@ export function App() {
       pendingImages.forEach((img) => URL.revokeObjectURL(img.preview));
       setPendingImages([]);
     }
+    if (wsPicks.length > 0) {
+      setAttachedPicksByWs((prev) => {
+        if (!(ws.id in prev)) return prev;
+        const copy = { ...prev };
+        delete copy[ws.id];
+        return copy;
+      });
+    }
     setQuotedMsg(null);
     inputMapRef.current.set(ws.id, "");
     // A send held by a liveness probe can complete after the reader moved to
     // another workspace or kept typing: that draft is not the one sent.
     const el = textareaRef.current;
     if (activeWsRef.current?.id !== ws.id) return;
-    if (el && el.value.trim() !== text) {
+    if (el && el.value.trim() !== rawText) {
       inputMapRef.current.set(ws.id, el.value);
       return;
     }
@@ -1453,7 +1664,12 @@ export function App() {
                 )}
               </div>
 
-              <div className="messages" ref={messagesContainerRef} onScroll={onMessagesScrollTrack}>
+              <div
+                className={pickMode ? "messages is-pick-mode" : "messages"}
+                ref={messagesContainerRef}
+                onScroll={onMessagesScrollTrack}
+                onClickCapture={pickMode ? handleMessagesPickClick : undefined}
+              >
                 <FileOpenContext.Provider value={fileOpener(activeWs.id)}>
                   <MediaUrlContext.Provider value={mediaUrlOf(activeWs.id)}>
                     {(() => {
@@ -1497,6 +1713,9 @@ export function App() {
                                 }
                                 compact={compact}
                                 highlight={msg.id === highlightMsgId}
+                                pickMode={pickMode}
+                                wholePickOrder={wholePickOrders.get(msg.id)}
+                                onToggleWholePick={handleToggleWholePick}
                                 onQuote={handleQuote}
                                 onLoadSubagentEvents={onLoadSubagentEvents}
                                 onCancelSubagent={onCancelSubagent}
@@ -1530,7 +1749,8 @@ export function App() {
               </div>
 
               <div className="input-area">
-                {quotedMsg &&
+                {!pickMode &&
+                  quotedMsg &&
                   (() => {
                     const qa = activeWs.agents.find((a) => a.id === quotedMsg.agentId);
                     return (
@@ -1600,7 +1820,7 @@ export function App() {
                     ))}
                   </div>
                 )}
-                {pendingImages.length > 0 && (
+                {!pickMode && pendingImages.length > 0 && (
                   <div className="image-preview-strip">
                     {pendingImages.map((img, i) => (
                       <div key={i} className="image-preview-item">
@@ -1615,7 +1835,32 @@ export function App() {
                     ))}
                   </div>
                 )}
-                <div className="input-row">
+                {!pickMode && attachedPicks.length > 0 && (
+                  <AttachedPicksBar
+                    picks={attachedPicks}
+                    onRemove={handleRemoveAttachedPick}
+                    onClear={handleClearAttachedPicks}
+                    onPickMore={enterPickMode}
+                  />
+                )}
+                {pickMode && (
+                  <SelectionBar
+                    picks={draftPicks}
+                    trayOpen={pickTrayOpen}
+                    onToggleTray={() => setPickTrayOpen((v) => !v)}
+                    onRemove={handleRemoveDraftPick}
+                    onMove={handleMoveDraftPick}
+                    onClear={handleClearDraftPicks}
+                    onExit={exitPickMode}
+                    onAttach={handleAttachPicks}
+                    onSendNow={() => {
+                      void handleSendPicksNow();
+                    }}
+                    canSend={hasAgents && !uploading}
+                    sendLabel={uploading ? "发送中…" : targetBusy ? "排队发送" : "直接发送"}
+                  />
+                )}
+                <div className={pickMode ? "input-row input-row-hidden" : "input-row"}>
                   <input
                     ref={fileInputRef}
                     type="file"
@@ -1631,6 +1876,18 @@ export function App() {
                     title="Attach image"
                   >
                     +
+                  </button>
+                  <button
+                    type="button"
+                    className={`btn-attach btn-pick-toggle${attachedPicks.length > 0 ? " has-picks" : ""}`}
+                    onClick={enterPickMode}
+                    title="选择模式 — 多选消息内容 (不弹出键盘)"
+                    aria-label="选择模式"
+                  >
+                    <Icon name="checklist" />
+                    {attachedPicks.length > 0 && (
+                      <span className="pick-toggle-badge">{attachedPicks.length}</span>
+                    )}
                   </button>
                   <textarea
                     ref={textareaRef}
@@ -1696,7 +1953,11 @@ export function App() {
                     onClick={() => {
                       void handleSend();
                     }}
-                    disabled={(!hasInput && pendingImages.length === 0) || !hasAgents || uploading}
+                    disabled={
+                      (!hasInput && pendingImages.length === 0 && attachedPicks.length === 0) ||
+                      !hasAgents ||
+                      uploading
+                    }
                     title={
                       targetBusy
                         ? `${targetAgent.name} is busy — message will run next`

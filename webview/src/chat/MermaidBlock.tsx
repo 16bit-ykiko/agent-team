@@ -81,7 +81,7 @@ export function MermaidBlock({ code, streaming = false }: { code: string; stream
   const showingDiagram = hasSvg && !showSource && !streaming;
 
   return (
-    <div className="mermaid-block">
+    <div className="mermaid-block" data-mermaid-source={code}>
       <div className="mermaid-bar">
         <span className="mermaid-label">
           mermaid

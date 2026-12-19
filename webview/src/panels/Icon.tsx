@@ -15,6 +15,7 @@ export const ICONS = {
   play: "M5 3.5v9l7.5-4.5z",
   plus: "M8 3.5v9M3.5 8h9",
   snapshot: "M6 2.5v11M10 2.5v11M2.5 6h11M2.5 10h11",
+  checklist: "M2.5 2.5h11v11h-11zM5.2 8.2l2 2 3.8-4.2",
 } as const;
 
 export type IconName = keyof typeof ICONS;
