@@ -2364,11 +2364,15 @@ button.action-target:hover {
   flex-wrap: wrap;
   margin-bottom: 6px;
 }
-.msg-images a {
+.msg-images a,
+.msg-images .media-image-trigger {
   display: block;
   border-radius: var(--radius);
   overflow: hidden;
   border: 1px solid var(--border);
+  background: var(--bg-secondary);
+  padding: 0;
+  cursor: zoom-in;
 }
 .msg-images img {
   max-width: 300px;
@@ -5749,5 +5753,352 @@ button.action-target:hover {
     padding: 0 9px;
     font-size: var(--fs-tag);
     line-height: normal;
+  }
+}
+
+/* ==========================================================================
+   Media preview (images, video, audio), full-screen lightbox & Mermaid
+   ========================================================================== */
+
+.media-image-wrap {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  max-width: 100%;
+  gap: 8px;
+}
+.media-image-trigger {
+  display: inline-block;
+  max-width: 100%;
+  border: none;
+  background: none;
+  padding: 0;
+  cursor: zoom-in;
+  line-height: 0;
+}
+.media-image-trigger:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+.md-image {
+  margin: 8px 0;
+}
+.md-image img {
+  max-width: 100%;
+  max-height: 420px;
+  height: auto;
+  border-radius: var(--radius);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-secondary);
+  display: block;
+}
+.media-meta-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: var(--fs-meta);
+  color: var(--text-muted);
+}
+.media-meta-info {
+  color: var(--text-secondary);
+}
+.media-meta-btn {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--fs-meta);
+  text-decoration: none;
+  cursor: pointer;
+}
+.media-meta-btn:hover {
+  border-color: var(--accent);
+  color: var(--text-strong);
+}
+
+.file-video {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 16px;
+}
+.file-video.is-compact {
+  align-items: flex-start;
+  padding: 6px 0;
+}
+.file-video video {
+  max-width: 100%;
+  max-height: 70vh;
+  border-radius: var(--radius);
+  border: 1px solid var(--border-strong);
+  background: #000;
+  display: block;
+}
+.file-video.is-compact video {
+  max-height: 360px;
+}
+
+.file-audio {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 16px;
+  padding: 14px 16px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--bg-secondary);
+  max-width: 520px;
+}
+.message-content .file-audio {
+  margin: 8px 0;
+}
+.file-audio-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: var(--fs-text);
+  color: var(--text-strong);
+}
+.file-audio-name {
+  flex: 1 1 auto;
+}
+.file-audio audio {
+  width: 100%;
+  display: block;
+}
+
+/* Full-screen zoomable lightbox for images and Mermaid SVGs */
+.media-lightbox {
+  position: fixed;
+  top: var(--app-offset, 0px);
+  left: 0;
+  right: 0;
+  height: var(--app-height, 100dvh);
+  z-index: 2000;
+  display: flex;
+  flex-direction: column;
+  background: rgba(16, 18, 22, 0.94);
+  backdrop-filter: blur(6px);
+}
+.media-lightbox-bar {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: calc(8px + env(safe-area-inset-top, 0px)) 12px 8px;
+  background: rgba(33, 37, 43, 0.92);
+  border-bottom: 1px solid var(--border-strong);
+}
+.media-lightbox-title {
+  flex: 1 1 auto;
+  font-size: var(--fs-text);
+  color: var(--text-strong);
+}
+.media-lightbox-actions {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.media-lb-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 28px;
+  padding: 0 9px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--fs-meta);
+  text-decoration: none;
+  cursor: pointer;
+}
+.media-lb-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--text-strong);
+}
+.media-lb-btn:disabled,
+.media-lb-btn.active {
+  opacity: 0.7;
+  cursor: default;
+}
+.media-lb-pct {
+  min-width: 50px;
+}
+.media-lb-close {
+  padding: 0 7px;
+}
+.media-lightbox-stage {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px 16px calc(16px + env(safe-area-inset-bottom, 0px));
+  touch-action: none;
+  user-select: none;
+  cursor: zoom-out;
+}
+.media-lightbox-stage.zoomed {
+  cursor: grab;
+}
+.media-lightbox-stage.dragging {
+  cursor: grabbing;
+}
+.media-lightbox-content {
+  transform-origin: center center;
+  will-change: transform;
+  max-width: 100%;
+  max-height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.media-lightbox-content img {
+  max-width: calc(100vw - 32px);
+  max-height: calc(var(--app-height, 100dvh) - 96px);
+  object-fit: contain;
+  display: block;
+  border-radius: var(--radius-sm);
+}
+.media-lightbox-svg {
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  padding: 20px;
+  max-width: calc(100vw - 32px);
+  max-height: calc(var(--app-height, 100dvh) - 96px);
+  overflow: visible;
+}
+.media-lightbox-svg svg {
+  display: block;
+  max-width: calc(100vw - 72px);
+  max-height: calc(var(--app-height, 100dvh) - 136px);
+  width: auto;
+  height: auto;
+}
+
+/* Mermaid diagram blocks */
+.mermaid-block {
+  margin: 8px 0;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--bg-secondary);
+  overflow: hidden;
+}
+.mermaid-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 10px;
+  background: var(--bg-tertiary);
+  border-bottom: 1px solid var(--border);
+  font-size: var(--fs-meta);
+}
+.mermaid-label {
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+}
+.mermaid-status {
+  color: var(--text-muted);
+}
+.mermaid-status.is-error {
+  color: var(--error);
+}
+.mermaid-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.mermaid-btn {
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: var(--fs-meta);
+  padding: 2px 8px;
+  cursor: pointer;
+}
+.mermaid-btn:hover {
+  color: var(--text-strong);
+  border-color: var(--accent);
+}
+.mermaid-diagram {
+  padding: 14px;
+  overflow-x: auto;
+  display: flex;
+  justify-content: center;
+  cursor: zoom-in;
+  -webkit-overflow-scrolling: touch;
+}
+.mermaid-diagram svg {
+  max-width: 100%;
+  height: auto;
+  display: block;
+}
+.mermaid-source {
+  margin: 0;
+  padding: 10px 12px;
+  overflow-x: auto;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  font-family: var(--font-mono);
+  font-size: var(--fs-text);
+  line-height: 1.5;
+  color: var(--text-primary);
+}
+.mermaid-source code {
+  background: none;
+  padding: 0;
+}
+.mermaid-error-note {
+  padding: 6px 12px;
+  border-top: 1px solid var(--border);
+  background: rgba(224, 108, 117, 0.08);
+  color: var(--error);
+  font-size: var(--fs-meta);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 768px), (max-height: 500px) {
+  .media-lightbox-bar {
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: calc(8px + env(safe-area-inset-top, 0px)) 10px 8px;
+  }
+  .media-lb-btn {
+    min-height: 36px;
+    padding: 0 10px;
+  }
+  .media-meta-btn {
+    min-height: 34px;
+    padding: 0 11px;
+  }
+  .mermaid-btn {
+    min-height: 30px;
+    padding: 2px 10px;
+  }
+  .file-video {
+    padding: 10px;
+  }
+  .file-audio {
+    margin: 10px;
   }
 }

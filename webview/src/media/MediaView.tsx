@@ -1,0 +1,151 @@
+import { useState } from "react";
+import { formatSize } from "../format";
+import { MediaLightbox } from "./MediaLightbox";
+import { previewImageUrl, videoPosterUrl } from "./mediaUrl";
+
+export function ImagePreview({
+  rawUrl,
+  alt,
+  path,
+  size,
+  previewWidth = 1200,
+  className,
+  showToolbar = false,
+}: {
+  rawUrl: string;
+  alt: string;
+  path?: string;
+  size?: number;
+  previewWidth?: number;
+  className?: string;
+  showToolbar?: boolean;
+}) {
+  const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [forceOriginal, setForceOriginal] = useState(false);
+
+  const previewSrc = previewImageUrl(rawUrl, previewWidth, path, size);
+  const isPreview = previewSrc !== rawUrl && !forceOriginal;
+  const src = isPreview ? previewSrc : rawUrl;
+  const lightboxSrc = isPreview ? previewImageUrl(rawUrl, 1600, path, size) : rawUrl;
+
+  return (
+    <>
+      <div className={className ? `media-image-wrap ${className}` : "media-image-wrap"}>
+        <button
+          type="button"
+          className="media-image-trigger"
+          aria-label={alt ? `Preview ${alt}` : "Preview image"}
+          onClick={() => setLightboxOpen(true)}
+        >
+          <img src={src} alt={alt} loading="lazy" decoding="async" />
+        </button>
+        {showToolbar && (
+          <div className="media-meta-bar">
+            {size !== undefined && <span className="media-meta-info">{formatSize(size)}</span>}
+            {isPreview && (
+              <button
+                type="button"
+                className="media-meta-btn"
+                onClick={() => setForceOriginal(true)}
+              >
+                Load original
+              </button>
+            )}
+            <button type="button" className="media-meta-btn" onClick={() => setLightboxOpen(true)}>
+              Zoom
+            </button>
+          </div>
+        )}
+      </div>
+      {lightboxOpen && (
+        <MediaLightbox
+          item={{
+            kind: "image",
+            src: lightboxSrc,
+            originalSrc: rawUrl,
+            alt,
+            size,
+          }}
+          onClose={() => setLightboxOpen(false)}
+        />
+      )}
+    </>
+  );
+}
+
+export function VideoPlayer({
+  src,
+  name,
+  size,
+  compact = false,
+}: {
+  src: string;
+  name: string;
+  size?: number;
+  compact?: boolean;
+}) {
+  const [failed, setFailed] = useState(false);
+  const poster = videoPosterUrl(src);
+
+  return (
+    <div className={compact ? "file-video is-compact" : "file-video"}>
+      {failed ? (
+        <div className="file-note">
+          This video format cannot be played in this browser ·{" "}
+          <a href={src} target="_blank" rel="noopener noreferrer">
+            open raw
+          </a>
+        </div>
+      ) : (
+        <video
+          src={src}
+          poster={poster}
+          controls
+          playsInline
+          preload="metadata"
+          aria-label={name}
+          onError={() => setFailed(true)}
+        />
+      )}
+      {!compact && (
+        <div className="media-meta-bar">
+          <span className="media-meta-info">{size !== undefined ? formatSize(size) : name}</span>
+          <a className="media-meta-btn" href={src} target="_blank" rel="noopener noreferrer">
+            Open raw
+          </a>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function AudioPlayer({ src, name, size }: { src: string; name: string; size?: number }) {
+  const [failed, setFailed] = useState(false);
+
+  return (
+    <div className="file-audio">
+      <div className="file-audio-head">
+        <span className="file-audio-name clip" title={name}>
+          {name}
+        </span>
+        {size !== undefined && <span className="media-meta-info">{formatSize(size)}</span>}
+      </div>
+      {failed ? (
+        <div className="file-note">
+          This audio format cannot be played in this browser ·{" "}
+          <a href={src} target="_blank" rel="noopener noreferrer">
+            open raw
+          </a>
+        </div>
+      ) : (
+        <audio
+          src={src}
+          controls
+          preload="metadata"
+          aria-label={name}
+          onError={() => setFailed(true)}
+        />
+      )}
+    </div>
+  );
+}

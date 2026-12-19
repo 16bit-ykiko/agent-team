@@ -14,6 +14,7 @@ import { splitEvents, timelineBlocks } from "./events";
 import { toolNameOf, toolSummary } from "../state/stream";
 import { copySelectionAsMarkdown } from "./clipboard";
 import { CodeBlock, CopyButton, MdBlock, StreamingMdBlock } from "./markdown";
+import { ImagePreview } from "../media/MediaView";
 import { AgentAvatar, Avatar } from "../workspace/avatar";
 import { shortModel, formatTokens, formatDuration, formatRunTime } from "../format";
 import { backendOfModel } from "../workspace/ModelPicker";
@@ -1210,9 +1211,14 @@ export const MessageItem = memo(function MessageItem({
             {msg.images && msg.images.length > 0 && (
               <div className="msg-images">
                 {msg.images.map((img, i) => (
-                  <a key={i} href={img.url} target="_blank" rel="noopener noreferrer">
-                    <img src={img.url} alt={img.name} />
-                  </a>
+                  <ImagePreview
+                    key={i}
+                    rawUrl={img.url}
+                    alt={img.name}
+                    path={img.name || img.url}
+                    previewWidth={480}
+                    className="msg-image-item"
+                  />
                 ))}
               </div>
             )}

@@ -13,6 +13,8 @@ import { highlightTree } from "../chat/highlight";
 import { copyText } from "../chat/clipboard";
 import { MdBlock } from "../chat/markdown";
 import { FileOpenContext, parseFileRef, type FileRef } from "../chat/fileRef";
+import { AudioPlayer, ImagePreview, VideoPlayer } from "../media/MediaView";
+import { MediaUrlContext } from "../media/mediaUrl";
 import { formatSize, utf8Length } from "../format";
 import { FileIcon, Icon } from "./Icon";
 import {
@@ -42,7 +44,7 @@ interface DirEntry {
 export type FileView = (
   | { kind: "dir"; path: string; entries: DirEntry[]; truncated: boolean }
   | { kind: "text"; path: string; size: number; content: string; truncated: boolean }
-  | { kind: "image" | "binary"; path: string; size: number }
+  | { kind: "image" | "video" | "audio" | "binary"; path: string; size: number }
 ) & { ref?: string };
 
 type Load = { loading: true } | { error: string; path?: string } | { view: FileView };
@@ -353,6 +355,15 @@ export function FilesPanel({
       path: view?.ref ? noteRef(parsed.path) : resolveFrom(parentOf(path), parsed.path),
     });
   };
+  const resolveMedia = (src: string): string | null => {
+    const clean = src.replace(/^file:\/\//i, "").trim();
+    if (!clean || clean.startsWith("#")) return null;
+    if (clean.startsWith("uploads/") || clean.startsWith("/uploads/")) {
+      return clean.replace(/^\/+/, "");
+    }
+    const resolved = view?.ref ? noteRef(clean) : resolveFrom(parentOf(path), clean);
+    return `api/file/raw?ws=${encodeURIComponent(wsId)}&path=${encodeURIComponent(resolved)}`;
+  };
   // Worktrees usually live inside the repository: the deepest folder wins.
   const root = roots
     .filter((r) => path === r.path || path.startsWith(r.path.endsWith("/") ? r.path : `${r.path}/`))
@@ -510,7 +521,9 @@ export function FilesPanel({
           (isMarkdown && !source ? (
             <div className="file-markdown message-content">
               <FileOpenContext.Provider value={openRef}>
-                <MdBlock>{view.content}</MdBlock>
+                <MediaUrlContext.Provider value={resolveMedia}>
+                  <MdBlock>{view.content}</MdBlock>
+                </MediaUrlContext.Provider>
               </FileOpenContext.Provider>
             </div>
           ) : (
@@ -523,8 +536,21 @@ export function FilesPanel({
         )}
         {view?.kind === "image" && (
           <div className="file-image">
-            <img src={raw} alt={path} />
+            <ImagePreview
+              rawUrl={raw}
+              alt={path}
+              path={path}
+              size={view.size}
+              previewWidth={1200}
+              showToolbar
+            />
           </div>
+        )}
+        {view?.kind === "video" && (
+          <VideoPlayer src={raw} name={path.split("/").pop() ?? path} size={view.size} />
+        )}
+        {view?.kind === "audio" && (
+          <AudioPlayer src={raw} name={path.split("/").pop() ?? path} size={view.size} />
         )}
         {view?.kind === "binary" && (
           <div className="file-note">

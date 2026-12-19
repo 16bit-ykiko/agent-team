@@ -17,6 +17,9 @@ import { rehypeCodeHighlight } from "./highlight";
 import { prepareSource } from "./mdSource";
 import { FILE_EXT, FILE_NAME, FileOpenContext, linkFileRef, parseFileRef } from "./fileRef";
 import { codeText, copyText } from "./clipboard";
+import { MermaidBlock } from "./MermaidBlock";
+import { AudioPlayer, ImagePreview, VideoPlayer } from "../media/MediaView";
+import { MediaUrlContext, isAudioPath, isExternalMediaUrl, isVideoPath } from "../media/mediaUrl";
 import "highlight.js/styles/github-dark.css";
 
 export function CopyButton({ text }: { text: () => string }) {
@@ -37,8 +40,41 @@ export function CopyButton({ text }: { text: () => string }) {
   );
 }
 
-export function CodeBlock({ children, node: _node, ...rest }: ComponentProps<"pre"> & ExtraProps) {
+// True inside the last block of a streaming message whose trailing code fence
+// has not closed yet: Mermaid waits for the closing fence before rendering.
+const UnclosedFenceContext = createContext(false);
+
+function hastText(node: { type: string; value?: string; children?: unknown[] }): string {
+  if (node.type === "text" && typeof node.value === "string") return node.value;
+  if (Array.isArray(node.children)) {
+    return node.children
+      .map((c) => hastText(c as { type: string; value?: string; children?: unknown[] }))
+      .join("");
+  }
+  return "";
+}
+
+function mermaidSourceOf(node: ExtraProps["node"]): string | null {
+  if (!node || !Array.isArray(node.children)) return null;
+  const code = node.children.find(
+    (c): c is Extract<typeof c, { type: "element" }> =>
+      c.type === "element" && c.tagName === "code",
+  );
+  if (!code) return null;
+  const classes = code.properties?.className;
+  if (!Array.isArray(classes) || !classes.some((c) => /^language-mermaid$/i.test(String(c)))) {
+    return null;
+  }
+  return hastText(code);
+}
+
+export function CodeBlock({ children, node, ...rest }: ComponentProps<"pre"> & ExtraProps) {
   const preRef = useRef<HTMLPreElement>(null);
+  const unclosedFence = useContext(UnclosedFenceContext);
+  const mermaid = mermaidSourceOf(node);
+  if (mermaid !== null) {
+    return <MermaidBlock code={mermaid} streaming={unclosedFence} />;
+  }
   const text = () => {
     const code = preRef.current?.querySelector("code");
     return code ? codeText(code) : "";
@@ -52,6 +88,27 @@ export function CodeBlock({ children, node: _node, ...rest }: ComponentProps<"pr
         {children}
       </pre>
     </div>
+  );
+}
+
+function MdImage({ src, alt, node: _node }: ComponentProps<"img"> & ExtraProps) {
+  const resolveMedia = useContext(MediaUrlContext);
+  if (!src) return null;
+  const resolved = isExternalMediaUrl(src) ? src : (resolveMedia?.(src) ?? src);
+  if (isVideoPath(src)) {
+    return <VideoPlayer src={resolved} name={alt || src} compact />;
+  }
+  if (isAudioPath(src)) {
+    return <AudioPlayer src={resolved} name={alt || src} />;
+  }
+  return (
+    <ImagePreview
+      rawUrl={resolved}
+      alt={alt ?? ""}
+      path={src}
+      previewWidth={960}
+      className="md-image"
+    />
   );
 }
 
@@ -402,7 +459,13 @@ function remarkDetails() {
   return walk;
 }
 
-const mdComponents = { pre: CodeBlock, table: ScrollTable, a: Link, code: InlineCode };
+const mdComponents = {
+  pre: CodeBlock,
+  table: ScrollTable,
+  a: Link,
+  code: InlineCode,
+  img: MdImage,
+};
 // CommonMark opens **…** only where the ** is not stuck between a letter
 // and punctuation: in Chinese prose ("状态是**“done”**。") it stayed literal.
 const mdRemarkPlugins: Options["remarkPlugins"] = [
@@ -626,18 +689,42 @@ export function markdownBlocks(text: string): string[] {
   return blocks;
 }
 
+// True when a markdown snippet ends inside an unclosed fenced code block.
+export function hasUnclosedFence(text: string): boolean {
+  let fence: string | null = null;
+  for (const line of text.split("\n")) {
+    if (fence) {
+      const close = FENCE_CLOSE.exec(line)?.[1];
+      if (close?.[0] === fence[0] && close.length >= fence.length) fence = null;
+    } else {
+      fence = FENCE_OPEN.exec(line)?.[1] ?? null;
+    }
+  }
+  return fence !== null;
+}
+
 // A streaming reply grows at its end: parsed block by block, the finished
 // blocks keep their memoized output and only the last one re-parses per
 // frame, instead of the whole reply (quadratic over a long answer).
 export function StreamingMdBlock({ children }: { children: string }) {
+  const blocks = markdownBlocks(children);
   return (
     <>
-      {markdownBlocks(children).map((block, i) => (
-        <Fragment key={i}>
-          {i > 0 && "\n"}
-          <MdBlock>{block}</MdBlock>
-        </Fragment>
-      ))}
+      {blocks.map((block, i) => {
+        const unclosed = i === blocks.length - 1 && hasUnclosedFence(block);
+        return (
+          <Fragment key={i}>
+            {i > 0 && "\n"}
+            {unclosed ? (
+              <UnclosedFenceContext.Provider value={true}>
+                <MdBlock>{block}</MdBlock>
+              </UnclosedFenceContext.Provider>
+            ) : (
+              <MdBlock>{block}</MdBlock>
+            )}
+          </Fragment>
+        );
+      })}
     </>
   );
 }

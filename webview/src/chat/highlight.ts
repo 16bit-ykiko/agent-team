@@ -69,7 +69,7 @@ function textOf(node: ElementContent): string {
 
 function highlightCode(code: Element): void {
   const lang = language(code);
-  if (!lang) return;
+  if (!lang || lang.toLowerCase() === "mermaid") return;
   const classes = code.properties.className as Array<string | number>;
   classes.unshift("hljs");
   if (!lowlight.registered(lang)) return;

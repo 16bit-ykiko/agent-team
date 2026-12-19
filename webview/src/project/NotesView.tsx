@@ -1,6 +1,8 @@
 import { useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { MdBlock, ProsePathContext } from "../chat/markdown";
 import { FileOpenContext, parseFileRef, type FileRef } from "../chat/fileRef";
+import { AudioPlayer, ImagePreview, VideoPlayer } from "../media/MediaView";
+import { MediaUrlContext } from "../media/mediaUrl";
 import { CodeView, languageFor, type FileView } from "../panels/FilesPanel";
 import { FileIcon, Icon } from "../panels/Icon";
 import { formatSize, utf8Length } from "../format";
@@ -260,6 +262,17 @@ export function FilePreview({
     (ref: string) => accept?.(refFrom(file.path, ref)) ?? true,
     [accept, file.path],
   );
+  const resolveMedia = useCallback(
+    (src: string): string | null => {
+      const clean = src.replace(/^file:\/\//i, "").trim();
+      if (!clean || clean.startsWith("#")) return null;
+      if (clean.startsWith("uploads/") || clean.startsWith("/uploads/")) {
+        return clean.replace(/^\/+/, "");
+      }
+      return fileUrl(project, refFrom(file.path, clean), true);
+    },
+    [project, file.path],
+  );
   const name = file.path.split("/").filter(Boolean).pop() ?? file.path;
   const notice = failed ?? file.notice;
   return (
@@ -326,9 +339,11 @@ export function FilePreview({
           markdown ? (
             <FileOpenContext.Provider value={openRef}>
               <ProsePathContext.Provider value={acceptHere}>
-                <div className="file-markdown message-content bn-md">
-                  <MdBlock>{view.content}</MdBlock>
-                </div>
+                <MediaUrlContext.Provider value={resolveMedia}>
+                  <div className="file-markdown message-content bn-md">
+                    <MdBlock>{view.content}</MdBlock>
+                  </div>
+                </MediaUrlContext.Provider>
               </ProsePathContext.Provider>
             </FileOpenContext.Provider>
           ) : (
@@ -336,8 +351,19 @@ export function FilePreview({
           )
         ) : view?.kind === "image" ? (
           <div className="file-image">
-            <img src={fileUrl(project, file.path, true)} alt={name} />
+            <ImagePreview
+              rawUrl={fileUrl(project, file.path, true)}
+              alt={name}
+              path={file.path}
+              size={view.size}
+              previewWidth={1200}
+              showToolbar
+            />
           </div>
+        ) : view?.kind === "video" ? (
+          <VideoPlayer src={fileUrl(project, file.path, true)} name={name} size={view.size} />
+        ) : view?.kind === "audio" ? (
+          <AudioPlayer src={fileUrl(project, file.path, true)} name={name} size={view.size} />
         ) : (
           <div className="file-note">A binary file: nothing to show.</div>
         )}

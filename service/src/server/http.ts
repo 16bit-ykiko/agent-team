@@ -7,6 +7,7 @@ import { pipeline } from "stream";
 import * as zlib from "zlib";
 import type { Auth } from "./auth";
 import { NotRegularFile, readFileView, resolveFilePath } from "../repo/files";
+import { MediaPreviewCache, etagMatches, makeEtag, parsePreviewWidth, parseRange } from "./media";
 import { changes, fileDiff, NotARepository } from "../repo/diff";
 import { openInVSCode, VSCodeUnavailable } from "../repo/vscode";
 import { boardRef, findBySuffix, resolveProjectPath } from "../project/paths";
@@ -25,16 +26,31 @@ const MIME: Record<string, string> = {
   ".webmanifest": "application/manifest+json; charset=utf-8",
   ".svg": "image/svg+xml",
   ".png": "image/png",
+  ".apng": "image/apng",
   ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg",
   ".gif": "image/gif",
   ".webp": "image/webp",
+  ".avif": "image/avif",
   ".ico": "image/x-icon",
   ".woff": "font/woff",
   ".woff2": "font/woff2",
   ".ttf": "font/ttf",
   ".pdf": "application/pdf",
   ".bmp": "image/bmp",
+  ".mp4": "video/mp4",
+  ".m4v": "video/mp4",
+  ".webm": "video/webm",
+  ".mov": "video/quicktime",
+  ".ogv": "video/ogg",
+  ".mkv": "video/x-matroska",
+  ".mp3": "audio/mpeg",
+  ".wav": "audio/wav",
+  ".m4a": "audio/mp4",
+  ".ogg": "audio/ogg",
+  ".opus": "audio/opus",
+  ".flac": "audio/flac",
+  ".aac": "audio/aac",
 };
 
 const GZIP_EXTS = new Set([".js", ".css", ".html", ".json", ".svg", ".webmanifest"]);
@@ -46,6 +62,7 @@ export class HttpHandler {
   // roughly a quarter of that). Cached by path + mtime.
   private gzipCache = new Map<string, { mtimeMs: number; data: Buffer }>();
   private cachedBuildId: string | null = null;
+  private mediaCache: MediaPreviewCache;
 
   constructor(
     private auth: Auth,
@@ -60,7 +77,10 @@ export class HttpHandler {
     private openFile: (file: string, line: number | undefined) => Promise<void> = openInVSCode,
     // The notes of the project a workspace belongs to.
     private notesOf: (workspaceId: string) => string | undefined = () => undefined,
-  ) {}
+    mediaCache?: MediaPreviewCache,
+  ) {
+    this.mediaCache = mediaCache ?? new MediaPreviewCache();
+  }
 
   handle(req: http.IncomingMessage, res: http.ServerResponse): void {
     try {
@@ -90,8 +110,11 @@ export class HttpHandler {
         return;
       }
 
-      if (req.method === "GET" && (pathname === "/api/file" || pathname === "/api/file/raw")) {
-        this.handleFile(url, pathname === "/api/file/raw", res);
+      if (
+        (req.method === "GET" && (pathname === "/api/file" || pathname === "/api/file/raw")) ||
+        (req.method === "HEAD" && pathname === "/api/file/raw")
+      ) {
+        this.handleFile(req, url, pathname === "/api/file/raw", res);
         return;
       }
 
@@ -110,7 +133,7 @@ export class HttpHandler {
         return;
       }
 
-      if (pathname.startsWith("/uploads/")) {
+      if ((req.method === "GET" || req.method === "HEAD") && pathname.startsWith("/uploads/")) {
         const target = path.normalize(
           path.join(this.uploadsDir, pathname.slice("/uploads/".length)),
         );
@@ -119,18 +142,21 @@ export class HttpHandler {
           res.end("Forbidden");
           return;
         }
-        if (!fs.existsSync(target) || !fs.statSync(target).isFile()) {
-          res.statusCode = 404;
-          res.end("Not found");
-          return;
-        }
-        const ext = path.extname(target);
-        res.setHeader("Content-Type", MIME[ext] ?? "application/octet-stream");
-        res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
-        // Uploaded .html/.svg would otherwise run script on the app's origin.
-        res.setHeader("Content-Security-Policy", "sandbox");
-        res.setHeader("X-Content-Type-Options", "nosniff");
-        pipeline(fs.createReadStream(target), res, () => {});
+        this.sendMediaFile(req, url, target, res, {
+          cacheControl: "public, max-age=31536000, immutable",
+          inlineFilename: false,
+          fail: (e) => {
+            const code = (e as NodeJS.ErrnoException).code;
+            const status =
+              e instanceof NotRegularFile || code === "ENOENT" || code === "ENOTDIR"
+                ? 404
+                : code === "EACCES" || code === "EPERM"
+                  ? 403
+                  : 500;
+            res.statusCode = status;
+            res.end(status === 404 ? "Not found" : "Error");
+          },
+        });
         return;
       }
 
@@ -193,18 +219,23 @@ export class HttpHandler {
   // against the workspace directory.
   // With a project instead of a workspace, the path is one its board wrote,
   // and only its notes and repository are read.
-  private handleFile(url: URL, raw: boolean, res: http.ServerResponse): void {
+  private handleFile(
+    req: http.IncomingMessage,
+    url: URL,
+    raw: boolean,
+    res: http.ServerResponse,
+  ): void {
     const input = url.searchParams.get("path") ?? "";
     const project = url.searchParams.get("project");
     if (project === null) {
       const found = this.workspacePath(url.searchParams.get("ws") ?? "", input);
-      return this.sendFile(found.abs, raw, res, undefined, found.ref);
+      return this.sendFile(req, url, found.abs, raw, res, undefined, found.ref);
     }
     this.projectPath(project, input).then(
       (found) =>
         "status" in found
           ? json(res, found.status, { error: found.error })
-          : this.sendFile(found.abs, raw, res, found.candidates, found.ref),
+          : this.sendFile(req, url, found.abs, raw, res, found.candidates, found.ref),
       (e: unknown) => json(res, 500, { error: e instanceof Error ? e.message : String(e) }),
     );
   }
@@ -229,6 +260,8 @@ export class HttpHandler {
   // For a project's board: `ref`, the path as it writes it (the one found
   // for a shorthand), and `candidates`, what a path not there may mean.
   private sendFile(
+    req: http.IncomingMessage,
+    url: URL,
     abs: string,
     raw: boolean,
     res: http.ServerResponse,
@@ -254,7 +287,11 @@ export class HttpHandler {
       );
     };
     if (raw) {
-      this.sendRaw(abs, res, fail);
+      this.sendMediaFile(req, url, abs, res, {
+        cacheControl: "private, no-cache",
+        inlineFilename: true,
+        fail,
+      });
       return;
     }
     readFileView(abs).then((view) => {
@@ -367,28 +404,150 @@ export class HttpHandler {
     );
   }
 
-  // Headers go out only once the file is open, so an unreadable file is
-  // still an error response; a cancelled download closes the file.
-  private sendRaw(abs: string, res: http.ServerResponse, fail: (e: unknown) => void): void {
-    fs.promises.stat(abs).then((stat) => {
-      if (!stat.isFile()) return fail(new NotRegularFile());
-      const stream = fs.createReadStream(abs);
-      stream.once("error", (e) => {
-        if (!res.headersSent) fail(e);
-      });
-      stream.once("open", () => {
+  // Serves a raw workspace/project file or upload with HTTP Range (206/416),
+  // conditional caching (ETag/304), HEAD support, and optional lightweight WebP
+  // previews (?w=<px>) / video posters (?poster=1).
+  private sendMediaFile(
+    req: http.IncomingMessage,
+    url: URL,
+    abs: string,
+    res: http.ServerResponse,
+    opts: { cacheControl: string; inlineFilename: boolean; fail: (e: unknown) => void },
+  ): void {
+    const headOnly = req.method === "HEAD";
+    const ifNoneMatch = req.headers["if-none-match"];
+    const poster = url.searchParams.get("poster") === "1";
+    const previewWidth = poster ? null : parsePreviewWidth(url.searchParams.get("w"));
+
+    void (async () => {
+      try {
+        const stat = await fs.promises.stat(abs);
+        if (!stat.isFile()) return opts.fail(new NotRegularFile());
+        // Verify readability before honoring ETag 304 or running ffmpeg so a
+        // chmod 000 file still returns 403.
+        await fs.promises.access(abs, fs.constants.R_OK);
+
+        if (poster) {
+          const etag = makeEtag(stat, "poster");
+          if (etagMatches(ifNoneMatch, etag)) {
+            res.statusCode = 304;
+            res.setHeader("ETag", etag);
+            res.setHeader("Cache-Control", opts.cacheControl);
+            res.end();
+            return;
+          }
+          const buf = await this.mediaCache.videoPoster(abs, stat);
+          if (res.destroyed || res.writableEnded) return;
+          if (!buf) {
+            res.statusCode = 404;
+            res.end();
+            return;
+          }
+          res.statusCode = 200;
+          res.setHeader("Content-Type", "image/webp");
+          res.setHeader("Content-Length", buf.length);
+          res.setHeader("ETag", etag);
+          res.setHeader("Last-Modified", stat.mtime.toUTCString());
+          res.setHeader("Cache-Control", opts.cacheControl);
+          res.setHeader("Content-Security-Policy", "sandbox");
+          res.setHeader("X-Content-Type-Options", "nosniff");
+          res.end(headOnly ? undefined : buf);
+          return;
+        }
+
+        if (previewWidth !== null) {
+          const variantEtag = makeEtag(stat, `w${previewWidth}`);
+          if (!req.headers.range && etagMatches(ifNoneMatch, variantEtag)) {
+            res.statusCode = 304;
+            res.setHeader("ETag", variantEtag);
+            res.setHeader("Cache-Control", opts.cacheControl);
+            res.end();
+            return;
+          }
+          const buf = await this.mediaCache.imagePreview(abs, stat, previewWidth);
+          if (res.destroyed || res.writableEnded) return;
+          if (buf) {
+            res.statusCode = 200;
+            res.setHeader("Content-Type", "image/webp");
+            res.setHeader("Content-Length", buf.length);
+            res.setHeader("ETag", variantEtag);
+            res.setHeader("Last-Modified", stat.mtime.toUTCString());
+            res.setHeader("Cache-Control", opts.cacheControl);
+            res.setHeader("X-Image-Preview", "webp");
+            res.setHeader("Content-Security-Policy", "sandbox");
+            res.setHeader("X-Content-Type-Options", "nosniff");
+            res.end(headOnly ? undefined : buf);
+            return;
+          }
+        }
+
+        const etag = makeEtag(stat);
+        const lastModified = stat.mtime.toUTCString();
+        if (!req.headers.range && etagMatches(ifNoneMatch, etag)) {
+          res.statusCode = 304;
+          res.setHeader("ETag", etag);
+          res.setHeader("Last-Modified", lastModified);
+          res.setHeader("Cache-Control", opts.cacheControl);
+          res.setHeader("Accept-Ranges", "bytes");
+          res.end();
+          return;
+        }
+
+        const range = parseRange(req.headers.range, stat.size);
+        if (range === "unsatisfiable") {
+          res.statusCode = 416;
+          res.setHeader("Content-Range", `bytes */${stat.size}`);
+          res.setHeader("Accept-Ranges", "bytes");
+          res.end();
+          return;
+        }
+
         const ext = path.extname(abs).toLowerCase();
-        res.setHeader("Content-Type", MIME[ext] ?? "application/octet-stream");
-        // A previewed .html/.svg must not run script on the app's origin; a
-        // sandboxed PDF would not render at all.
-        if (ext !== ".pdf") res.setHeader("Content-Security-Policy", "sandbox");
-        res.setHeader("X-Content-Type-Options", "nosniff");
-        res.setHeader("Cache-Control", "no-store");
-        const name = encodeURIComponent(path.basename(abs));
-        res.setHeader("Content-Disposition", `inline; filename*=UTF-8''${name}`);
-        pipeline(stream, res, () => {});
-      });
-    }, fail);
+        const setCommonHeaders = () => {
+          res.setHeader("Content-Type", MIME[ext] ?? "application/octet-stream");
+          // A previewed .html/.svg must not run script on the app's origin; a
+          // sandboxed PDF would not render at all.
+          if (ext !== ".pdf") res.setHeader("Content-Security-Policy", "sandbox");
+          res.setHeader("X-Content-Type-Options", "nosniff");
+          res.setHeader("Cache-Control", opts.cacheControl);
+          res.setHeader("Accept-Ranges", "bytes");
+          res.setHeader("ETag", etag);
+          res.setHeader("Last-Modified", lastModified);
+          if (opts.inlineFilename) {
+            const name = encodeURIComponent(path.basename(abs));
+            res.setHeader("Content-Disposition", `inline; filename*=UTF-8''${name}`);
+          }
+          if (range) {
+            res.statusCode = 206;
+            res.setHeader("Content-Range", `bytes ${range.start}-${range.end}/${stat.size}`);
+            res.setHeader("Content-Length", range.end - range.start + 1);
+          } else {
+            res.statusCode = 200;
+            res.setHeader("Content-Length", stat.size);
+          }
+        };
+
+        if (headOnly) {
+          setCommonHeaders();
+          res.end();
+          return;
+        }
+
+        const stream =
+          stat.size === 0
+            ? fs.createReadStream(abs)
+            : fs.createReadStream(abs, range ? { start: range.start, end: range.end } : undefined);
+        stream.once("error", (e) => {
+          if (!res.headersSent) opts.fail(e);
+        });
+        stream.once("open", () => {
+          setCommonHeaders();
+          pipeline(stream, res, () => {});
+        });
+      } catch (e) {
+        if (!res.headersSent) opts.fail(e);
+      }
+    })();
   }
 
   private handleUpload(req: http.IncomingMessage, res: http.ServerResponse): void {

@@ -8,7 +8,20 @@ import * as path from "path";
 
 export const TEXT_LIMIT = 1024 * 1024;
 const DIR_LIMIT = 2000;
-const IMAGE_EXTS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp", ".ico"]);
+const IMAGE_EXTS = new Set([
+  ".png",
+  ".jpg",
+  ".jpeg",
+  ".gif",
+  ".webp",
+  ".avif",
+  ".apng",
+  ".svg",
+  ".bmp",
+  ".ico",
+]);
+const VIDEO_EXTS = new Set([".mp4", ".webm", ".mov", ".m4v", ".ogv", ".mkv"]);
+const AUDIO_EXTS = new Set([".mp3", ".wav", ".m4a", ".ogg", ".opus", ".flac", ".aac"]);
 
 export interface DirEntry {
   name: string;
@@ -19,7 +32,7 @@ export interface DirEntry {
 export type FileView =
   | { kind: "dir"; path: string; entries: DirEntry[]; truncated: boolean }
   | { kind: "text"; path: string; size: number; content: string; truncated: boolean }
-  | { kind: "image" | "binary"; path: string; size: number };
+  | { kind: "image" | "video" | "audio" | "binary"; path: string; size: number };
 
 // "~/x" is under home, a relative path under the workspace directory.
 export function resolveFilePath(cwd: string, input: string): string {
@@ -69,9 +82,10 @@ export async function readFileView(abs: string): Promise<FileView> {
     };
   }
   if (!stat.isFile()) throw new NotRegularFile();
-  if (IMAGE_EXTS.has(path.extname(abs).toLowerCase())) {
-    return { kind: "image", path: abs, size: stat.size };
-  }
+  const ext = path.extname(abs).toLowerCase();
+  if (IMAGE_EXTS.has(ext)) return { kind: "image", path: abs, size: stat.size };
+  if (VIDEO_EXTS.has(ext)) return { kind: "video", path: abs, size: stat.size };
+  if (AUDIO_EXTS.has(ext)) return { kind: "audio", path: abs, size: stat.size };
   const file = await fs.promises.open(abs, "r");
   try {
     const buf = Buffer.alloc(Math.min(stat.size, TEXT_LIMIT));
