@@ -1021,6 +1021,48 @@ describe("ProjectManager", () => {
     }
   });
 
+  it("rolls back a project if watching the first objective board fails", () => {
+    const { create, workspaces, manager } = setup();
+    const close = vi.spyOn(IssueStore.prototype, "close");
+    const watch = vi.spyOn(ObjectiveStore.prototype, "watch").mockImplementationOnce(() => {
+      throw new Error("watch failed");
+    });
+    try {
+      expect(() => create("a")).toThrow("watch failed");
+      expect(manager.list()).toEqual([]);
+      expect(workspaces.size).toBe(0);
+      expect(close).toHaveBeenCalledTimes(1);
+    } finally {
+      watch.mockRestore();
+      close.mockRestore();
+    }
+  });
+
+  it("keeps the assigned worker after a committed objective update fails to broadcast", async () => {
+    const { create, call, host, workers, objectives } = setup();
+    const { lead } = create("a");
+    await withTask(call, lead);
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      host.broadcast = () => {
+        throw new Error("client disconnected");
+      };
+      await call(lead, "start_session", {
+        title: "w",
+        cwd: "wt",
+        task: "start",
+        objective_id: "core/modules",
+        task_id: "t1",
+      });
+      const [worker] = workers();
+      expect(worker.lastDelivered()[0].input.content).toBe("start");
+      expect(objectives()[0].tasks[0]).toMatchObject({ state: "doing", session: worker.id });
+      expect(log).toHaveBeenCalled();
+    } finally {
+      log.mockRestore();
+    }
+  });
+
   it("removes a new worker when its objective cannot be saved", async () => {
     const { create, call, workers, objectives } = setup();
     const { lead } = create("a");
@@ -1369,6 +1411,27 @@ describe("rate-limit retries", () => {
     h.endTurn(w);
     return { ...h, lead, w, agentId, s };
   };
+  it("loads active workers before deleting the lead and clearing retries", async () => {
+    const { w, manager, agentId, store, host, lead, workspaces } = await limited();
+    const id = w.projectLink!.projectId;
+    store(w, w.getMessages());
+    vi.spyOn(host, "loadWorkspace").mockReturnValueOnce(false);
+    expect(() => manager.delete(id)).toThrow("cannot be loaded");
+    expect(manager.get(id)).toBeDefined();
+    expect(w.projectLink?.projectId).toBe(id);
+    expect(workspaces.get(lead.id)).toBe(lead);
+    manager.delete(id);
+    expect(w.messagesLoaded).toBe(true);
+    expect(w.retryLast(agentId)).toBe(false);
+  });
+
+  it("loads a worker's history before switching off reporting and clearing retries", async () => {
+    const { w, manager, agentId, store } = await limited();
+    store(w, w.getMessages());
+    manager.setReporting(w.id, false);
+    expect(w.retryLast(agentId)).toBe(false);
+  });
+
   it("cannot retry the deleted lead's task after detaching or restarting", async () => {
     const { manager, w, agentId, restart } = await limited();
     expect(w.agents.get(agentId)!.retryPending).toBe(true);

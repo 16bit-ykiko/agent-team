@@ -121,9 +121,11 @@ export class BoardRegistry {
   changed(id: string): void {
     const project = this.store.get(id);
     if (!project) return;
-    this.host.broadcast({
-      type: "project_updated",
-      project: { ...project, objectives: this.board(id).list() },
-    });
+    const objectives = this.board(id).list();
+    try {
+      this.host.broadcast({ type: "project_updated", project: { ...project, objectives } });
+    } catch (e) {
+      console.error(`[projects] ${id}: update not broadcast`, e);
+    }
   }
 }

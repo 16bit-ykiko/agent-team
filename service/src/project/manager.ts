@@ -156,6 +156,7 @@ export class ProjectManager {
       const preset = AGENT_PRESETS[0];
       const effort = model === defaults.model ? defaults.effort : undefined;
       this.host.addAgent(lead, "Lead", model, preset.avatar, preset.color, effort);
+      this.registry.changed(project.id);
     } catch (e) {
       try {
         if (lead) this.host.removeWorkspace(lead.id);
@@ -164,7 +165,6 @@ export class ProjectManager {
       }
       throw e;
     }
-    this.registry.changed(project.id);
     return project;
   }
 
@@ -279,7 +279,11 @@ export class ProjectManager {
   // Its worker sessions stay, as plain workspaces.
   delete(id: string): void {
     this.require(id);
-    for (const w of this.sessions.members(id)) {
+    const members = this.sessions.members(id);
+    for (const w of members) {
+      if (w.projectLink?.role === "worker") this.requireWorkerHistory(w);
+    }
+    for (const w of members) {
       if (w.projectLink?.role === "lead") {
         this.host.removeWorkspace(w.id);
         continue;
@@ -294,6 +298,12 @@ export class ProjectManager {
     }
     this.removeProject(id);
     this.host.broadcast({ type: "project_deleted", projectId: id });
+  }
+
+  private requireWorkerHistory(w: Workspace): void {
+    if (!w.isArchived && !w.messagesLoaded && !this.host.loadWorkspace(w)) {
+      throw new Error(`"${w.name}" cannot be loaded`);
+    }
   }
 
   private removeProject(id: string): void {
@@ -360,6 +370,7 @@ export class ProjectManager {
     if (!w || link?.role !== "worker")
       throw new Error("Only a project's sessions report to its lead");
     if (!reports === (link.unreported === true)) return;
+    if (!reports) this.requireWorkerHistory(w);
     const { unreported: _, ...rest } = link;
     w.projectLink = reports ? rest : { ...rest, unreported: true };
     // What a running turn already took stays: the switch stops nothing.
