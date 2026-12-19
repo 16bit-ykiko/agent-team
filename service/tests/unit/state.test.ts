@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach, vi } from "vitest";
 import { DatabaseSync } from "node:sqlite";
 import * as fs from "fs";
 import * as os from "os";
@@ -73,6 +73,84 @@ function wsWithRaw(): WorkspaceState {
 }
 
 describe("loading", () => {
+  it("treats a missing index or metadata as absent", () => {
+    const base = tmpBase();
+    expect(loadAll(base)).toEqual([]);
+    saveIndex(base, ["gone"]);
+    expect(loadAll(base)).toEqual([]);
+    saveIndex(base, []);
+    expect(
+      JSON.parse(fs.readFileSync(path.join(base, ".agent-team/cache/index.json"), "utf8")),
+    ).toEqual({ workspaceIds: [] });
+  });
+
+  it.each(["{", "null", "{}", '{"workspaceIds":[1]}'])(
+    "refuses to load or replace a damaged index (%s)",
+    (data) => {
+      const base = tmpBase();
+      const index = path.join(base, ".agent-team/cache/index.json");
+      saveIndex(base, ["ws-1"]);
+      fs.writeFileSync(index, data);
+      const log = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        expect(() => loadAll(base)).toThrow(index);
+        expect(() => saveIndex(base, [])).toThrow(index);
+        expect(log).toHaveBeenCalled();
+        expect(fs.readFileSync(index, "utf8")).toBe(data);
+      } finally {
+        log.mockRestore();
+      }
+    },
+  );
+
+  it("refuses to replace an unreadable index", () => {
+    const base = tmpBase();
+    const index = path.join(base, ".agent-team/cache/index.json");
+    fs.mkdirSync(index, { recursive: true });
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(() => loadAll(base)).toThrow(index);
+      expect(() => saveIndex(base, [])).toThrow(index);
+      expect(fs.statSync(index).isDirectory()).toBe(true);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it.each(["{", "null", "{}", '{"id":"wrong","agents":[]}', "directory"])(
+    "keeps unreadable metadata (%s) indexed until repaired",
+    (data) => {
+      const base = tmpBase();
+      const file = path.join(base, ".agent-team/cache/workspaces/ws-1.json");
+      saveWorkspace(base, wsWithRaw());
+      saveWorkspace(base, { ...wsWithRaw(), id: "ok" });
+      saveIndex(base, ["ok", "ws-1"]);
+      const original = fs.readFileSync(file);
+      if (data === "directory") {
+        fs.unlinkSync(file);
+        fs.mkdirSync(file);
+      } else fs.writeFileSync(file, data);
+      const log = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        expect(loadAll(base).map((w) => w.id)).toEqual(["ok"]);
+        expect(log).toHaveBeenCalledWith(expect.stringContaining(file), expect.anything());
+        saveIndex(base, ["ok"]);
+        saveIndex(base, ["ok"]);
+        if (data === "directory") fs.rmdirSync(file);
+        else expect(fs.readFileSync(file, "utf8")).toBe(data);
+        fs.writeFileSync(file, original);
+        expect(loadAll(base).find((w) => w.id === "ws-1")?.messages).toHaveLength(1);
+        deleteWorkspaceState(base, "ws-1");
+        saveIndex(base, ["ok"]);
+        expect(
+          JSON.parse(fs.readFileSync(path.join(base, ".agent-team/cache/index.json"), "utf8")),
+        ).toEqual({ workspaceIds: ["ok"] });
+      } finally {
+        log.mockRestore();
+      }
+    },
+  );
+
   it("refuses a workspace file that still holds its messages, and leaves it as it is", () => {
     const base = tmpBase();
     const dir = path.join(base, ".agent-team", "cache", "workspaces");

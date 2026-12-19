@@ -157,6 +157,44 @@ describe("session cookies", () => {
 });
 
 describe("static files", () => {
+  it("honors gzip quality and specific exclusions over the wildcard", async () => {
+    const cookie = await login();
+    for (const encoding of [
+      "gzip;q=0",
+      "gzip;q=0.01, identity;q=1",
+      "identity;q=1,*;q=0.1",
+      "br, *;q=1, gzip; q=0.000",
+      "gzip;q=bogus",
+      "x-gzip-other",
+      "*;q=0",
+    ]) {
+      const res = await request("/", { headers: { Cookie: cookie, "Accept-Encoding": encoding } });
+      expect(res.headers["content-encoding"], encoding).toBeUndefined();
+      expect(res.headers.vary).toBe("Accept-Encoding");
+      expect(res.body.toString()).toBe("<html>app</html>");
+    }
+    for (const encoding of ["GZip;Q=0.25", "*;q=1"]) {
+      const res = await request("/", { headers: { Cookie: cookie, "Accept-Encoding": encoding } });
+      expect(res.headers["content-encoding"]).toBe("gzip");
+    }
+  });
+
+  it("shares one read across concurrent gzip requests and retries failures", async () => {
+    const headers = { Cookie: await login(), "Accept-Encoding": "gzip" };
+    fs.writeFileSync(path.join(web, "bundle.js"), "hello");
+    const read = vi.spyOn(fs.promises, "readFile").mockRejectedValueOnce(new Error("read failed"));
+    try {
+      expect((await request("/bundle.js", { headers })).status).toBe(500);
+      const results = await Promise.all(
+        Array.from({ length: 4 }, () => request("/bundle.js", { headers })),
+      );
+      for (const r of results) expect(zlib.gunzipSync(r.body).toString()).toBe("hello");
+      expect(read).toHaveBeenCalledTimes(2);
+    } finally {
+      read.mockRestore();
+    }
+  });
+
   it("gzip text assets for clients that accept it, and re-compress after a rebuild", async () => {
     const cookie = await login();
     const file = path.join(web, "assets", "app.js");
@@ -200,6 +238,12 @@ describe("static files", () => {
     }
   });
 
+  it("keeps the plain error response for a malformed path", async () => {
+    const res = await request("/%");
+    expect(res.status).toBe(500);
+    expect(res.body.toString()).toBe("URIError: URI malformed");
+  });
+
   it("identify the build by index.html", () => {
     expect(handler.buildId()).toBe(
       crypto.createHash("sha1").update("<html>app</html>").digest("hex").slice(0, 12),
@@ -208,6 +252,69 @@ describe("static files", () => {
 });
 
 describe("uploads and snapshots", () => {
+  it.each(["/upload", "/debug/snapshot"])("returns JSON when %s cannot write", async (url) => {
+    const cookie = await login();
+    const dir = url === "/upload" ? uploads : path.join(base, ".agent-team");
+    const existed = fs.existsSync(dir);
+    if (existed) fs.renameSync(dir, dir + ".saved");
+    fs.writeFileSync(dir, "blocked");
+    try {
+      const res = await request(url, { method: "POST", headers: { Cookie: cookie }, body: "x" });
+      expect(res.status).toBe(500);
+      expect((JSON.parse(res.body.toString()) as { error: unknown }).error).toEqual(
+        expect.any(String),
+      );
+      expect((await request("/", { headers: { Cookie: cookie } })).status).toBe(200);
+    } finally {
+      fs.unlinkSync(dir);
+      if (existed) fs.renameSync(dir + ".saved", dir);
+    }
+  });
+
+  it("streams a partial upload without serving it and removes it on abort", async () => {
+    const headers = { Cookie: await login() };
+    const before = fs.readdirSync(uploads);
+    const req = http.request({ host: "127.0.0.1", port, path: "/upload", method: "POST", headers });
+    req.on("error", () => {});
+    try {
+      req.write("partial");
+      await vi.waitFor(() => {
+        const tmp = fs.readdirSync(uploads).find((f) => !before.includes(f))!;
+        expect(fs.readFileSync(path.join(uploads, tmp), "utf8")).toBe("partial");
+      });
+      const tmp = fs.readdirSync(uploads).find((f) => !before.includes(f))!;
+      expect((await request("/uploads/" + tmp, { headers })).status).toBe(404);
+    } finally {
+      req.destroy();
+    }
+    await vi.waitFor(() => expect(fs.readdirSync(uploads)).toEqual(before));
+  });
+
+  it("rejects a chunked upload past 50 MiB without leaving a file", async () => {
+    const before = fs.readdirSync(uploads);
+    const res = await request("/upload", {
+      method: "POST",
+      headers: { Cookie: await login(), "Transfer-Encoding": "chunked" },
+      body: Buffer.alloc(50 * 1024 * 1024 + 1),
+    });
+    expect(res.status).toBe(413);
+    expect(fs.readdirSync(uploads)).toEqual(before);
+  });
+
+  it("cleans up an upload when the final rename fails", async () => {
+    const before = fs.readdirSync(uploads);
+    const res = await request("/upload", {
+      method: "POST",
+      headers: { Cookie: await login(), "x-filename": "a." + "b".repeat(256) },
+      body: "content",
+    });
+    expect(res.status).toBe(500);
+    expect((JSON.parse(res.body.toString()) as { error: unknown }).error).toEqual(
+      expect.any(String),
+    );
+    expect(fs.readdirSync(uploads)).toEqual(before);
+  });
+
   it("store an upload under a fresh name inside uploads/ and serve it back", async () => {
     const cookie = await login();
     const noName = await request("/upload", {
@@ -234,6 +341,26 @@ describe("uploads and snapshots", () => {
     expect(back.headers["content-security-policy"]).toBe("sandbox");
     expect((await request("/uploads/none.png", { headers: { Cookie: cookie } })).status).toBe(404);
     expect((await request(`/${a.url}`)).status).toBe(302);
+  });
+
+  it("keeps snapshots started in the same millisecond separate", async () => {
+    const headers = { Cookie: await login() };
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const paths = await Promise.all(
+        ["first", "second"].map(async (body) => {
+          const res = await request("/debug/snapshot", { method: "POST", headers, body });
+          expect(res.status).toBe(200);
+          return (JSON.parse(res.body.toString()) as { path: string }).path;
+        }),
+      );
+      expect(paths.map((rel) => fs.readFileSync(path.join(base, rel), "utf8"))).toEqual([
+        "first",
+        "second",
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("write a layout snapshot under .agent-team/debug", async () => {
