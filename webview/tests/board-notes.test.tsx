@@ -3,7 +3,7 @@
 // the panel is open in VS Code's own browser), and a note's own links
 // resolve against it.
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, fireEvent, screen, within, waitFor } from "@testing-library/react";
+import { act, render, fireEvent, screen, within, waitFor } from "@testing-library/react";
 import { BoardPage } from "../src/project/BoardPage";
 import { InlineMd, MdBlock, ProsePathContext, prosePaths } from "../src/chat/markdown";
 import { FileOpenContext } from "../src/chat/fileRef";
@@ -178,7 +178,7 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-function board(ua?: string, issues?: IssueModules) {
+function board(ua?: string, issues?: IssueModules, reactStrictMode = false) {
   if (ua) vi.stubGlobal("navigator", { ...navigator, userAgent: ua });
   const props = {
     onClose: vi.fn(),
@@ -187,7 +187,9 @@ function board(ua?: string, issues?: IssueModules) {
     onRename: vi.fn(),
     onDelete: vi.fn(),
   };
-  return render(<BoardPage project={project} issues={issues} sessions={new Map()} {...props} />);
+  return render(<BoardPage project={project} issues={issues} sessions={new Map()} {...props} />, {
+    reactStrictMode,
+  });
 }
 const objective = (container: HTMLElement) => {
   fireEvent.click(container.querySelector('[data-objective="release/docs"]')!);
@@ -484,11 +486,10 @@ describe("the notes view", () => {
     fireEvent.click(within(detail).getByText("notes/release/docs-truth.md"));
     fireEvent.click(within(detail).getByText("src/server/a.cpp:12"));
     await waitFor(() => expect(gates).toHaveLength(2));
-    gates[1]();
+    await act(async () => gates[1]());
     const shown = await preview();
     expect(shown.getAttribute("aria-label")).toBe("a.cpp");
-    gates[0]();
-    await new Promise((r) => setTimeout(r, 20));
+    await act(async () => gates[0]());
     expect((await preview()).getAttribute("aria-label")).toBe("a.cpp");
   });
 
@@ -547,8 +548,7 @@ describe("the notes view", () => {
     fireEvent.click(within(objective(container)).getByText("src/server/a.cpp:12"));
     await waitFor(() => expect(gates).toHaveLength(1));
     fireEvent.keyDown(document.body, { key: "Escape" });
-    gates[0]();
-    await new Promise((r) => setTimeout(r, 20));
+    await act(async () => gates[0]());
     expect(container.querySelector(".bn-preview")).toBeNull();
     expect(screen.getByRole("button", { name: "Objectives" }).getAttribute("aria-pressed")).toBe(
       "true",
@@ -593,3 +593,25 @@ describe("the notes view", () => {
     }
   });
 });
+
+it.each(["success", "failure"])(
+  "ignores a stale folder %s after StrictMode repeats the request",
+  async (outcome) => {
+    const requests: Array<(response: Response) => void> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => new Promise<Response>((resolve) => requests.push(resolve))),
+    );
+    board(undefined, undefined, true);
+    fireEvent.click(screen.getByRole("button", { name: "Notes" }));
+    expect(requests).toHaveLength(2);
+    const listing = (name: string) =>
+      Response.json({ kind: "dir", entries: [{ name, dir: false, size: 1 }] });
+    await act(async () => requests[1](listing("recent.md")));
+    expect(screen.getByRole("treeitem", { name: /recent.md/ })).toBeTruthy();
+    await act(async () =>
+      requests[0](outcome === "success" ? listing("old.md") : Response.error()),
+    );
+    expect(screen.getByRole("treeitem", { name: /recent.md/ })).toBeTruthy();
+  },
+);

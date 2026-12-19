@@ -1,4 +1,12 @@
-import { useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { MdBlock, ProsePathContext } from "../chat/markdown";
 import { FileOpenContext, parseFileRef, type FileRef } from "../chat/fileRef";
 import { AudioPlayer, ImagePreview, VideoPlayer } from "../media/MediaView";
@@ -120,12 +128,20 @@ function NotesTree({
   const [listings, setListings] = useState<Map<string, Listing>>(new Map());
   const [open, setOpen] = useState<Set<string>>(new Set(["notes"]));
 
+  const requests = useRef(new Map<string, symbol>());
+  useEffect(() => {
+    const active = requests.current;
+    return () => active.clear();
+  }, [project]);
   const load = useCallback(
     (dir: string) => {
+      const token = Symbol();
+      requests.current.set(dir, token);
       setListings((m) => (m.has(dir) ? m : new Map(m).set(dir, null)));
       fetch(fileUrl(project, dir))
         .then(async (res) => {
           const body = (await res.json()) as FileView & { error?: string };
+          if (requests.current.get(dir) !== token) return;
           const listing: Listing =
             res.ok && body.kind === "dir"
               ? { entries: body.entries }
@@ -137,14 +153,15 @@ function NotesTree({
             setOpen((o) => new Set([...o, ...subs.map((e) => `notes/${e.name}`)]));
           }
         })
-        .catch((e: unknown) =>
+        .catch((e: unknown) => {
+          if (requests.current.get(dir) !== token) return;
           setListings((m) =>
             new Map(m).set(dir, {
               error: e instanceof Error ? e.message : String(e),
               missing: false,
             }),
-          ),
-        );
+          );
+        });
     },
     [project],
   );
