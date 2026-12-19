@@ -54,7 +54,7 @@ export interface CursorConfig {
 }
 
 export const DEFAULT_GEMINI_BASE_URL = "https://generativelanguage.googleapis.com";
-export const DEFAULT_VOICE_GEMINI_MODEL = "gemini-2.5-flash";
+export const DEFAULT_VOICE_GEMINI_MODEL = "gemini-3.8-flash";
 export const DEFAULT_VOICE_OPENAI_BASE_URL = "https://api.openai.com/v1";
 export const DEFAULT_VOICE_OPENAI_MODEL = "whisper-1";
 

@@ -166,7 +166,7 @@ describe("transcribeAudio upstream providers and proxy", () => {
     try {
       const cfg: VoiceConfig = {
         provider: "gemini",
-        model: "gemini-2.5-flash",
+        model: "gemini-3.8-flash",
         api_key: "AIza-SUPER-SECRET",
         base_url: upstream.url,
         language: "zh",
@@ -187,22 +187,67 @@ describe("transcribeAudio upstream providers and proxy", () => {
       );
       expect(out).toEqual({ text: "帮我检查一下 Mermaid 和 clice session。" });
       expect(seen).toHaveLength(1);
-      expect(seen[0].url).toBe("/v1beta/models/gemini-2.5-flash:generateContent");
+      expect(seen[0].url).toBe("/v1beta/models/gemini-3.8-flash:generateContent");
       expect(seen[0].url).not.toContain("AIza-SUPER-SECRET");
       expect(seen[0].headers["x-goog-api-key"]).toBe("AIza-SUPER-SECRET");
       const reqJson = JSON.parse(seen[0].body.toString("utf-8")) as {
+        systemInstruction?: { parts: Array<{ text: string }> };
         contents: Array<{
           parts: Array<{ inlineData?: { mimeType: string; data: string }; text?: string }>;
         }>;
-        generationConfig: { temperature: number; thinkingConfig?: { thinkingBudget: number } };
+        generationConfig: {
+          temperature: number;
+          thinkingConfig?: { thinkingBudget?: number; thinkingLevel?: string };
+        };
       };
+      expect(reqJson.systemInstruction?.parts[0]?.text).toContain("transcription engine");
       expect(reqJson.contents[0].parts[0].inlineData).toEqual({
         mimeType: "audio/webm",
         data: audio.toString("base64"),
       });
       expect(reqJson.contents[0].parts[1].text).toContain("Project: clice");
       expect(reqJson.contents[0].parts[1].text).toContain("Primary language hint: zh");
-      expect(reqJson.generationConfig.thinkingConfig).toEqual({ thinkingBudget: 0 });
+      expect(reqJson.generationConfig.thinkingConfig).toEqual({ thinkingLevel: "low" });
+
+      // Dedicated transcribe models reject systemInstruction and thinkingConfig.
+      await transcribeAudio(
+        audio,
+        "audio/webm",
+        { ...cfg, model: "gemini-3.5-transcribe" },
+        undefined,
+        { env: {} },
+      );
+      const transcribeJson = JSON.parse(seen[1].body.toString("utf-8")) as {
+        systemInstruction?: unknown;
+        contents: Array<{ parts: Array<{ text?: string }> }>;
+        generationConfig: { thinkingConfig?: unknown };
+      };
+      expect(transcribeJson.systemInstruction).toBeUndefined();
+      expect(transcribeJson.generationConfig.thinkingConfig).toBeUndefined();
+      expect(transcribeJson.contents[0].parts[1].text).toContain("transcription engine");
+
+      // Gemini 3.5 Flash / 4 Helium use minimal thinking; 2.5 Flash keeps thinkingBudget: 0.
+      await transcribeAudio(audio, "audio/webm", { ...cfg, model: "gemini-4-helium" }, undefined, {
+        env: {},
+      });
+      expect(
+        (
+          JSON.parse(seen[2].body.toString("utf-8")) as {
+            generationConfig: { thinkingConfig?: unknown };
+          }
+        ).generationConfig.thinkingConfig,
+      ).toEqual({ thinkingLevel: "minimal" });
+
+      await transcribeAudio(audio, "audio/webm", { ...cfg, model: "gemini-2.5-flash" }, undefined, {
+        env: {},
+      });
+      expect(
+        (
+          JSON.parse(seen[3].body.toString("utf-8")) as {
+            generationConfig: { thinkingConfig?: unknown };
+          }
+        ).generationConfig.thinkingConfig,
+      ).toEqual({ thinkingBudget: 0 });
 
       mode = "silence";
       expect(await transcribeAudio(audio, "audio/mp4", cfg, undefined, { env: {} })).toEqual({

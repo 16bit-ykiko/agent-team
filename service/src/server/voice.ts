@@ -339,6 +339,20 @@ interface GeminiResponseJson {
   error?: { message?: string };
 }
 
+// Keep STT latency and billed thinking tokens minimal across Gemini model families.
+export function geminiThinkingConfig(model: string): Record<string, unknown> | undefined {
+  const m = model.toLowerCase();
+  if (/transcribe/.test(m)) return undefined;
+  if (/^gemini-2\.5-flash\b/.test(m)) return { thinkingBudget: 0 };
+  if (/^gemini-(3\.1-flash-lite|3\.5-flash|4-helium|helium)\b/.test(m)) {
+    return { thinkingLevel: "minimal" };
+  }
+  if (/^gemini-(3(\.[0-9]+)?-flash|flash-latest|4-(hydrogen|neon|carbon))\b/.test(m)) {
+    return { thinkingLevel: "low" };
+  }
+  return undefined;
+}
+
 async function transcribeGemini(
   audio: Buffer,
   mimeType: string,
@@ -365,20 +379,26 @@ async function transcribeGemini(
   promptLines.push("Transcribe the attached audio verbatim.");
 
   const generationConfig: Record<string, unknown> = { temperature: 0 };
-  if (/^gemini-2\.5-flash\b/.test(config.model)) {
-    generationConfig.thinkingConfig = { thinkingBudget: 0 };
+  const thinkingConfig = geminiThinkingConfig(config.model);
+  if (thinkingConfig) {
+    generationConfig.thinkingConfig = thinkingConfig;
   }
+
+  // Dedicated transcribe models reject systemInstruction ("Developer instruction is not enabled").
+  const supportsSystemInstruction = !/transcribe/i.test(config.model);
+  const userText = supportsSystemInstruction
+    ? promptLines.join("\n")
+    : `${GEMINI_SYSTEM_PROMPT}\n${promptLines.join("\n")}`;
 
   const payload = Buffer.from(
     JSON.stringify({
-      systemInstruction: { parts: [{ text: GEMINI_SYSTEM_PROMPT }] },
+      ...(supportsSystemInstruction && {
+        systemInstruction: { parts: [{ text: GEMINI_SYSTEM_PROMPT }] },
+      }),
       contents: [
         {
           role: "user",
-          parts: [
-            { inlineData: { mimeType, data: audio.toString("base64") } },
-            { text: promptLines.join("\n") },
-          ],
+          parts: [{ inlineData: { mimeType, data: audio.toString("base64") } }, { text: userText }],
         },
       ],
       generationConfig,

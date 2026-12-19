@@ -64,7 +64,7 @@ type = "local"
 # [voice]
 # enabled = true
 # provider = "gemini"                  # "gemini" | "openai"
-# model = "gemini-2.5-flash"           # Gemini audio model or OpenAI/local ASR model
+# model = "gemini-3.8-flash"           # Gemini audio model or OpenAI/local ASR model
 # language = "zh"                      # optional primary language hint
 # api_key = ""                         # optional override (gemini falls back to [gemini])
 # base_url = ""                        # optional override (e.g. "http://127.0.0.1:8000/v1")

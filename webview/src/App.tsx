@@ -1498,9 +1498,10 @@ export function App() {
     onNotice: setNotice,
   });
 
+  const { phase: voicePhase, cancel: cancelVoice } = voice;
   useEffect(() => {
-    if (pickMode && voice.phase !== "idle") voice.cancel();
-  }, [pickMode, voice.phase, voice.cancel]);
+    if (pickMode && voicePhase !== "idle") cancelVoice();
+  }, [pickMode, voicePhase, cancelVoice]);
 
   useLayoutEffect(() => {
     if (voice.phase !== "idle") return;
