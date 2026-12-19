@@ -4,6 +4,7 @@ import * as os from "os";
 import type * as http from "http";
 import * as path from "path";
 import { pipeline } from "stream";
+import { promisify } from "util";
 import * as zlib from "zlib";
 import type { Auth } from "./auth";
 import type { VoiceConfig } from "../config/config";
@@ -61,6 +62,7 @@ const MIME: Record<string, string> = {
   ".aac": "audio/aac",
 };
 
+const gzip = promisify(zlib.gzip);
 const GZIP_EXTS = new Set([".js", ".css", ".html", ".json", ".svg", ".webmanifest"]);
 
 // Everything that is not the WebSocket: login, the app bundle, uploads,
@@ -68,7 +70,7 @@ const GZIP_EXTS = new Set([".js", ".css", ".html", ".json", ".svg", ".webmanifes
 export class HttpHandler {
   // Pre-compressed static assets (the JS bundle is ~600 KB raw; gzip is
   // roughly a quarter of that). Cached by path + mtime.
-  private gzipCache = new Map<string, { mtimeMs: number; data: Buffer }>();
+  private gzipCache = new Map<string, { mtimeMs: number; data: Promise<Buffer> }>();
   private cachedBuildId: string | null = null;
   private mediaCache: MediaPreviewCache;
 
@@ -93,127 +95,134 @@ export class HttpHandler {
   }
 
   handle(req: http.IncomingMessage, res: http.ServerResponse): void {
-    try {
-      const url = new URL(req.url ?? "/", "http://localhost");
-      // Normalised before the auth check: "/icons/..%2findex.html" must not
-      // count as a public icon.
-      const pathname = path.posix.normalize(decodeURIComponent(url.pathname));
+    void this.route(req, res).catch((e: unknown) => {
+      if (res.destroyed || res.writableEnded) return;
+      if (res.headersSent) return res.destroy();
+      req.resume();
+      json(res, 500, { error: e instanceof Error ? e.message : String(e) });
+    });
+  }
 
-      if (this.auth.enabled) {
-        if (pathname === "/login") {
-          this.auth.handleLogin(req, res);
-          return;
-        }
-        // Install metadata must be fetchable without a session: iOS reads the
-        // manifest and icons when adding to the home screen.
-        const publicAsset = pathname === "/manifest.webmanifest" || pathname.startsWith("/icons/");
-        if (!publicAsset && !this.auth.isAuthenticated(req)) {
-          res.statusCode = 302;
-          res.setHeader("Location", "login");
-          res.end();
-          return;
-        }
-      }
+  private async route(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    const url = new URL(req.url ?? "/", "http://localhost");
+    // Normalised before the auth check: "/icons/..%2findex.html" must not
+    // count as a public icon.
+    const pathname = path.posix.normalize(decodeURIComponent(url.pathname));
 
-      if (req.method === "POST" && pathname === "/debug/snapshot") {
-        this.handleSnapshot(req, res);
+    if (this.auth.enabled) {
+      if (pathname === "/login") {
+        this.auth.handleLogin(req, res);
         return;
       }
-
-      if (
-        (req.method === "GET" && (pathname === "/api/file" || pathname === "/api/file/raw")) ||
-        (req.method === "HEAD" && pathname === "/api/file/raw")
-      ) {
-        this.handleFile(req, url, pathname === "/api/file/raw", res);
+      // Install metadata must be fetchable without a session: iOS reads the
+      // manifest and icons when adding to the home screen.
+      const publicAsset = pathname === "/manifest.webmanifest" || pathname.startsWith("/icons/");
+      if (!publicAsset && !this.auth.isAuthenticated(req)) {
+        res.statusCode = 302;
+        res.setHeader("Location", "login");
+        res.end();
         return;
       }
+    }
 
-      if (req.method === "POST" && pathname === "/api/open") {
-        this.handleOpen(req, res);
-        return;
-      }
+    if (req.method === "POST" && pathname === "/debug/snapshot") {
+      await this.handleSnapshot(req, res);
+      return;
+    }
 
-      if (req.method === "POST" && pathname === "/api/transcribe") {
-        this.handleTranscribe(req, url, res);
-        return;
-      }
+    if (
+      (req.method === "GET" && (pathname === "/api/file" || pathname === "/api/file/raw")) ||
+      (req.method === "HEAD" && pathname === "/api/file/raw")
+    ) {
+      this.handleFile(req, url, pathname === "/api/file/raw", res);
+      return;
+    }
 
-      if (req.method === "GET" && (pathname === "/api/diff" || pathname === "/api/diff/file")) {
-        this.handleDiff(url, pathname === "/api/diff/file", res);
-        return;
-      }
+    if (req.method === "POST" && pathname === "/api/open") {
+      this.handleOpen(req, res);
+      return;
+    }
 
-      if (req.method === "POST" && pathname === "/upload") {
-        this.handleUpload(req, res);
-        return;
-      }
+    if (req.method === "POST" && pathname === "/api/transcribe") {
+      this.handleTranscribe(req, url, res);
+      return;
+    }
 
-      if ((req.method === "GET" || req.method === "HEAD") && pathname.startsWith("/uploads/")) {
-        const target = path.normalize(
-          path.join(this.uploadsDir, pathname.slice("/uploads/".length)),
-        );
-        if (!target.startsWith(this.uploadsDir + path.sep) && target !== this.uploadsDir) {
-          res.statusCode = 403;
-          res.end("Forbidden");
-          return;
-        }
-        this.sendMediaFile(req, url, target, res, {
-          cacheControl: "public, max-age=31536000, immutable",
-          inlineFilename: false,
-          fail: (e) => {
-            const code = (e as NodeJS.ErrnoException).code;
-            const status =
-              e instanceof NotRegularFile || code === "ENOENT" || code === "ENOTDIR"
-                ? 404
-                : code === "EACCES" || code === "EPERM"
-                  ? 403
-                  : 500;
-            res.statusCode = status;
-            res.end(status === 404 ? "Not found" : "Error");
-          },
-        });
-        return;
-      }
+    if (req.method === "GET" && (pathname === "/api/diff" || pathname === "/api/diff/file")) {
+      this.handleDiff(url, pathname === "/api/diff/file", res);
+      return;
+    }
 
-      let filePath = pathname;
-      if (filePath === "/") filePath = "/index.html";
-      const target = path.normalize(path.join(this.webDir, filePath));
-      if (!target.startsWith(this.webDir + path.sep) && target !== this.webDir) {
+    if (req.method === "POST" && pathname === "/upload") {
+      await this.handleUpload(req, res);
+      return;
+    }
+
+    if ((req.method === "GET" || req.method === "HEAD") && pathname.startsWith("/uploads/")) {
+      const target = path.normalize(path.join(this.uploadsDir, pathname.slice("/uploads/".length)));
+      if (!target.startsWith(this.uploadsDir + path.sep) && target !== this.uploadsDir) {
         res.statusCode = 403;
         res.end("Forbidden");
         return;
       }
-      if (!fs.existsSync(target) || !fs.statSync(target).isFile()) {
+      if (path.basename(target).startsWith(".partial-")) {
         res.statusCode = 404;
         res.end("Not found");
         return;
       }
-      const ext = path.extname(target);
-      res.setHeader("Content-Type", MIME[ext] ?? "application/octet-stream");
-      // Everything under assets/ is content-hashed by Vite (JS, CSS, fonts).
-      if (pathname.startsWith("/assets/")) {
-        res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
-      } else if (
-        pathname.startsWith("/avatars/") ||
-        pathname.startsWith("/icons/") ||
-        pathname.startsWith("/file-icons/")
-      ) {
-        // Not content-hashed, so not immutable; a day spares the home-screen
-        // app a re-download on every cold start.
-        res.setHeader("Cache-Control", "public, max-age=86400");
-      }
-      const gz = this.gzipped(target, ext, req.headers["accept-encoding"]);
-      if (gz) {
-        res.setHeader("Content-Encoding", "gzip");
-        res.setHeader("Vary", "Accept-Encoding");
-        res.end(gz);
-        return;
-      }
-      pipeline(fs.createReadStream(target), res, () => {});
-    } catch (e) {
-      res.statusCode = 500;
-      res.end(String(e));
+      this.sendMediaFile(req, url, target, res, {
+        cacheControl: "public, max-age=31536000, immutable",
+        inlineFilename: false,
+        fail: (e) => {
+          const code = (e as NodeJS.ErrnoException).code;
+          const status =
+            e instanceof NotRegularFile || code === "ENOENT" || code === "ENOTDIR"
+              ? 404
+              : code === "EACCES" || code === "EPERM"
+                ? 403
+                : 500;
+          res.statusCode = status;
+          res.end(status === 404 ? "Not found" : "Error");
+        },
+      });
+      return;
     }
+
+    let filePath = pathname;
+    if (filePath === "/") filePath = "/index.html";
+    const target = path.normalize(path.join(this.webDir, filePath));
+    if (!target.startsWith(this.webDir + path.sep) && target !== this.webDir) {
+      res.statusCode = 403;
+      res.end("Forbidden");
+      return;
+    }
+    if (!fs.existsSync(target) || !fs.statSync(target).isFile()) {
+      res.statusCode = 404;
+      res.end("Not found");
+      return;
+    }
+    const ext = path.extname(target);
+    res.setHeader("Content-Type", MIME[ext] ?? "application/octet-stream");
+    // Everything under assets/ is content-hashed by Vite (JS, CSS, fonts).
+    if (pathname.startsWith("/assets/")) {
+      res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+    } else if (
+      pathname.startsWith("/avatars/") ||
+      pathname.startsWith("/icons/") ||
+      pathname.startsWith("/file-icons/")
+    ) {
+      // Not content-hashed, so not immutable; a day spares the home-screen
+      // app a re-download on every cold start.
+      res.setHeader("Cache-Control", "public, max-age=86400");
+    }
+    if (GZIP_EXTS.has(ext)) res.setHeader("Vary", "Accept-Encoding");
+    if (GZIP_EXTS.has(ext) && acceptsGzip(req.headers["accept-encoding"])) {
+      const gz = await this.gzipped(target);
+      res.setHeader("Content-Encoding", "gzip");
+      res.end(gz);
+      return;
+    }
+    pipeline(fs.createReadStream(target), res, () => {});
   }
 
   // Identifies the served bundle; a client that reconnects and sees a
@@ -617,79 +626,93 @@ export class HttpHandler {
     });
   }
 
-  private handleUpload(req: http.IncomingMessage, res: http.ServerResponse): void {
-    const MAX_UPLOAD = 50 * 1024 * 1024;
-    const chunks: Buffer[] = [];
-    let size = 0;
-    req.on("data", (chunk: Buffer) => {
-      size += chunk.length;
-      if (size > MAX_UPLOAD) {
-        res.statusCode = 413;
-        res.end();
-        req.destroy();
-        return;
-      }
-      chunks.push(chunk);
-    });
-    req.on("end", () => {
-      const buffer = Buffer.concat(chunks);
-      const rawName = (req.headers["x-filename"] as string) || "image.jpg";
-      const ext = path.extname(rawName) || ".jpg";
-      const filename = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}${ext}`;
-      const filePath = path.join(this.uploadsDir, filename);
-      fs.writeFileSync(filePath, buffer);
-      console.log(`[upload] saved ${rawName} → ${filename} (${buffer.length} bytes)`);
-      res.setHeader("Content-Type", "application/json");
-      res.setHeader("Access-Control-Allow-Origin", "*");
-      res.end(JSON.stringify({ url: `uploads/${filename}`, name: rawName }));
-    });
+  private async handleUpload(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    const rawName = (req.headers["x-filename"] as string) || "image.jpg";
+    const ext = path.extname(rawName) || ".jpg";
+    const filename = `${Date.now()}-${crypto.randomBytes(8).toString("hex")}${ext}`;
+    const file = path.join(this.uploadsDir, filename);
+    const size = await saveBody(req, res, file, 50 * 1024 * 1024);
+    if (size === undefined) return;
+    console.log(`[upload] saved ${rawName} → ${filename} (${size} bytes)`);
+    res.setHeader("Content-Type", "application/json");
+    res.setHeader("Access-Control-Allow-Origin", "*");
+    res.end(JSON.stringify({ url: `uploads/${filename}`, name: rawName }));
   }
 
-  // Layout debug snapshots from the webview (see debugSnapshot.ts) land in
-  // .agent-team/debug/ so they can be inspected with the repo tools.
-  private handleSnapshot(req: http.IncomingMessage, res: http.ServerResponse): void {
-    const MAX = 8 * 1024 * 1024;
-    const chunks: Buffer[] = [];
-    let size = 0;
-    req.on("data", (c: Buffer) => {
-      size += c.length;
-      if (size > MAX) {
-        res.statusCode = 413;
-        res.end();
-        req.destroy();
-        return;
-      }
-      chunks.push(c);
-    });
-    req.on("end", () => {
-      const dir = path.join(this.baseDir, ".agent-team", "debug");
-      fs.mkdirSync(dir, { recursive: true });
-      const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-      const file = path.join(dir, `snapshot-${stamp}.json`);
-      fs.writeFileSync(file, Buffer.concat(chunks));
-      const rel = path.relative(this.baseDir, file);
-      console.log(`[debug] snapshot saved ${rel} (${size} bytes)`);
-      res.setHeader("Content-Type", "application/json");
-      res.end(JSON.stringify({ path: rel }));
-    });
+  private async handleSnapshot(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    const dir = path.join(this.baseDir, ".agent-team", "debug");
+    await fs.promises.mkdir(dir, { recursive: true });
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+    const file = path.join(dir, `snapshot-${stamp}.json`);
+    const size = await saveBody(req, res, file, 8 * 1024 * 1024);
+    if (size === undefined) return;
+    const rel = path.relative(this.baseDir, file);
+    console.log(`[debug] snapshot saved ${rel} (${size} bytes)`);
+    res.setHeader("Content-Type", "application/json");
+    res.end(JSON.stringify({ path: rel }));
   }
 
-  private gzipped(
-    file: string,
-    ext: string,
-    acceptEncoding: string | string[] | undefined,
-  ): Buffer | null {
-    if (!GZIP_EXTS.has(ext)) return null;
-    const accept = Array.isArray(acceptEncoding)
-      ? acceptEncoding.join(",")
-      : (acceptEncoding ?? "");
-    if (!/\bgzip\b/.test(accept)) return null;
+  private gzipped(file: string): Promise<Buffer> {
     const mtimeMs = fs.statSync(file).mtimeMs;
     const cached = this.gzipCache.get(file);
     if (cached && cached.mtimeMs === mtimeMs) return cached.data;
-    const data = zlib.gzipSync(fs.readFileSync(file), { level: 6 });
+    const data = fs.promises
+      .readFile(file)
+      .then((buf) => gzip(buf, { level: 6 }))
+      .catch((e: unknown) => {
+        if (this.gzipCache.get(file)?.data === data) this.gzipCache.delete(file);
+        throw e;
+      });
     this.gzipCache.set(file, { mtimeMs, data });
     return data;
+  }
+}
+
+function acceptsGzip(header: string | string[] | undefined): boolean {
+  const accept = Array.isArray(header) ? header.join(",") : (header ?? "");
+  let wildcard = false;
+  for (const item of accept.toLowerCase().split(",")) {
+    const [coding, ...params] = item.split(";").map((s) => s.trim());
+    const quality = /^q\s*=\s*(0(?:\.\d{0,3})?|1(?:\.0{0,3})?)$/.exec(params.join(";"));
+    const accepted = params.length === 0 || Number(quality?.[1]) > 0;
+    if (coding === "gzip") return accepted;
+    if (coding === "*") wildcard = accepted;
+  }
+  return wildcard;
+}
+
+async function saveBody(
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  file: string,
+  limit: number,
+): Promise<number | undefined> {
+  const tmp = path.join(path.dirname(file), `.partial-${crypto.randomUUID()}`);
+  const handle = await fs.promises.open(tmp, "wx", 0o600);
+  let size = 0;
+  let published = false;
+  try {
+    try {
+      for await (const chunk of req.iterator({ destroyOnReturn: false }) as AsyncIterable<Buffer>) {
+        size += chunk.length;
+        if (size > limit) break;
+        await handle.writeFile(chunk);
+      }
+    } finally {
+      await handle.close();
+    }
+    if (size <= limit && req.complete && !res.destroyed) {
+      await fs.promises.rename(tmp, file);
+      published = true;
+      return size;
+    }
+  } finally {
+    if (!published) await fs.promises.rm(tmp, { force: true });
+  }
+  if (size > limit) {
+    req.resume();
+    res.statusCode = 413;
+    res.end();
   }
 }
 
