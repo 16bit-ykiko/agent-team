@@ -40,14 +40,35 @@ function writeJson(file: string, data: unknown): void {
   fs.renameSync(tmp, file);
 }
 
-function readJson<T>(file: string): T | null {
-  if (!fs.existsSync(file)) return null;
+function readJson<T>(file: string): T | undefined {
   try {
     return JSON.parse(fs.readFileSync(file, "utf-8")) as T;
-  } catch {
-    return null;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw e;
   }
 }
+
+function readIndex(baseDir: string): string[] {
+  const file = indexPath(baseDir);
+  try {
+    const index = readJson<StateIndex>(file);
+    if (index === undefined) return [];
+    if (
+      !Array.isArray(index?.workspaceIds) ||
+      !index.workspaceIds.every((id) => typeof id === "string" && id && path.basename(id) === id)
+    ) {
+      throw new Error("Invalid workspaceIds");
+    }
+    return index.workspaceIds;
+  } catch (cause) {
+    const message = `[state] Cannot read ${file}, leaving the index untouched`;
+    console.error(message, cause);
+    throw new Error(message, { cause });
+  }
+}
+
+const unreadable = new Map<string, Set<string>>();
 
 // A workspace is <id>.json, what it is (name, folder, agents), and its
 // messages in history.db (history-db.ts), which every workspace shares.
@@ -111,21 +132,46 @@ export function deleteWorkspaceState(baseDir: string, workspaceId: string): void
   const logs = path.join(dataRoot(baseDir), LOGS_DIR, workspaceId);
   fs.rmSync(logs, { recursive: true, force: true });
   ensuredLogDirs.delete(logs);
+  unreadable.get(path.resolve(indexPath(baseDir)))?.delete(workspaceId);
 }
 
 export function saveIndex(baseDir: string, workspaceIds: string[]): void {
-  writeJson(indexPath(baseDir), { workspaceIds });
+  const file = indexPath(baseDir);
+  const retained = unreadable.get(path.resolve(file));
+  const ids = new Set(workspaceIds);
+  for (const id of readIndex(baseDir)) {
+    if (retained?.has(id)) ids.add(id);
+  }
+  writeJson(file, { workspaceIds: [...ids] });
 }
 
 export function loadAll(baseDir: string): WorkspaceState[] {
-  const index = readJson<StateIndex>(indexPath(baseDir));
-  if (!index) return [];
+  const ids = readIndex(baseDir);
+  const failed = new Set<string>();
 
   const results: WorkspaceState[] = [];
-  for (const id of index.workspaceIds) {
+  for (const id of ids) {
     const file = metaPath(baseDir, id);
-    const ws = readJson<WorkspaceState>(file);
-    if (!ws) continue;
+    let ws: WorkspaceState | undefined;
+    try {
+      ws = readJson<WorkspaceState>(file);
+      if (ws === undefined) continue;
+      if (
+        ws?.id !== id ||
+        typeof ws.cwd !== "string" ||
+        !Array.isArray(ws.agents) ||
+        ws.agents.some((a) => !a?.session?.config || typeof a.session.config !== "object")
+      ) {
+        throw new Error("Invalid workspace metadata");
+      }
+    } catch (e) {
+      failed.add(id);
+      console.error(
+        `[state] Cannot read ${file}, keeping its index entry`,
+        e instanceof SyntaxError ? "Malformed JSON" : e,
+      );
+      continue;
+    }
     // Saved before history.db: loaded as it is, the first save would drop
     // the history.
     if (ws.messages) {
@@ -144,6 +190,9 @@ export function loadAll(baseDir: string): WorkspaceState[] {
     }
     results.push(ws);
   }
+  const key = path.resolve(indexPath(baseDir));
+  if (failed.size) unreadable.set(key, failed);
+  else unreadable.delete(key);
   return results;
 }
 
@@ -192,7 +241,11 @@ function settingsPath(baseDir: string): string {
 }
 
 export function loadSettings(baseDir: string): RuntimeSettings {
-  return readJson<RuntimeSettings>(settingsPath(baseDir)) ?? {};
+  try {
+    return readJson<RuntimeSettings>(settingsPath(baseDir)) ?? {};
+  } catch {
+    return {};
+  }
 }
 
 export function saveSettings(baseDir: string, settings: RuntimeSettings): void {
