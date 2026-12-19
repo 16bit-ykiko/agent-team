@@ -1,0 +1,127 @@
+/* ==========================================================================
+   Agent Team — theme
+   One Dark palette, monospace throughout (matches VS Code's editor chrome,
+   which is where this UI usually lives).
+   ========================================================================== */
+
+:root {
+  /* Native controls follow it: a <select>'s option list is drawn by the
+     browser, light unless the page says it is dark. */
+  color-scheme: dark;
+  --bg-primary: #282c34;
+  --bg-secondary: #21252b;
+  --bg-tertiary: #1d1f23;
+  --bg-hover: rgba(255, 255, 255, 0.04);
+  --bg-active: rgba(82, 139, 255, 0.1);
+  --bg-elevated: #2c313a;
+  /* Contrast on the backgrounds above (WCAG): titles 9+, text 6+,
+     secondary 4.5+, muted 3+; the steps far enough apart to tell. */
+  --text-strong: #d7dae0;
+  --text-primary: #abb2bf;
+  --text-secondary: #959ba6;
+  --text-muted: #767d8a;
+  --border: #181a1f;
+  --border-strong: #363c47;
+  --accent: #528bff;
+  --accent-hover: #6da0ff;
+  --accent-soft: rgba(82, 139, 255, 0.14);
+  --success: #98c379;
+  --warning: #e5c07b;
+  --error: #e06c75;
+  --purple: #c678dd;
+  --radius: 8px;
+  --radius-sm: 5px;
+  /* Bundled (src/fonts): one font for Latin and Chinese, drawn to sit
+     together, the same on every device. */
+  --font-mono: "Sarasa Mono SC", "Cascadia Code", Consolas, "JetBrains Mono", Menlo, monospace;
+  --font-ui: var(--font-mono);
+  --shadow-lg: 0 12px 40px rgba(0, 0, 0, 0.45);
+  /* The lists' type: the sidebar, the side panels and the board. Names,
+     their text, the details under them, tags and counts; phones take each a
+     size up, the chat's 13px for text. */
+  --fs-name: 13px;
+  --fs-text: 12px;
+  --fs-meta: 11px;
+  --fs-tag: 10px;
+}
+
+@media (max-width: 768px), (max-height: 500px) {
+  :root {
+    --fs-name: 14px;
+    --fs-text: 13px;
+    --fs-meta: 12px;
+    --fs-tag: 11px;
+  }
+}
+
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+/* Text in a flex row: the row's own ellipsis does not reach text that is a
+   flex item itself. */
+.clip {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* iOS standalone + viewport-fit=cover pulls the document up under the status
+   bar without growing the viewport to match, so the bottom strip of the screen
+   falls outside the paintable area and shows flat canvas colour. Growing the
+   document element by the top inset is the documented compensation; `body` is
+   fixed, so nothing else gives `html` a height. */
+html {
+  min-height: calc(100% + env(safe-area-inset-top, 0px));
+  background: var(--bg-primary);
+  /* iOS inflates text inside any block much wider than the viewport ("font
+     boosting"). Markdown tables are nowrap and scroll horizontally, so they
+     hit it: a 12px table rendered larger than the 13px prose around it.
+     `user-scalable=no` used to suppress this, but iOS ignores that now. */
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+body {
+  font-family: var(--font-ui);
+  font-size: 14px;
+  color: var(--text-primary);
+  background: var(--bg-primary);
+  /* Pinned to the visual viewport (size + pan offset, both set from JS) so
+     the app always occupies exactly the strip above the mobile keyboard —
+     the composer at the app's bottom edge lands right on the keyboard top.
+     position:fixed removes layout scrolling so the browser can't scroll the
+     page out from under us. */
+  position: fixed;
+  top: var(--app-offset, 0px);
+  bottom: 0;
+  left: 0;
+  width: 100%;
+  /* top+bottom pin the body to the viewport regardless of what vh/dvh
+     report (standalone iOS is unreliable); the explicit height only applies
+     while the keyboard is up. */
+  height: var(--app-height, auto);
+  overflow: hidden;
+}
+
+code,
+pre,
+kbd {
+  font-family: var(--font-mono);
+}
+
+button {
+  font-family: inherit;
+}
+
+#root {
+  height: 100%;
+}
+.app {
+  position: relative;
+  display: flex;
+  height: 100%;
+}

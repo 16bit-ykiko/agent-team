@@ -2,7 +2,9 @@
 // base, a file's diff with both line numbers, and lines that never wrap.
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, fireEvent, waitFor } from "@testing-library/react";
-import css from "../src/styles.css?raw";
+import { loadStylesCss } from "./helpers/styles";
+
+const css = loadStylesCss();
 import { FilesPanel } from "../src/panels/FilesPanel";
 import { ChangesList, changeTree, parseDiff } from "../src/panels/ChangesView";
 import { fileIconName } from "../src/panels/FileIcon";

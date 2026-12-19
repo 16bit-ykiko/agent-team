@@ -6,7 +6,9 @@ import { MessageItem, chipLabelFor } from "../src/chat/messages";
 import { CreateWorkspaceDialog } from "../src/workspace/dialogs";
 import { useServer, type Message, type Project, type Workspace } from "../src/state/useServer";
 import { FakeSocket } from "./fakeSocket";
-import css from "../src/styles.css?raw";
+import { loadStylesCss } from "./helpers/styles";
+
+const css = loadStylesCss();
 
 const NOW = 1_800_000_000_000;
 

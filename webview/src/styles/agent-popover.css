@@ -1,0 +1,628 @@
+/* Session agents popover (opened from agents-chip or a chat avatar) */
+.agent-popover-layer {
+  display: contents;
+}
+.agent-popover-scrim {
+  display: none;
+}
+.agent-popover {
+  --ap-pad: 14px;
+  position: fixed;
+  z-index: 98;
+  display: flex;
+  flex-direction: column;
+  width: min(440px, calc(100vw - 24px));
+  max-height: min(560px, calc(100dvh - 24px));
+  font-size: var(--fs-text);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-lg);
+}
+.ap-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  padding: 8px var(--ap-pad);
+  border-bottom: 1px solid color-mix(in srgb, var(--border-strong) 40%, transparent);
+}
+.ap-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 140px;
+  height: 24px;
+  padding: 0 8px;
+  font: inherit;
+  font-size: var(--fs-meta);
+  color: var(--text-secondary);
+  background: none;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .ap-tab:hover {
+    color: var(--text-strong);
+    background: var(--bg-hover);
+  }
+}
+.ap-tab.active {
+  color: var(--text-strong);
+  background: var(--bg-primary);
+  border-color: color-mix(in srgb, var(--border-strong) 75%, transparent);
+}
+.ap-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+.ap-agent-section {
+  padding: 12px var(--ap-pad);
+}
+.ap-agent-section + .ap-agent-section {
+  border-top: 1px solid color-mix(in srgb, var(--border-strong) 40%, transparent);
+}
+.ap-none {
+  padding: 14px var(--ap-pad);
+  color: var(--text-muted);
+}
+.ap-agent {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+.ap-agent > .agent-avatar {
+  margin-top: 2px;
+}
+.ap-agent.single {
+  align-items: center;
+}
+.ap-agent.single > .agent-avatar {
+  margin-top: 0;
+}
+.ap-agent-main {
+  flex: 1;
+  min-width: 0;
+}
+.ap-agent-top {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  min-height: 20px;
+}
+.ap-agent-name {
+  flex-shrink: 0;
+  max-width: 45%;
+  line-height: 20px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+.ap-model-static {
+  flex-shrink: 1;
+  min-width: 0;
+  height: 20px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0 6px;
+  font-size: var(--fs-meta);
+  line-height: 18px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  color: var(--mb-fg);
+  background: var(--mb-bg);
+}
+.ap-model {
+  appearance: none;
+  -webkit-appearance: none;
+  field-sizing: content;
+  max-width: 100%;
+  height: 20px;
+  padding: 0 18px 0 6px;
+  font: inherit;
+  line-height: 18px;
+  color: var(--text-secondary);
+  background-color: color-mix(in srgb, var(--bg-tertiary) 72%, transparent);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5 6 7.5 9 4.5' stroke='%23767d8a' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 5px center;
+  border: 1px solid color-mix(in srgb, var(--border-strong) 48%, transparent);
+  border-radius: 4px;
+  outline: none;
+  cursor: pointer;
+  transition:
+    border-color 0.12s,
+    color 0.12s,
+    box-shadow 0.12s;
+}
+.ap-model.mb-agy,
+.ap-model.mb-codex,
+.ap-model.mb-claude,
+.ap-model.mb-cursor {
+  color: var(--mb-fg);
+  background-color: var(--mb-bg);
+  border-color: color-mix(in srgb, var(--mb-fg) 26%, transparent);
+}
+.ap-model option {
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+}
+@media (hover: hover) {
+  .ap-model:hover {
+    color: var(--text-strong);
+    border-color: var(--border-strong);
+  }
+  .ap-model.mb-agy:hover,
+  .ap-model.mb-codex:hover,
+  .ap-model.mb-claude:hover,
+  .ap-model.mb-cursor:hover {
+    color: var(--mb-fg);
+    border-color: color-mix(in srgb, var(--mb-fg) 56%, transparent);
+  }
+}
+.ap-model:focus-visible {
+  color: var(--text-strong);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+.ap-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  font-size: var(--fs-meta);
+  color: var(--text-muted);
+}
+.ap-agent-state,
+.ap-goal {
+  margin-top: 3px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-meta);
+  color: var(--text-muted);
+}
+.ap-agent.as-working .ap-agent-state {
+  color: var(--accent);
+}
+.ap-agent.as-waiting .ap-agent-state,
+.ap-agent.as-sleeping .ap-agent-state {
+  color: var(--purple);
+}
+/* Same effort + context chip language as the chat's MessageStatus. */
+.ap-agent-status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 5px;
+}
+.ap-status-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 7px;
+  font-size: var(--fs-tag);
+  font-variant-numeric: tabular-nums;
+  line-height: 17px;
+  color: var(--text-muted);
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  white-space: nowrap;
+}
+.ap-status-chip.ctx-warn {
+  color: var(--warning);
+}
+.ap-status-chip.ctx-high {
+  color: var(--error);
+}
+.ap-effort-chip {
+  gap: 4px;
+  padding-right: 4px;
+  border-color: color-mix(in srgb, var(--border-strong) 45%, var(--border));
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .ap-effort-chip:hover {
+    border-color: var(--border-strong);
+  }
+  .ap-effort-chip:hover .ap-effort-select {
+    color: var(--text-strong);
+  }
+}
+.ap-effort-chip:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+.ap-effort-select {
+  appearance: none;
+  -webkit-appearance: none;
+  field-sizing: content;
+  max-width: 100%;
+  padding: 0 13px 0 0;
+  font: inherit;
+  line-height: inherit;
+  color: var(--text-secondary);
+  background-color: transparent;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='9' height='9' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5 6 7.5 9 4.5' stroke='%23767d8a' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 1px center;
+  border: none;
+  outline: none;
+  cursor: pointer;
+}
+.ap-effort-select option {
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+}
+.ap-agent-actions {
+  display: flex;
+  flex-shrink: 0;
+  gap: 2px;
+  margin-left: auto;
+  margin-block: -3px;
+  margin-right: -5px;
+}
+.ap-agent-actions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  font: inherit;
+  color: var(--text-muted);
+  background: none;
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .ap-agent-actions button:hover {
+    color: var(--text-primary);
+    background: var(--bg-hover);
+  }
+}
+/* Full-width background tasks section inside an agent's popover block. */
+.ap-bg-section {
+  margin-top: 11px;
+  padding-top: 10px;
+  border-top: 1px solid color-mix(in srgb, var(--border-strong) 34%, transparent);
+}
+.ap-bg-head {
+  margin-bottom: 7px;
+  font-size: var(--fs-tag);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+.ap-popover-foot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  min-height: 36px;
+  padding: 4px var(--ap-pad);
+  background: color-mix(in srgb, var(--bg-secondary) 72%, transparent);
+  border-top: 1px solid color-mix(in srgb, var(--border-strong) 40%, transparent);
+  border-radius: 0 0 calc(var(--radius) - 1px) calc(var(--radius) - 1px);
+}
+.ap-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-left: auto;
+}
+.ap-actions > :last-child {
+  margin-right: calc(-1px - var(--panel-btn-pad));
+}
+.ap-add {
+  margin-left: calc(-1px - var(--panel-btn-pad));
+}
+/* Touch has no hover (tablets included). */
+@media (hover: none) {
+  .model-picker-group-head,
+  .model-picker-option {
+    min-height: 36px;
+  }
+}
+
+/* Full-width background work cards inside an agent's popover section. */
+.tp-tasks {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.tp-task {
+  --tp-accent: var(--accent);
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas:
+    "type when stop"
+    "desc desc desc";
+  align-items: center;
+  gap: 4px 7px;
+  min-width: 0;
+  padding: 5px 9px 6px 11px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--bg-secondary) 78%, var(--bg-elevated));
+  border: 1px solid color-mix(in srgb, var(--border-strong) 72%, transparent);
+  border-radius: var(--radius-sm);
+  box-shadow: inset 2.5px 0 0 color-mix(in srgb, var(--tp-accent) 78%, transparent);
+  transition: border-color 0.12s;
+}
+.tp-kind-local_agent {
+  --tp-accent: var(--success);
+}
+.tp-kind-monitor {
+  --tp-accent: var(--warning);
+}
+.tp-wake {
+  --tp-accent: var(--purple);
+}
+@media (hover: hover) {
+  .tp-task:hover {
+    border-color: var(--border-strong);
+  }
+  .panel-btn.tp-stop:hover {
+    background: rgba(224, 108, 117, 0.1);
+  }
+}
+/* One width for every kind so the timestamps align in one column. */
+.tp-type {
+  grid-area: type;
+  flex-shrink: 0;
+  min-width: calc(7ch + 8px);
+  text-align: center;
+  padding: 0 4px;
+  font-size: var(--fs-tag);
+  font-weight: 500;
+  line-height: 15px;
+  border-radius: 3px;
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.tp-type.t-local_agent {
+  color: var(--success);
+  background: rgba(152, 195, 121, 0.12);
+}
+.tp-type.t-monitor {
+  color: var(--warning);
+  background: rgba(229, 192, 123, 0.12);
+}
+.tp-type.t-wake {
+  color: var(--purple);
+  background: rgba(198, 120, 221, 0.12);
+}
+.tp-desc {
+  grid-area: desc;
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font-size: var(--fs-text);
+  line-height: 1.45;
+  color: var(--text-primary);
+}
+.tp-when {
+  grid-area: when;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: var(--fs-tag);
+  line-height: 15px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+.tp-stop {
+  grid-area: stop;
+  flex-shrink: 0;
+  min-height: 17px;
+  padding: 0 6px;
+  font-size: var(--fs-tag);
+  line-height: 15px;
+  color: var(--text-muted);
+  border-color: color-mix(in srgb, var(--border-strong) 55%, transparent);
+  text-align: center;
+}
+
+@media (max-width: 768px), (max-height: 500px) {
+  .side-rail {
+    display: none;
+  }
+  .header-rail {
+    display: flex;
+    gap: 2px;
+    margin-left: auto;
+  }
+  .header-rail .rail-btn {
+    width: 40px;
+    height: 40px;
+  }
+  .header-rail .icon {
+    width: 18px;
+    height: 18px;
+  }
+  /* The app height, as the sidebar: pinned top+bottom it would sit under
+     the keyboard. */
+  .side-panel.docked,
+  .side-panel.floating {
+    position: fixed;
+    top: var(--app-offset, 0px);
+    left: 0;
+    right: 0;
+    height: var(--app-height, 100%);
+    z-index: 95;
+    width: auto !important;
+    left: 0 !important;
+    border-left: none;
+  }
+  .side-panel-resize,
+  .side-panel-pin,
+  .side-panel-max {
+    display: none;
+  }
+  /* Touch targets: 40-44px. */
+  .side-panel-head {
+    min-height: 0;
+    padding: calc(6px + env(safe-area-inset-top, 0px)) 6px 6px 16px;
+  }
+  .side-panel-btn {
+    width: 44px;
+    height: 44px;
+  }
+  .side-panel-btn .icon {
+    width: 20px;
+    height: 20px;
+  }
+  .panel-btn {
+    --panel-btn-pad: 11px;
+    min-height: 40px;
+    font-size: var(--fs-text);
+  }
+  /* Bound to the visual viewport so the sheet stays above the mobile keyboard. */
+  .agent-popover-layer {
+    position: fixed;
+    top: var(--app-offset, 0px);
+    left: 0;
+    right: 0;
+    height: var(--app-height, 100%);
+    z-index: 98;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+  }
+  .agent-popover-scrim {
+    display: block;
+    position: absolute;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.45);
+  }
+  .agent-popover {
+    position: relative;
+    z-index: 1;
+    left: auto;
+    right: auto;
+    bottom: auto;
+    top: auto;
+    width: auto;
+    max-height: 82%;
+    border-left: none;
+    border-right: none;
+    border-bottom: none;
+    border-radius: 14px 14px 0 0;
+  }
+  .ap-popover-foot {
+    padding-block: 0;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    border-radius: 0;
+  }
+  .ap-tab {
+    min-height: 32px;
+    padding: 0 10px;
+  }
+  .ap-agent-actions {
+    margin-block: -6px;
+    margin-right: -12px;
+  }
+  .bp-close,
+  .bp-back {
+    width: 44px;
+    height: 44px;
+  }
+  .bp-ref,
+  .bp-session,
+  .bp-ask,
+  .bi-ref {
+    min-height: 32px;
+  }
+  .bp-views button {
+    min-height: 40px;
+  }
+  .bp-chip {
+    height: 28px;
+    padding: 0 11px;
+    border-radius: 14px;
+  }
+  .ap-agent-actions button {
+    width: 40px;
+    height: 40px;
+    font-size: 18px;
+  }
+  .fp-bar {
+    flex-wrap: wrap;
+  }
+  .fp-path {
+    flex-basis: 0;
+  }
+  .fp-roots {
+    order: -1;
+    flex: 1 1 100%;
+    max-width: none;
+    min-height: 40px;
+  }
+  .fp-btn {
+    min-height: 40px;
+    padding: 0 12px;
+    font-size: var(--fs-name);
+  }
+  .dir-entry {
+    padding: 11px 16px;
+  }
+  .changes .dir-entry {
+    padding-left: calc(16px + var(--depth, 0) * 14px);
+  }
+  .ap-model {
+    height: auto;
+    min-height: 28px;
+    line-height: 1.4;
+  }
+  .ap-effort-chip {
+    min-height: 28px;
+    padding: 0 6px 0 8px;
+  }
+  .ap-effort-select {
+    min-height: 26px;
+  }
+  .ap-agent-name {
+    line-height: 28px;
+  }
+  .ap-agent > .agent-avatar {
+    margin-top: 2px;
+  }
+  /* Clear of the home indicator; overlay scrollbars need no extra gutter. */
+  .side-panel-body {
+    scrollbar-gutter: auto;
+    padding: 10px 12px calc(24px + env(safe-area-inset-bottom, 0px));
+  }
+  .side-panel-body.flush {
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+  .tp-task {
+    gap: 4px 8px;
+    padding: 6px 10px 7px 12px;
+  }
+  .tp-desc {
+    white-space: normal;
+    -webkit-line-clamp: 4;
+  }
+  .tp-stop {
+    min-height: 28px;
+    padding: 0 9px;
+    font-size: var(--fs-tag);
+    line-height: normal;
+  }
+}

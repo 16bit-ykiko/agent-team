@@ -1,0 +1,206 @@
+/* ---- Messages ----------------------------------------------------------- */
+
+.messages {
+  flex: 1;
+  overflow-y: auto;
+  /* overflow-y:auto alone makes the x axis auto too: one unbreakable path
+     in any message and the whole transcript pans sideways on a phone. Code
+     blocks and tables scroll inside their own wrappers. */
+  overflow-x: hidden;
+  padding: 12px 0 16px;
+  display: flex;
+  flex-direction: column;
+}
+.message {
+  display: flex;
+  flex-direction: column;
+  /* Slightly wider left inset optically balances ragged-right left-aligned
+     prose and offsets the 8px right scrollbar on desktop. */
+  padding: 7px 20px 7px 28px;
+  line-height: 1.55;
+}
+.message-compact {
+  padding-top: 2px;
+  padding-bottom: 4px;
+}
+.message-highlight {
+  animation: highlight-fade 2s ease-out;
+}
+@keyframes highlight-fade {
+  0% {
+    background: rgba(82, 139, 255, 0.22);
+  }
+  100% {
+    background: transparent;
+  }
+}
+/* Header row sits above the body so body text aligns flush-left with the
+   avatar and keeps symmetric horizontal margins on desktop and mobile. */
+.message-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 5px;
+  min-width: 0;
+}
+.message-avatar {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.message-avatar-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  background: none;
+  border: none;
+  border-radius: 50%;
+  cursor: pointer;
+  transition: box-shadow 0.12s;
+}
+@media (hover: hover) {
+  .message-avatar-btn:hover {
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent);
+  }
+}
+.message-avatar-btn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--accent);
+}
+.message-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.message-body {
+  min-width: 0;
+}
+.message-header {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.message-author {
+  font-size: 13px;
+  font-weight: 600;
+}
+.user-author {
+  color: var(--accent);
+}
+.message-model {
+  padding: 0 6px;
+  font-size: 11px;
+  line-height: 17px;
+  border-radius: 4px;
+  color: var(--mb-fg, var(--text-muted));
+  background: var(--mb-bg, transparent);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.message-time {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.streaming-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: pulse 1s infinite;
+  flex-shrink: 0;
+  align-self: center;
+}
+.activity-label {
+  font-size: 11px;
+  color: var(--accent);
+  opacity: 0.85;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.compact-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 2px;
+  min-height: 14px;
+}
+
+/* Effort + context occupancy under the message header. */
+.message-status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+}
+.message-compact .message-status {
+  margin: 1px 0 5px;
+}
+.status-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10.5px;
+  line-height: 16px;
+  padding: 0 7px;
+  border-radius: 8px;
+  color: var(--text-muted);
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border);
+  white-space: nowrap;
+}
+.ctx-bar {
+  width: 44px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--bg-elevated);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+.ctx-bar-fill {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  border-radius: 2px;
+  transition: width 0.25s ease;
+}
+.ctx-warn {
+  color: var(--warning);
+}
+.ctx-warn .ctx-bar-fill {
+  background: var(--warning);
+}
+.ctx-high {
+  color: var(--error);
+}
+.ctx-high .ctx-bar-fill {
+  background: var(--error);
+}
+.working-indicator {
+  color: var(--text-muted);
+  font-style: italic;
+  font-size: 12px;
+  animation: pulse 2s infinite;
+}
+.live-thinking {
+  margin: 4px 0;
+}
+.chip-live {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.message-error .message-content {
+  color: var(--error);
+}

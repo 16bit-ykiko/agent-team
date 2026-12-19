@@ -1,0 +1,540 @@
+/* ---- Multi-Select (Pick Mode) ------------------------------------------- */
+
+.input-row.input-row-hidden {
+  display: none;
+}
+
+.btn-pick-toggle {
+  position: relative;
+}
+.btn-pick-toggle .icon {
+  width: 17px;
+  height: 17px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.btn-pick-toggle.has-picks {
+  color: var(--accent) !important;
+}
+.pick-toggle-badge {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 3px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 15px;
+  text-align: center;
+  pointer-events: none;
+}
+
+.messages.is-pick-mode .message-content,
+.messages.is-pick-mode .msg-images {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.messages.is-pick-mode .message-content p,
+.messages.is-pick-mode .message-content li,
+.messages.is-pick-mode .message-content h1,
+.messages.is-pick-mode .message-content h2,
+.messages.is-pick-mode .message-content h3,
+.messages.is-pick-mode .message-content h4,
+.messages.is-pick-mode .message-content h5,
+.messages.is-pick-mode .message-content h6,
+.messages.is-pick-mode .message-content blockquote,
+.messages.is-pick-mode .message-content .code-block,
+.messages.is-pick-mode .message-content .mermaid-block,
+.messages.is-pick-mode .message-content tbody tr,
+.messages.is-pick-mode .media-image-wrap,
+.messages.is-pick-mode .file-video,
+.messages.is-pick-mode .file-audio {
+  cursor: pointer;
+  border-radius: 6px;
+  transition:
+    background-color 0.12s,
+    outline-color 0.12s;
+}
+
+@media (hover: hover) {
+  .messages.is-pick-mode .message-content p:hover,
+  .messages.is-pick-mode .message-content li:hover,
+  .messages.is-pick-mode .message-content h1:hover,
+  .messages.is-pick-mode .message-content h2:hover,
+  .messages.is-pick-mode .message-content h3:hover,
+  .messages.is-pick-mode .message-content h4:hover,
+  .messages.is-pick-mode .message-content blockquote:hover,
+  .messages.is-pick-mode .message-content .code-block:hover,
+  .messages.is-pick-mode .message-content .mermaid-block:hover,
+  .messages.is-pick-mode .message-content tbody tr:hover,
+  .messages.is-pick-mode .media-image-wrap:hover,
+  .messages.is-pick-mode .file-video:hover,
+  .messages.is-pick-mode .file-audio:hover {
+    background-color: rgba(82, 139, 255, 0.07);
+  }
+}
+
+.messages.is-pick-mode .message-content .step-group *,
+.messages.is-pick-mode .message-content .subagent-item *,
+.messages.is-pick-mode .message-content .banner * {
+  cursor: default;
+}
+.messages.is-pick-mode .message-content .step-header,
+.messages.is-pick-mode .message-content .subagent-header,
+.messages.is-pick-mode .message-content .banner-toggle {
+  cursor: pointer;
+}
+
+.messages.is-pick-mode [data-pick-selected="true"] {
+  position: relative;
+  background-color: var(--accent-soft);
+  outline: 1.5px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+.messages.is-pick-mode [data-pick-selected="true"]:not(tr)::after {
+  content: attr(data-pick-order);
+  position: absolute;
+  top: -7px;
+  right: -6px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-family: var(--font-ui);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+  z-index: 3;
+}
+
+.messages.is-pick-mode tbody tr[data-pick-selected="true"] {
+  outline: none;
+  background-color: var(--accent-soft);
+}
+.messages.is-pick-mode tbody tr[data-pick-selected="true"] td {
+  border-top-color: var(--accent);
+  border-bottom-color: var(--accent);
+}
+.messages.is-pick-mode tbody tr[data-pick-selected="true"] td:first-child {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.messages.is-pick-mode td[data-pick-row-order]::before {
+  content: attr(data-pick-row-order);
+  display: inline-block;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  margin-right: 6px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-family: var(--font-ui);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 17px;
+  text-align: center;
+  vertical-align: middle;
+}
+
+.message.message-picked {
+  background: rgba(82, 139, 255, 0.08);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.pick-msg-toggle {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  min-height: 24px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: 11px;
+  cursor: pointer;
+  transition:
+    border-color 0.12s,
+    background-color 0.12s,
+    color 0.12s;
+}
+.pick-msg-toggle:hover {
+  border-color: var(--accent);
+  color: var(--text-strong);
+}
+.pick-msg-toggle.is-picked {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--text-strong);
+}
+.pick-msg-dot {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  border: 1.5px solid var(--text-muted);
+  display: inline-block;
+}
+
+.pick-order-badge {
+  display: inline-block;
+  flex-shrink: 0;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
+}
+
+/* Selection Action Bar & Tray */
+.pick-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pick-tray {
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  overflow: hidden;
+  box-shadow: var(--shadow-lg);
+}
+.pick-tray-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-elevated);
+}
+.pick-tray-title {
+  font-size: var(--fs-meta);
+  font-weight: 600;
+  color: var(--text-strong);
+}
+.pick-tray-close {
+  background: none;
+  border: none;
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: var(--fs-meta);
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: var(--radius-sm);
+}
+.pick-tray-close:hover {
+  color: var(--text-strong);
+  background: var(--bg-hover);
+}
+.pick-tray-list {
+  max-height: 36vh;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.pick-tray-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--border);
+}
+.pick-tray-item:last-child {
+  border-bottom: none;
+}
+.pick-tray-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.pick-tray-meta {
+  font-size: var(--fs-tag);
+  color: var(--text-muted);
+}
+.pick-tray-preview {
+  display: block;
+  font-size: var(--fs-text);
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pick-tray-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.pick-tray-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.pick-tray-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--text-strong);
+}
+.pick-tray-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+.pick-tray-btn-remove:hover:not(:disabled) {
+  border-color: var(--error);
+  color: var(--error);
+}
+
+.pick-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  padding: 6px 8px;
+}
+.pick-bar-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+}
+.pick-count-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  cursor: default;
+  white-space: nowrap;
+}
+.pick-count-btn.has-picks {
+  background: var(--accent-soft);
+  border-color: rgba(82, 139, 255, 0.35);
+  color: var(--text-strong);
+  font-weight: 600;
+  cursor: pointer;
+}
+.pick-count-btn.has-picks:hover {
+  border-color: var(--accent);
+}
+.pick-count-hint {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.pick-bar-secondary {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+.pick-bar-primary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.pick-btn {
+  min-height: 34px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  font-family: var(--font-ui);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color 0.12s,
+    border-color 0.12s,
+    color 0.12s;
+}
+.pick-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.pick-btn-ghost {
+  background: transparent;
+  color: var(--text-secondary);
+}
+.pick-btn-ghost:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text-strong);
+}
+.pick-btn-attach {
+  background: var(--bg-elevated);
+  border-color: var(--border-strong);
+  color: var(--text-strong);
+}
+.pick-btn-attach:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: #fff;
+}
+.pick-btn-send {
+  background: var(--accent);
+  color: #fff;
+}
+.pick-btn-send:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+/* Attached Picks Chips Bar above Composer */
+.attached-picks-bar {
+  margin-bottom: 8px;
+  padding: 7px 10px;
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border-strong);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.attached-picks-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.attached-picks-title {
+  font-size: var(--fs-meta);
+  font-weight: 600;
+  color: var(--text-strong);
+}
+.attached-picks-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.attached-picks-action {
+  background: none;
+  border: none;
+  color: var(--accent);
+  font-family: var(--font-ui);
+  font-size: var(--fs-meta);
+  cursor: pointer;
+  padding: 1px 4px;
+  border-radius: var(--radius-sm);
+}
+.attached-picks-action:hover {
+  background: var(--accent-soft);
+}
+.attached-picks-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 84px;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.attached-pick-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 3px 6px 3px 4px;
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+}
+.attached-pick-text {
+  display: block;
+  max-width: 240px;
+  font-size: var(--fs-meta);
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.attached-pick-remove {
+  flex-shrink: 0;
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+  padding: 0 3px;
+}
+.attached-pick-remove:hover {
+  color: var(--error);
+}
+
+@media (max-width: 768px), (max-height: 500px) {
+  .pick-msg-toggle {
+    min-height: 28px;
+    padding: 3px 10px;
+    font-size: 12px;
+  }
+  .pick-bar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+    border-radius: 14px;
+    padding: 8px;
+  }
+  .pick-bar-top {
+    width: 100%;
+  }
+  .pick-bar-primary {
+    width: 100%;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  .pick-btn {
+    min-height: 38px;
+    justify-content: center;
+  }
+  .pick-tray-btn {
+    width: 32px;
+    height: 32px;
+  }
+  .attached-pick-text {
+    max-width: 58vw;
+  }
+  .attached-pick-remove {
+    min-width: 22px;
+    min-height: 22px;
+  }
+}
