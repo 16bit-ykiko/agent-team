@@ -11,7 +11,46 @@ const PREFERRED_MIME_TYPES = [
   "audio/ogg;codecs=opus",
 ];
 
+// Speech-grade mono bitrate (~4 KB/s ≈ 240 KB/min): keeps mobile uploads small
+// and fast without sacrificing speech-to-text accuracy.
+export const VOICE_AUDIO_BITS_PER_SECOND = 32_000;
+
+const VOICE_AUDIO_CONSTRAINTS: MediaTrackConstraints = {
+  channelCount: { ideal: 1 },
+  echoCancellation: true,
+  noiseSuppression: true,
+  autoGainControl: true,
+};
+
 const METER_BARS = [0.45, 0.75, 1, 0.8, 0.5];
+
+function createMediaRecorder(stream: MediaStream, preferred?: string): MediaRecorder {
+  const attempts: MediaRecorderOptions[] = preferred
+    ? [
+        { mimeType: preferred, audioBitsPerSecond: VOICE_AUDIO_BITS_PER_SECOND },
+        { mimeType: preferred },
+        { audioBitsPerSecond: VOICE_AUDIO_BITS_PER_SECOND },
+      ]
+    : [{ audioBitsPerSecond: VOICE_AUDIO_BITS_PER_SECOND }];
+  for (const opts of attempts) {
+    try {
+      return new MediaRecorder(stream, opts);
+    } catch {}
+  }
+  return new MediaRecorder(stream);
+}
+
+async function openVoiceStream(): Promise<MediaStream> {
+  try {
+    return await navigator.mediaDevices.getUserMedia({ audio: VOICE_AUDIO_CONSTRAINTS });
+  } catch (err) {
+    const name = err instanceof Error ? err.name : "";
+    if (name === "OverconstrainedError" || name === "TypeError") {
+      return await navigator.mediaDevices.getUserMedia({ audio: true });
+    }
+    throw err;
+  }
+}
 
 export function pickAudioMimeType(isTypeSupported?: (mime: string) => boolean): string | undefined {
   const check =
@@ -213,7 +252,9 @@ export function useVoiceRecorder({
         const msg =
           typeof body?.error === "string" && body.error
             ? body.error
-            : `Transcription failed (${res.status})`;
+            : res.status === 413
+              ? "Recording is too large to upload."
+              : `Transcription failed (${res.status})`;
         setFailedClip(clip);
         setError(msg);
         setPhase("idle");
@@ -309,8 +350,7 @@ export function useVoiceRecorder({
     setFinishMode("draft");
     recordWsIdRef.current = workspaceId;
 
-    void navigator.mediaDevices
-      .getUserMedia({ audio: true })
+    void openVoiceStream()
       .then((stream) => {
         if (runIdRef.current !== myRun) {
           for (const track of stream.getTracks()) {
@@ -322,14 +362,7 @@ export function useVoiceRecorder({
         }
         streamRef.current = stream;
         const preferred = pickAudioMimeType();
-        let recorder: MediaRecorder;
-        try {
-          recorder = preferred
-            ? new MediaRecorder(stream, { mimeType: preferred })
-            : new MediaRecorder(stream);
-        } catch {
-          recorder = new MediaRecorder(stream);
-        }
+        const recorder = createMediaRecorder(stream, preferred);
         recorderRef.current = recorder;
         chunksRef.current = [];
         mimeRef.current = recorder.mimeType || preferred || "audio/webm";
@@ -394,7 +427,9 @@ export function useVoiceRecorder({
           setElapsedSec(Math.floor((Date.now() - startedAt) / 1000));
         }, 250);
 
-        recorder.start(250);
+        // Start without a timeslice so mobile browsers (especially iOS Safari audio/mp4)
+        // emit one compact container on stop instead of bloated 250ms fragments.
+        recorder.start();
         setPhase("recording");
       })
       .catch((err: unknown) => {

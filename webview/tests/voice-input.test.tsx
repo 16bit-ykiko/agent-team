@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { render, act, fireEvent } from "@testing-library/react";
 import { App } from "../src/App";
 import {
+  VOICE_AUDIO_BITS_PER_SECOND,
   appendTranscriptToDraft,
   formatElapsed,
   pickAudioMimeType,
@@ -65,14 +66,16 @@ class FakeMediaRecorder {
 
   state: "inactive" | "recording" = "inactive";
   mimeType: string;
+  options?: MediaRecorderOptions;
   ondataavailable: ((ev: { data: Blob }) => void) | null = null;
   onstop: (() => void) | null = null;
   onerror: (() => void) | null = null;
 
   constructor(
     public stream: FakeStream,
-    opts?: { mimeType?: string },
+    opts?: MediaRecorderOptions,
   ) {
+    this.options = opts;
     this.mimeType = opts?.mimeType ?? "audio/webm";
     FakeMediaRecorder.instances.push(this);
   }
@@ -229,6 +232,11 @@ describe("keyboard-less mobile voice input", () => {
     expect(document.activeElement).not.toBe(textarea);
     expect(document.querySelector(".voice-bar-recording")).not.toBeNull();
     expect(document.querySelector(".input-row")?.classList.contains("voice-hidden")).toBe(true);
+    expect(FakeMediaRecorder.instances[0].options).toEqual({
+      mimeType: "audio/webm;codecs=opus",
+      audioBitsPerSecond: VOICE_AUDIO_BITS_PER_SECOND,
+    });
+    expect(FakeMediaRecorder.instances[0].start).toHaveBeenCalledWith();
 
     act(() => {
       vi.advanceTimersByTime(3100);
@@ -362,9 +370,11 @@ describe("keyboard-less mobile voice input", () => {
     Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
     vi.stubGlobal(
       "AudioContext",
-      vi.fn(() => {
-        throw new Error("AudioContext blocked");
-      }),
+      class {
+        constructor() {
+          throw new Error("AudioContext blocked");
+        }
+      },
     );
     await act(async () => {
       fireEvent.click(document.querySelector(".btn-voice")!);
@@ -376,5 +386,25 @@ describe("keyboard-less mobile voice input", () => {
     });
     expect(streams[2].tracks[0].stop).toHaveBeenCalledTimes(1);
     expect(document.querySelector(".voice-bar")).toBeNull();
+  });
+
+  it("shows a clear message when an upstream proxy rejects an oversized recording (413)", async () => {
+    fetchMock.mockResolvedValue({
+      ok: false,
+      status: 413,
+      json: () => Promise.reject(new SyntaxError("<html>413</html>")),
+    });
+
+    bootApp(true);
+    await act(async () => {
+      fireEvent.click(document.querySelector(".btn-voice")!);
+      await Promise.resolve();
+    });
+    await act(async () => {
+      fireEvent.click(document.querySelector(".voice-btn-done")!);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(document.querySelector(".voice-error-bar")?.textContent).toContain("too large");
   });
 });
