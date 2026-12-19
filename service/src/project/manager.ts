@@ -219,8 +219,11 @@ export class ProjectManager {
       const effort = model === defaults.model ? defaults.effort : undefined;
       this.host.addAgent(lead, "Lead", model, preset.avatar, preset.color, effort);
     } catch (e) {
-      if (lead) this.host.removeWorkspace(lead.id);
-      this.store.remove(project.id);
+      try {
+        if (lead) this.host.removeWorkspace(lead.id);
+      } finally {
+        this.removeProject(project.id);
+      }
       throw e;
     }
     this.changed(project.id);
@@ -346,15 +349,21 @@ export class ProjectManager {
       w.projectLink = undefined;
       for (const a of w.agents.values()) a.session.setPanelTools?.(null);
       this.dropQueuedFromLead(w);
+      w.dropLeadRetries();
+      this.markAnswered(w);
       this.host.saveWorkspaceNow(w);
       this.host.workspaceChanged(w);
     }
+    this.removeProject(id);
+    this.host.broadcast({ type: "project_deleted", projectId: id });
+  }
+
+  private removeProject(id: string): void {
     this.boards.get(id)?.close();
     this.boards.delete(id);
     this.issueStores.get(id)?.close();
     this.issueStores.delete(id);
     this.store.remove(id);
-    this.host.broadcast({ type: "project_deleted", projectId: id });
   }
 
   // A worker session is being deleted: the objectives stop pointing at it,
@@ -950,20 +959,20 @@ export class ProjectManager {
     });
     try {
       this.host.addAgent(w, preset.name, model, preset.avatar, preset.color, effort);
+      if (objective) {
+        this.saveObjective(projectId, {
+          ...objective,
+          sessions: [...objective.sessions, w.id],
+          tasks: objective.tasks.map((t) =>
+            t.id === a.taskId
+              ? { ...t, session: w.id, state: t.state === "todo" ? ("doing" as const) : t.state }
+              : t,
+          ),
+        });
+      }
     } catch (e) {
       this.host.removeWorkspace(w.id);
       throw e;
-    }
-    if (objective) {
-      this.saveObjective(projectId, {
-        ...objective,
-        sessions: [...objective.sessions, w.id],
-        tasks: objective.tasks.map((t) =>
-          t.id === a.taskId
-            ? { ...t, session: w.id, state: t.state === "todo" ? ("doing" as const) : t.state }
-            : t,
-        ),
-      });
     }
     const delay = this.spaceStart(w);
     this.deliver(w, a.task, ...this.fromLead(projectId, a.task));
@@ -1696,7 +1705,6 @@ export class ProjectManager {
     }
     // The user may switch it off while the context is written.
     this.checkReporting(w);
-    if (final) this.markAnswered(w);
     const body = `${final ? "Finished" : "Progress"}:\n\n${text}`;
     this.deliver(
       lead,
@@ -1705,6 +1713,7 @@ export class ProjectManager {
       `[From session "${w.name}" (${w.id})]\n\n${body}`,
     );
     if (final) {
+      this.markAnswered(w);
       const doing = (t: { session?: string; state: string }) =>
         t.session === w.id && t.state === "doing";
       this.rewrite(

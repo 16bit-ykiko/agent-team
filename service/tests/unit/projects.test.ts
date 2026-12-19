@@ -3,6 +3,8 @@ import { execFileSync } from "child_process";
 import * as fs from "fs";
 import * as path from "path";
 import { z } from "zod";
+import { IssueStore } from "../../src/project/issues";
+import { ObjectiveStore } from "../../src/project/objectives";
 import { ProjectStore } from "../../src/project/store";
 import { leadToolset, workerToolset, type PanelApi } from "../../src/project/tools";
 import { SETTLE_MS, START_SPACING_MS, awaitsUser } from "../../src/project/manager";
@@ -1001,6 +1003,49 @@ describe("ProjectManager", () => {
     expect(frames).toContainEqual({ type: "workspace_updated", id: lead.id });
   });
 
+  it("closes the issue watcher when adding the lead fails", () => {
+    const { host, create, manager, workspaces } = setup();
+    const close = vi.spyOn(IssueStore.prototype, "close");
+    try {
+      host.addAgent = () => {
+        throw new Error("no lead");
+      };
+      expect(() => create("a")).toThrow("no lead");
+      expect(workspaces.size).toBe(0);
+      expect(manager.list()).toEqual([]);
+      expect(close).toHaveBeenCalledTimes(1);
+      manager.close();
+      expect(close).toHaveBeenCalledTimes(1);
+    } finally {
+      close.mockRestore();
+    }
+  });
+
+  it("removes a new worker when its objective cannot be saved", async () => {
+    const { create, call, workers, objectives } = setup();
+    const { lead } = create("a");
+    await withTask(call, lead);
+    const write = vi.spyOn(ObjectiveStore.prototype, "write").mockImplementationOnce(() => {
+      throw new Error("disk full");
+    });
+    try {
+      await expect(
+        call(lead, "start_session", {
+          title: "w",
+          cwd: "wt",
+          task: "start",
+          objective_id: "core/modules",
+          task_id: "t1",
+        }),
+      ).rejects.toThrow("disk full");
+      expect(workers()).toHaveLength(0);
+      expect(objectives()[0].sessions).toEqual([]);
+      expect(objectives()[0].tasks[0].state).toBe("todo");
+    } finally {
+      write.mockRestore();
+    }
+  });
+
   it("deletes the project and its lead, leaving its sessions as plain workspaces", async () => {
     const { create, call, manager, session, workspaces, frames } = setup();
     const { lead, project } = create("clice");
@@ -1034,7 +1079,7 @@ describe("ProjectManager", () => {
 
 describe("project messages that must not be lost or looped", () => {
   it("fail the tool when the target has no agent, before touching the board", async () => {
-    const { create, call, workers, manager, objectives } = setup();
+    const { create, call, workers, manager, objectives, host } = setup();
     const { lead } = create("clice");
     await withTask(call, lead);
     await call(lead, "start_session", {
@@ -1045,9 +1090,12 @@ describe("project messages that must not be lost or looped", () => {
       task_id: "t1",
     });
     const [worker] = workers();
+    const persist = vi.spyOn(host, "persistWorkspace");
     lead.removeAgent([...lead.agents.keys()][0]);
 
     await expect(call(worker, "finish_task", { summary: "done" })).rejects.toThrow("has no agent");
+    expect(worker.lastDelivered()[0].answered).toBe(false);
+    expect(persist).not.toHaveBeenCalledWith(worker);
     expect(objectives()[0].tasks[0].state).toBe("doing");
     worker.removeAgent([...worker.agents.keys()][0]);
     const tools = manager.toolsFor(lead)!.tools;
@@ -1321,6 +1369,14 @@ describe("rate-limit retries", () => {
     h.endTurn(w);
     return { ...h, lead, w, agentId, s };
   };
+  it("cannot retry the deleted lead's task after detaching or restarting", async () => {
+    const { manager, w, agentId, restart } = await limited();
+    expect(w.agents.get(agentId)!.retryPending).toBe(true);
+    manager.delete(w.projectLink!.projectId);
+    expect(w.retryLast(agentId)).toBe(false);
+    expect(restart(w).retryLast(agentId)).toBe(false);
+  });
+
   const CARRY_ON = "[From the panel] A usage limit cut your turn off. Carry on where you left off.";
   // A worker whose turn the CLI started (after its task was done) the
   // limit cut: no prompt of ours to send again.
@@ -2175,6 +2231,24 @@ describe("a worker that goes idle without reporting", () => {
       expect(told()).toEqual([
         note("a server restart cut it off again after it carried on", "do it", "Three quarters"),
       ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("drops a pending carry-on when its project is deleted", async () => {
+    vi.useFakeTimers();
+    try {
+      const { w, restart, manager, session, project } = await started();
+      w.abortAll("restart");
+      const back = restart(w);
+      manager.recheckWorkers();
+      manager.takeStartSlot(SETTLE_MS);
+      await vi.advanceTimersByTimeAsync(SETTLE_MS);
+      expect(session(back).sent).toEqual([]);
+      manager.delete(project.id);
+      await vi.advanceTimersByTimeAsync(2 * START_SPACING_MS);
+      expect(session(back).sent).toEqual([]);
     } finally {
       vi.useRealTimers();
     }
