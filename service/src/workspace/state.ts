@@ -1,7 +1,7 @@
 import * as fs from "fs";
 import * as path from "path";
 import { HistoryDb } from "./history-db";
-import { Message, WorkspaceState } from "./workspace";
+import type { AgentState, Message, Workspace, WorkspaceState } from "./workspace";
 import type { CommandInfo, StreamEvent } from "../session/claude";
 
 const DATA_DIR = ".agent-team";
@@ -86,6 +86,21 @@ export function historyIndexFile(baseDir: string): string {
 }
 
 const histories = new Map<string, HistoryDb>();
+const recovery = new Map<string, Map<string, (messages: Message[]) => void>>();
+
+export function onHistoryRecovery(
+  baseDir: string,
+  id: string,
+  reconcile: (messages: Message[]) => void,
+): void {
+  const file = path.resolve(historyFile(baseDir));
+  let pending = recovery.get(file);
+  if (!pending) {
+    pending = new Map();
+    recovery.set(file, pending);
+  }
+  pending.set(id, reconcile);
+}
 
 export function historyOf(baseDir: string): HistoryDb {
   const file = path.resolve(historyFile(baseDir));
@@ -101,6 +116,7 @@ export function closeHistory(baseDir: string): void {
   const file = path.resolve(historyFile(baseDir));
   histories.get(file)?.close();
   histories.delete(file);
+  recovery.delete(file);
 }
 
 // A state without `messages` describes an unloaded (archived) workspace:
@@ -121,13 +137,18 @@ export function saveWorkspace(
 // Throws when the history cannot be read: an empty list would be saved
 // over it.
 export function loadWorkspaceMessages(baseDir: string, workspaceId: string): Message[] {
-  return historyOf(baseDir).load(workspaceId);
+  const messages = historyOf(baseDir).load(workspaceId);
+  const pending = recovery.get(path.resolve(historyFile(baseDir)));
+  pending?.get(workspaceId)?.(messages);
+  pending?.delete(workspaceId);
+  return messages;
 }
 
 // The history first: a stop in between leaves a workspace to delete again,
 // not rows nothing lists.
 export function deleteWorkspaceState(baseDir: string, workspaceId: string): void {
   historyOf(baseDir).delete(workspaceId);
+  recovery.get(path.resolve(historyFile(baseDir)))?.delete(workspaceId);
   fs.rmSync(metaPath(baseDir, workspaceId), { force: true });
   const logs = path.join(dataRoot(baseDir), LOGS_DIR, workspaceId);
   fs.rmSync(logs, { recursive: true, force: true });
@@ -145,6 +166,58 @@ export function saveIndex(baseDir: string, workspaceIds: string[]): void {
   writeJson(file, { workspaceIds: [...ids] });
 }
 
+function validAgent(agent: AgentState): boolean {
+  const config = agent?.session?.config;
+  return (
+    typeof agent?.id === "string" &&
+    typeof agent.model === "string" &&
+    !!agent.model.trim() &&
+    !!config &&
+    typeof config === "object" &&
+    !Array.isArray(config) &&
+    typeof config.cwd === "string" &&
+    (config.model === undefined || typeof config.model === "string") &&
+    (agent.delivered === undefined || Array.isArray(agent.delivered?.replies))
+  );
+}
+
+function readMetadata(file: string, id: string): WorkspaceState | undefined {
+  const ws = readJson<WorkspaceState>(file);
+  if (ws === undefined) return;
+  const link = ws?.projectLink;
+  if (
+    ws?.id !== id ||
+    typeof ws.cwd !== "string" ||
+    !Array.isArray(ws.agents) ||
+    !ws.agents.every(validAgent) ||
+    (link !== undefined &&
+      (!link?.projectId ||
+        typeof link.projectId !== "string" ||
+        (link.role !== "worker" && link.role !== "lead")))
+  )
+    throw new Error(`Invalid workspace metadata in ${file}`);
+  return ws;
+}
+
+export function checkWorkspaceMembership(
+  baseDir: string,
+  workspace: (id: string) => Workspace | undefined,
+): void {
+  for (const id of readIndex(baseDir)) {
+    const live = workspace(id);
+    const meta = readMetadata(metaPath(baseDir, id), id);
+    if (
+      !live ||
+      !meta ||
+      Array.isArray(meta.messages) ||
+      meta.projectLink?.projectId !== live.projectLink?.projectId ||
+      meta.projectLink?.role !== live.projectLink?.role
+    ) {
+      throw new Error(`Cannot determine project membership of workspace ${id}`);
+    }
+  }
+}
+
 export function loadAll(baseDir: string): WorkspaceState[] {
   const ids = readIndex(baseDir);
   const failed = new Set<string>();
@@ -154,16 +227,8 @@ export function loadAll(baseDir: string): WorkspaceState[] {
     const file = metaPath(baseDir, id);
     let ws: WorkspaceState | undefined;
     try {
-      ws = readJson<WorkspaceState>(file);
-      if (ws === undefined) continue;
-      if (
-        ws?.id !== id ||
-        typeof ws.cwd !== "string" ||
-        !Array.isArray(ws.agents) ||
-        ws.agents.some((a) => !a?.session?.config || typeof a.session.config !== "object")
-      ) {
-        throw new Error("Invalid workspace metadata");
-      }
+      ws = readMetadata(file, id);
+      if (!ws) continue;
     } catch (e) {
       failed.add(id);
       console.error(
@@ -174,8 +239,12 @@ export function loadAll(baseDir: string): WorkspaceState[] {
     }
     // Saved before history.db: loaded as it is, the first save would drop
     // the history.
-    if (ws.messages) {
+    if (Array.isArray(ws.messages)) {
       throw new Error(`${file} still holds its messages, from before history.db`);
+    }
+    if (ws.messages !== undefined) {
+      console.error(`[state] Ignoring invalid messages field in ${file}`);
+      delete ws.messages;
     }
     if (stripProviderEnv(ws)) writeJson(file, ws);
     else if ((fs.statSync(file).mode & 0o077) !== 0) fs.chmodSync(file, 0o600);

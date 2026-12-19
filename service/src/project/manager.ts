@@ -8,6 +8,7 @@ import {
 } from "../config/presets";
 import { resolveWorkspacePath } from "../repo/dirs";
 import { gitHead, repositoryRoot } from "../repo/git";
+import { checkWorkspaceMembership, onHistoryRecovery } from "../workspace/state";
 import type { Workspace } from "../workspace/workspace";
 import { ProjectStore, type Project } from "./store";
 import type { Stamp } from "./objectives";
@@ -58,7 +59,7 @@ export class ProjectManager {
   private objectives: ObjectiveService;
 
   constructor(
-    baseDir: string,
+    private baseDir: string,
     private host: ProjectHost,
   ) {
     this.store = new ProjectStore(baseDir);
@@ -68,7 +69,9 @@ export class ProjectManager {
     this.history = new HistoryTools(host, this.store, this.sessions);
     this.scheduler = new WorkerScheduler(host, this.store, this.sessions);
     this.format = new ObjectiveFormat(host, this.store, this.registry, this.sessions);
-    this.objectives = new ObjectiveService(this.registry, (pid, sid) => this.stamp(pid, sid));
+    this.objectives = new ObjectiveService(this.registry, this.sessions, (pid, sid) =>
+      this.stamp(pid, sid),
+    );
     this.reports = new WorkerReports(host, this.sessions, this.registry, this.objectives);
   }
 
@@ -190,7 +193,14 @@ export class ProjectManager {
     const byRoot = new Map<string, Workspace[]>();
     const roots = new Map<string, string>();
     for (const w of this.host.workspaces()) {
-      if (w.projectLink) continue;
+      const link = w.projectLink;
+      if (link) {
+        const deleted = this.store.isDeleted(link.projectId);
+        if (deleted || (link.role === "worker" && link.unreported)) {
+          this.reconcileRestored(w, deleted);
+        }
+        continue;
+      }
       let root = roots.get(w.cwd);
       if (root === undefined) roots.set(w.cwd, (root = repositoryRoot(w.cwd)));
       byRoot.set(root, [...(byRoot.get(root) ?? []), w]);
@@ -208,6 +218,26 @@ export class ProjectManager {
         this.host.saveWorkspaceNow(w);
       }
       this.registry.changed(project.id);
+    }
+  }
+
+  private reconcileRestored(w: Workspace, deleted: boolean): void {
+    if (!w.messagesLoaded && !w.isArchived) {
+      // The retry timer can be the first caller to read a repaired history.
+      onHistoryRecovery(this.baseDir, w.id, (messages) => {
+        for (const message of messages) delete message.steering;
+        w.setMessages(messages);
+        this.reconcileRestored(w, deleted);
+        if (deleted) this.host.workspaceChanged(w);
+      });
+      return;
+    }
+    if (deleted) w.projectLink = undefined;
+    if (!this.reports.dropLeadWork(w) && !deleted) return;
+    try {
+      this.host.saveWorkspaceNow(w);
+    } catch (e) {
+      console.error(`[projects] ${w.id}: could not save reconciled workspace`, e);
     }
   }
 
@@ -278,8 +308,13 @@ export class ProjectManager {
   // Deletes the project with its lead and its memory (objectives, notes).
   // Its worker sessions stay, as plain workspaces.
   delete(id: string): void {
-    this.require(id);
+    const project = this.require(id);
+    checkWorkspaceMembership(this.baseDir, (wid) => this.host.workspace(wid));
     const members = this.sessions.members(id);
+    const leads = members.filter((w) => w.projectLink?.role === "lead");
+    if (leads.length !== 1 || leads[0].id !== project.leadWorkspaceId) {
+      throw new Error(`Cannot determine the lead of project ${id}`);
+    }
     for (const w of members) {
       if (w.projectLink?.role === "worker") this.requireWorkerHistory(w);
     }
@@ -290,9 +325,7 @@ export class ProjectManager {
       }
       w.projectLink = undefined;
       for (const a of w.agents.values()) a.session.setPanelTools?.(null);
-      this.reports.dropQueuedFromLead(w);
-      w.dropLeadRetries();
-      this.reports.markAnswered(w);
+      this.reports.dropLeadWork(w);
       this.host.saveWorkspaceNow(w);
       this.host.workspaceChanged(w);
     }
@@ -349,6 +382,10 @@ export class ProjectManager {
   toolsFor(workspace: Workspace): PanelToolset | null {
     const link = workspace.projectLink;
     const project = link && this.store.get(link.projectId);
+    // On restore the server schedules retries after attaching tools, before adoptAll.
+    if (link && (link.unreported || (!project && this.store.isDeleted(link.projectId)))) {
+      workspace.dropLeadRetries();
+    }
     if (!link || !project) return null;
     return link.role === "lead"
       ? leadToolset(this.api, project, this.store.notesDir(project.id), this.workerModels())
@@ -370,15 +407,16 @@ export class ProjectManager {
     if (!w || link?.role !== "worker")
       throw new Error("Only a project's sessions report to its lead");
     if (!reports === (link.unreported === true)) return;
-    if (!reports) this.requireWorkerHistory(w);
+    if (!reports) {
+      this.requireWorkerHistory(w);
+      if (w.projectLink !== link) return;
+    }
     const { unreported: _, ...rest } = link;
     w.projectLink = reports ? rest : { ...rest, unreported: true };
     // What a running turn already took stays: the switch stops nothing.
     // The board no longer says it works on the lead's tasks.
     if (!reports) {
-      this.reports.dropQueuedFromLead(w, false);
-      w.dropLeadRetries();
-      this.reports.markAnswered(w);
+      this.reports.dropLeadWork(w, false);
       this.forget(w);
     }
     const tools = this.toolsFor(w);
@@ -549,7 +587,11 @@ export class ProjectManager {
     currentTask: (wid, oid) => this.format.currentTask(wid, oid),
     writeObjective: (pid, patch, sid) => {
       this.require(pid);
-      return this.objectives.writeObjective(pid, patch, sid);
+      return this.objectives.writeObjective(
+        pid,
+        patch,
+        sid === undefined ? undefined : this.sessions.managed(pid, sid),
+      );
     },
     addItems: (pid, oid, tasks, decisions) => {
       this.require(pid);
@@ -590,7 +632,9 @@ export class ProjectManager {
     },
     writeIssues: async (pid, patches, sid) => {
       this.require(pid);
+      const worker = sid === undefined ? undefined : this.sessions.managed(pid, sid);
       const stamp = await this.stamp(pid, sid);
+      if (worker) this.sessions.checkReporting(worker, pid);
       return this.registry.changingIssues(pid, (b) => b.write(patches, stamp));
     },
     writeIssueGroup: (pid, patch) => this.registry.changingIssues(pid, (b) => b.writeGroup(patch)),
@@ -603,7 +647,7 @@ export class ProjectManager {
     messageProject: (pid, target, text) => this.messageProject(pid, target, text),
     workerReport: (wsId, text, final, finish) =>
       this.reports.workerReport(wsId, text, final, finish),
-    checkReporting: (wsId) => this.reports.checkReporting(this.host.workspace(wsId)),
+    checkReporting: (wsId) => this.sessions.checkReporting(this.host.workspace(wsId)),
   };
 }
 

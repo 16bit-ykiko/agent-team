@@ -32,15 +32,20 @@ Detailed knowledge lives in skills — load them at the moments their descriptio
 
 `service/src/` (Node server):
 
-- `index.ts` — entry point; `server/` — `server.ts` (WebSocket protocol, workspace lifecycle, accounts, persistence), `auth.ts`, `http.ts` (static files, uploads), `quota.ts` (Claude, Codex and agy limits; agy's from `agy usage --json`), `system.ts`, `commands.ts` (slash commands handled locally)
+- `index.ts` starts the server. `server/server.ts` owns WebSockets, workspace lifecycle, accounts and persistence. `server/http.ts` routes to `server/http/*` for assets, files, media responses, uploads, snapshots and transcription. `server/voice.ts` builds context and provider requests. `voice-transport.ts` handles HTTP and proxies. See also `auth.ts`, `quota.ts`, `system.ts` and `commands.ts`.
 - `session/` — `claude.ts` / `codex.ts` / `cursor.ts` / `agy.ts`, one adapter per backend, each emits `StreamEvent`s (`codex-rpc.ts`: the app-server's JSON-RPC transport and protocol types, reused for ACP; `acp.ts`: spawning `agy acp` and the ACP types; `panel-mcp.ts`: the panel's tools as an MCP server on a Unix socket, for agy, which takes only stdio MCP servers; `agy-store.ts`: finding a subagent's conversation in agy's own store; `agy-tasks.ts`: long commands the panel runs for agy, its `run` tool, each end a prompt of the panel's); `host.ts` creates them
-- `workspace/` — `workspace.ts` (message list, event aggregation), `state.ts` (persistence: `<id>.json` per workspace), `history-db.ts` (every message in `history.db`, only changed ones written), `history-index.ts` / `history-worker.ts` / `history-service.ts` (search index: messages cut into entries, trigram FTS, read-only SQL, in a worker thread; derived, rebuilt when deleted), `summary.ts` (summary pages sent before details are requested)
-- `project/` — `manager.ts` (project leads, worker sessions, cross-project messages), `tools.ts` (the panel's MCP tools), `store.ts` (projects, objectives, notes under `.agent-team/projects/`), `objectives.ts` (one TOML per objective; a done one is deleted, a dropped one keeps its title and reason), `issues.ts` / `issue-board.ts` (known defects, one TOML per module, apart from the objectives and linked to them; a fixed one is deleted), `paths.ts` (a path as the board writes it: `notes/…` in the project's notes, other relative ones in its repository; nothing outside the two)
+- `workspace/workspace.ts` aggregates events and owns messages and queues. `state.ts` validates the index and per-workspace JSON, retains unreadable entries for repair and leaves failed or archived histories unloaded. Never save an empty list over an unloaded history. `history-db.ts` writes changed messages to `history.db`. `history-{index,worker,service}.ts` implement the rebuildable trigram search index and read-only SQL. `summary.ts` serves pages before details.
+- `project/manager.ts` coordinates projects through `project-host.ts`, `project-sessions.ts`, `worker-scheduler.ts` and `worker-reports.ts`. `tools.ts` exports the MCP toolsets in `panel/*`. `board-registry.ts`, `objective-service.ts`, `objective-format.ts`, `issue-board.ts` and `history-tools.ts` back the tools.
+- `project/store.ts` manages `.agent-team/projects/<id>/` with `project.json`, notes and TOML files per objective (`objectives.ts`) and issue module (`issues.ts`). Done objectives and fixed issues are deleted. Dropped objectives keep their title and reason. `paths.ts` resolves `notes/…` within project notes and other board paths within the repository.
 - `config/` — `config.ts` (config.toml), `presets.ts` (agent and model lists, hand-maintained)
 - `browser/` — `setup.ts` (bundled `chrome-devtools` CLI PATH + `skills/browser-control` symlinks + `~/.config/cd4a/config.json` + authenticated loopback proxy for SSH-forwarded Unix sockets)
 - `repo/` — `git.ts`, `scanner.ts` (branch/PR polling), `dirs.ts`, `files.ts` (the file viewer's reads), `vscode.ts` (opens a file in the user's VS Code over Remote, through a live `vscode-ipc-*.sock`)
 
-`webview/src/` (React client): `App.tsx` / `main.tsx` at the top; `state/` — `useServer.ts` (WebSocket client, types, reconnect/resync), `stream.ts` (client-side aggregation); `chat/` — `messages.tsx`, `events.ts` (timeline blocks), markdown, input helpers; `sidebar/`; `workspace/` (header, dialogs, avatars); `project/`; `viewport/`; `dev/` (replay demo, mock data, debug snapshots).
+`webview/src/` (React client):
+
+- `main.tsx` and `App.tsx` assemble `shell/` (navigation, header, transcript and overlays), `composer/` (drafts, suggestions and uploads), `sidebar/`, `workspace/` and `viewport/`.
+- `state/useServer.ts` connects the WebSocket client, actions, reducers and stream scheduler. `state/types/` defines wire and client types. `state/stream.ts` aggregates events for `chat/events.ts`, `chat/messages.tsx` and `chat/renderers/`.
+- `project/BoardPage` and `panels/FilesPanel` load on demand. `media/` owns previews and the lightbox. `styles/` groups CSS by feature. Vite emits Sarasa Mono SC font CSS separately. `dev/` holds replay, mocks and debug snapshots.
 
 Tests and tooling:
 
@@ -51,8 +56,8 @@ Tests and tooling:
 ## Build, Check, Test
 
 - Node ≥ 26 (the history is in `node:sqlite`), npm workspaces rooted at the repo top level — `npm install` at the root only. TypeScript scripts run through `tsx` (`npm run capture -- …`), never compiled.
-- `npm run check` — root `tsc` (scripts + cross-package test), per-workspace strict `tsc`, ESLint (`typescript-eslint` recommendedTypeChecked + react-hooks), prettier. Zero tolerance; no `eslint-disable` except `react-hooks/exhaustive-deps` with a stated reason.
-- `npm test` — vitest in `service/` (`tests/unit` + `tests/snap`) then `webview/` (jsdom + testing-library).
+- `npm run check` runs `scripts/check.mjs` with bounded parallelism across incremental `tsc` (root, service, webview), uncached type-aware ESLint with React Hooks rules, and content-cached Prettier. Caches live in `node_modules/.cache/{tsc,prettier}/`. No `eslint-disable` except `react-hooks/exhaustive-deps` with a stated reason. Format with `npm run fmt`.
+- `npm test` runs both Vitest suites in parallel via `scripts/test.mjs`. Target one with `npm test -- --service tests/unit/state.test.ts` or `npm test -- --webview`. Service includes unit and snap replay tests. Webview uses Node or jsdom with Testing Library. `scripts/runner.mjs` handles child processes and signals for both scripts.
 - `npm run build` — Vite bundle then esbuild server bundle into `dist/`. The Claude and Cursor SDKs are `external` and the codex binary is found in `node_modules`: the server resolves them at runtime. `agy` is found on `PATH` or in `~/.local/bin`.
 - CI (`.github/workflows/ci.yml`) runs check, test, build on every push and PR.
 

@@ -1,11 +1,5 @@
-import { spawn } from "node:child_process";
 import * as os from "node:os";
-import * as path from "node:path";
-import { fileURLToPath } from "node:url";
-
-const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const binExt = process.platform === "win32" ? ".cmd" : "";
-const binPath = (name) => path.join(rootDir, "node_modules", ".bin", `${name}${binExt}`);
+import { aborted, binPath, formatDuration, runTask } from "./runner.mjs";
 
 const cpus = os.availableParallelism();
 const memGiB = os.totalmem() / 1024 ** 3;
@@ -35,70 +29,6 @@ const tasks = [
     ],
   },
 ];
-
-const active = new Set();
-let aborted = false;
-
-function terminateChildren(signal) {
-  aborted = true;
-  for (const child of active) {
-    if (!child.killed) child.kill(signal);
-  }
-}
-
-process.on("SIGINT", () => {
-  terminateChildren("SIGINT");
-  process.exitCode = 130;
-});
-process.on("SIGTERM", () => {
-  terminateChildren("SIGTERM");
-  process.exitCode = 143;
-});
-
-function formatDuration(ms) {
-  return `${(ms / 1000).toFixed(2)}s`;
-}
-
-function runTask(task) {
-  return new Promise((resolve) => {
-    const start = performance.now();
-    const child = spawn(task.cmd, task.args, {
-      cwd: rootDir,
-      stdio: ["ignore", "pipe", "pipe"],
-      shell: process.platform === "win32",
-    });
-    active.add(child);
-    let output = "";
-    child.stdout.on("data", (chunk) => {
-      output += chunk.toString();
-    });
-    child.stderr.on("data", (chunk) => {
-      output += chunk.toString();
-    });
-    child.on("error", (err) => {
-      active.delete(child);
-      resolve({
-        name: task.name,
-        ok: false,
-        code: 1,
-        durationMs: performance.now() - start,
-        output: `${output}${err.message}\n`,
-      });
-    });
-    child.on("close", (code, signal) => {
-      active.delete(child);
-      const ok = code === 0 && !signal;
-      resolve({
-        name: task.name,
-        ok,
-        code: code ?? 1,
-        signal,
-        durationMs: performance.now() - start,
-        output,
-      });
-    });
-  });
-}
 
 const totalStart = performance.now();
 const queue = [...tasks];

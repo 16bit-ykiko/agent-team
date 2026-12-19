@@ -35,7 +35,10 @@ export const MIME: Record<string, string> = {
   ".aac": "audio/aac",
 };
 
-export function acceptsGzip(header: string | string[] | undefined): boolean {
+export function assetEncoding(
+  header: string | string[] | undefined,
+  compressible: boolean,
+): "gzip" | "identity" | null {
   const accept = Array.isArray(header) ? header.join(",") : (header ?? "");
   const weights = new Map<string, number>();
   for (const item of accept.toLowerCase().split(",")) {
@@ -45,7 +48,10 @@ export function acceptsGzip(header: string | string[] | undefined): boolean {
     weights.set(coding, weight);
   }
   const gzip = weights.get("gzip") ?? weights.get("*") ?? 0;
-  return gzip > 0 && gzip >= (weights.get("identity") ?? 0);
+  const identity = weights.get("identity");
+  if (compressible && gzip > 0 && gzip >= (identity ?? 0)) return "gzip";
+  if (identity === 0 || (identity === undefined && weights.get("*") === 0)) return null;
+  return "identity";
 }
 
 export function json(res: http.ServerResponse, status: number, body: unknown): void {

@@ -8,6 +8,8 @@ import {
   type Stamp,
 } from "./objectives";
 import type { ItemPatch, ObjectivePatch } from "./tools";
+import type { Workspace } from "../workspace/workspace";
+import type { ProjectSessions } from "./project-sessions";
 import type { BoardRegistry } from "./board-registry";
 
 export class ObjectiveService {
@@ -16,6 +18,7 @@ export class ObjectiveService {
       BoardRegistry,
       "board" | "objective" | "objectives" | "changed" | "changingIssues"
     >,
+    private sessions: Pick<ProjectSessions, "checkReporting">,
     private stamp: (projectId: string, sessionId?: string) => Promise<Stamp>,
   ) {}
 
@@ -57,8 +60,9 @@ export class ObjectiveService {
   async writeObjective(
     projectId: string,
     patch: ObjectivePatch,
-    sessionId?: string,
+    worker?: Workspace,
   ): Promise<string> {
+    const sessionId = worker?.id;
     checkId(patch.id);
     if (patch.status === "done") {
       throw new Error(
@@ -148,6 +152,7 @@ export class ObjectiveService {
     const others = this.registry.objectives(projectId).filter((o) => o.id !== next.id);
     const cycle = cycleThrough([...others, next], next.id);
     if (cycle) throw new Error(`That makes a dependency cycle: ${cycle.join(" → ")}`);
+    if (worker) this.sessions.checkReporting(worker, projectId);
     this.saveObjective(projectId, next);
     const known = new Set(others.map((o) => o.id));
     const missing = next.dependsOn.filter((d) => !known.has(d));

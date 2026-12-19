@@ -2,10 +2,9 @@ import * as crypto from "crypto";
 import * as fs from "fs";
 import type * as http from "http";
 import * as path from "path";
-import { pipeline } from "stream";
 import { promisify } from "util";
 import * as zlib from "zlib";
-import { MIME, acceptsGzip } from "./response";
+import { MIME, assetEncoding, writeError } from "./response";
 
 const gzip = promisify(zlib.gzip);
 const GZIP_EXTS = new Set([".js", ".css", ".html", ".json", ".svg", ".webmanifest"]);
@@ -37,6 +36,20 @@ export class Assets {
       return;
     }
     const ext = path.extname(target);
+    res.setHeader("Vary", "Accept-Encoding");
+    const encoding = assetEncoding(req.headers["accept-encoding"], GZIP_EXTS.has(ext));
+    if (!encoding) {
+      res.statusCode = 406;
+      res.end();
+      return;
+    }
+    let data: Buffer;
+    try {
+      data = encoding === "gzip" ? await this.gzipped(target) : await fs.promises.readFile(target);
+    } catch (e) {
+      return writeError(req, res, e);
+    }
+    if (encoding === "gzip") res.setHeader("Content-Encoding", "gzip");
     res.setHeader("Content-Type", MIME[ext] ?? "application/octet-stream");
     // Everything under assets/ is content-hashed by Vite (JS, CSS, fonts).
     if (pathname.startsWith("/assets/")) {
@@ -50,14 +63,7 @@ export class Assets {
       // app a re-download on every cold start.
       res.setHeader("Cache-Control", "public, max-age=86400");
     }
-    if (GZIP_EXTS.has(ext)) res.setHeader("Vary", "Accept-Encoding");
-    if (GZIP_EXTS.has(ext) && acceptsGzip(req.headers["accept-encoding"])) {
-      const gz = await this.gzipped(target);
-      res.setHeader("Content-Encoding", "gzip");
-      res.end(gz);
-      return;
-    }
-    pipeline(fs.createReadStream(target), res, () => {});
+    res.end(data);
   }
 
   // Identifies the served bundle; a client that reconnects and sees a
