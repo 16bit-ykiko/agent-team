@@ -5975,20 +5975,22 @@ button.action-target:hover {
   border-radius: var(--radius-sm);
 }
 .media-lightbox-svg {
+  box-sizing: content-box;
   background: var(--bg-secondary);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius);
-  padding: 20px;
-  max-width: calc(100vw - 32px);
-  max-height: calc(var(--app-height, 100dvh) - 96px);
+  padding: 16px;
   overflow: visible;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 .media-lightbox-svg svg {
   display: block;
-  max-width: calc(100vw - 72px);
-  max-height: calc(var(--app-height, 100dvh) - 136px);
-  width: auto;
-  height: auto;
+  width: 100% !important;
+  height: 100% !important;
+  max-width: none !important;
+  max-height: none !important;
 }
 
 /* Mermaid diagram blocks */

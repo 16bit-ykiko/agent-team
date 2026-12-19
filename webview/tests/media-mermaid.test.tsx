@@ -15,12 +15,15 @@ import {
   workspaceMediaUrl,
 } from "../src/media/mediaUrl";
 import { parseFileRef } from "../src/chat/fileRef";
+import { prepareLightboxSvg } from "../src/media/MediaLightbox";
 import type { AgentInfo, Message } from "../src/state/useServer";
 
 const mermaidMock = vi.hoisted(() => ({
   render: vi.fn((src: string) => {
     if (src.includes("INVALID")) return Promise.reject(new Error("Parse error on line 1"));
-    return Promise.resolve(`<svg data-mermaid="ok"><text>${src}</text></svg>`);
+    return Promise.resolve(
+      `<svg id="mmd-1" width="100%" style="max-width: 800px;" viewBox="0 0 800 500" data-mermaid="ok"><style>#mmd-1 text{fill:#fff}</style><text>${src}</text></svg>`,
+    );
   }),
   cache: new Map<string, string>(),
 }));
@@ -291,13 +294,28 @@ describe("Mermaid diagram rendering", () => {
     fireEvent.click(getByText("Diagram"));
     expect(container.querySelector(".mermaid-diagram svg")).not.toBeNull();
 
-    // Expand to lightbox
+    // Expand to lightbox with isolated SVG id and explicit viewBox-fitted size
     fireEvent.click(getByText("Expand"));
     const dialog = document.body.querySelector(".media-lightbox")!;
     expect(dialog).not.toBeNull();
-    expect(dialog.querySelector(".media-lightbox-svg svg")).not.toBeNull();
+    const lbSvgWrap = dialog.querySelector(".media-lightbox-svg") as HTMLElement;
+    expect(parseInt(lbSvgWrap.style.width, 10)).toBeGreaterThan(100);
+    expect(parseInt(lbSvgWrap.style.height, 10)).toBeGreaterThan(80);
+    expect(lbSvgWrap.querySelector("svg")!.getAttribute("id")).toBe("mmd-1-lb");
     fireEvent.keyDown(window, { key: "Escape" });
     expect(document.body.querySelector(".media-lightbox")).toBeNull();
+  });
+
+  it("rewrites lightbox SVG ids cleanly without touching higher-numbered ids", () => {
+    const out = prepareLightboxSvg(
+      '<svg id="mmd-1" viewBox="0 0 600 400"><style>#mmd-1 .x{}</style><marker id="mmd-1_end"/><path marker-end="url(#mmd-1_end)" data-other="mmd-10"/></svg>',
+    );
+    expect(out.viewBox).toEqual({ width: 600, height: 400 });
+    expect(out.svg).toContain('id="mmd-1-lb"');
+    expect(out.svg).toContain("#mmd-1-lb .x");
+    expect(out.svg).toContain('id="mmd-1-lb_end"');
+    expect(out.svg).toContain("url(#mmd-1-lb_end)");
+    expect(out.svg).toContain('data-other="mmd-10"');
   });
 
   it("waits for the closing fence while streaming instead of flashing syntax errors", async () => {

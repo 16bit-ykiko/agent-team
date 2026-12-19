@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type MouseEvent,
@@ -42,6 +43,44 @@ function touchDistance(
   return Math.hypot(t1.clientX - t2.clientX, t1.clientY - t2.clientY);
 }
 
+export interface PreparedLightboxSvg {
+  svg: string;
+  viewBox: { width: number; height: number } | null;
+}
+
+// Rewrites Mermaid's root SVG id (and all style/marker/url references to it) so
+// rendering inside the lightbox never collides with the inline diagram, and
+// extracts its viewBox aspect ratio so width="100%" never collapses inside flex.
+export function prepareLightboxSvg(rawSvg: string): PreparedLightboxSvg {
+  const openTag = /<svg\b[^>]*>/i.exec(rawSvg)?.[0] ?? "";
+  const idMatch = /\bid=(["'])([^"']+)\1/i.exec(openTag);
+  let svg = rawSvg;
+  if (idMatch) {
+    const origId = idMatch[2];
+    const escaped = origId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    svg = svg.replace(new RegExp(`${escaped}(?![0-9])`, "g"), `${origId}-lb`);
+  }
+  const vbMatch =
+    /\bviewBox=(["'])\s*([-\d.]+)[,\s]+([-\d.]+)[,\s]+([-\d.]+)[,\s]+([-\d.]+)\s*\1/i.exec(openTag);
+  let viewBox: { width: number; height: number } | null = null;
+  if (vbMatch) {
+    const width = Number(vbMatch[4]);
+    const height = Number(vbMatch[5]);
+    if (Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0) {
+      viewBox = { width, height };
+    }
+  }
+  return { svg, viewBox };
+}
+
+function viewportBox(): { width: number; height: number } {
+  const vv = window.visualViewport;
+  return {
+    width: vv?.width ?? window.innerWidth,
+    height: vv?.height ?? window.innerHeight,
+  };
+}
+
 // Full-screen interactive viewer for images and rendered Mermaid diagrams:
 // pinch-zoom, double-tap zoom, wheel zoom, drag pan, swipe-down to close on
 // mobile, and on-demand "Original" image loading.
@@ -51,6 +90,33 @@ export function MediaLightbox({ item, onClose }: { item: LightboxItem; onClose: 
   const [showOriginal, setShowOriginal] = useState(false);
   const [originalLoaded, setOriginalLoaded] = useState(false);
   const [dragging, setDragging] = useState(false);
+  const [viewport, setViewport] = useState(viewportBox);
+
+  useEffect(() => {
+    const update = () => setViewport(viewportBox());
+    window.addEventListener("resize", update);
+    window.visualViewport?.addEventListener("resize", update);
+    return () => {
+      window.removeEventListener("resize", update);
+      window.visualViewport?.removeEventListener("resize", update);
+    };
+  }, []);
+
+  const preparedSvg = useMemo(
+    () => (item.kind === "svg" ? prepareLightboxSvg(item.svg) : null),
+    [item],
+  );
+  const svgBoxStyle = useMemo(() => {
+    const vb = preparedSvg?.viewBox;
+    if (!vb) return undefined;
+    const availW = Math.max(200, viewport.width - 72);
+    const availH = Math.max(160, viewport.height - 144);
+    const fit = Math.min(availW / vb.width, availH / vb.height, 2.5);
+    return {
+      width: Math.max(120, Math.round(vb.width * fit)),
+      height: Math.max(80, Math.round(vb.height * fit)),
+    };
+  }, [preparedSvg, viewport]);
 
   const scaleRef = useRef(1);
   const offsetRef = useRef({ x: 0, y: 0 });
@@ -328,11 +394,12 @@ export function MediaLightbox({ item, onClose }: { item: LightboxItem; onClose: 
           ) : (
             <div
               className="media-lightbox-svg"
+              style={svgBoxStyle}
               onDoubleClick={() => {
                 if (scale > 1.05) resetView();
                 else setScale(2.5);
               }}
-              dangerouslySetInnerHTML={{ __html: item.svg }}
+              dangerouslySetInnerHTML={{ __html: preparedSvg?.svg ?? item.svg }}
             />
           )}
         </div>
