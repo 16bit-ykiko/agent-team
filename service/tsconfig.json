@@ -8,7 +8,9 @@
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true,
     "resolveJsonModule": true,
-    "noEmit": true
+    "noEmit": true,
+    "incremental": true,
+    "tsBuildInfoFile": "../node_modules/.cache/tsc/service.tsbuildinfo"
   },
   "include": ["src/**/*", "tests/**/*"],
   "exclude": ["node_modules", "tests/snap"]
