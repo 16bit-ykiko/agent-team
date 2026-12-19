@@ -21,7 +21,7 @@ function resolveWsUrl(): string {
 }
 
 export function useConnection(enabled: boolean, receive: (frame: Record<string, unknown>) => void) {
-  const [connected, setConnected] = useState(false);
+  const [generation, setGeneration] = useState<object | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectRef = useRef<ReturnType<typeof setTimeout>>(undefined);
   // Pending liveness probe; cleared by any frame from the server.
@@ -43,13 +43,13 @@ export function useConnection(enabled: boolean, receive: (frame: Record<string, 
     ws.onopen = () => {
       if (wsRef.current !== ws) return;
       settleProbe();
-      setConnected(true);
+      setGeneration({});
     };
     ws.onclose = () => {
       // A socket we already gave up on (failed probe) must not schedule a
       // second reconnect on top of the replacement.
       if (wsRef.current !== ws) return;
-      setConnected(false);
+      setGeneration(null);
       wsRef.current = null;
       settleProbe();
       reconnectRef.current = setTimeout(connect, RECONNECT_DELAY_MS);
@@ -75,7 +75,7 @@ export function useConnection(enabled: boolean, receive: (frame: Record<string, 
           if (dead) {
             wsRef.current = null;
             sock.close();
-            setConnected(false);
+            setGeneration(null);
           }
           settleProbe();
           if (dead) watch(connect(), true);
@@ -143,5 +143,5 @@ export function useConnection(enabled: boolean, receive: (frame: Record<string, 
     },
     [send],
   );
-  return { connected, send, sendWhenLive };
+  return { connected: !!generation, generation, send, sendWhenLive };
 }

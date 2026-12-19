@@ -25,23 +25,11 @@ interface WorkspaceState {
 type Action =
   | { type: "frame"; frame: Record<string, unknown> }
   | { type: "batch"; batch: PendingEvent[] }
-  | { type: "loading"; wsId: string }
-  | { type: "requested"; refetch: WorkspaceState["refetch"] };
+  | { type: "loading"; wsId: string };
 
 export function workspaceReducer(state: WorkspaceState, action: Action): WorkspaceState {
   const { workspaces, refetch } = state;
   switch (action.type) {
-    case "requested": {
-      if (refetch === action.refetch) return { workspaces, refetch: new Map() };
-      const pending = new Map(refetch);
-      for (const [wsId, ids] of action.refetch) {
-        const remaining = new Set(pending.get(wsId));
-        for (const id of ids) remaining.delete(id);
-        if (remaining.size) pending.set(wsId, remaining);
-        else pending.delete(wsId);
-      }
-      return { workspaces, refetch: pending };
-    }
     case "batch":
       return { refetch, workspaces: applyStreamBatch(workspaces, action.batch) };
     case "loading":
@@ -120,11 +108,25 @@ function reduceFrame(state: WorkspaceState, msg: Record<string, unknown>): Works
   if (updated === w) return state;
   const next = workspaces.slice();
   next[index] = updated;
-  if (msg.type === "workspace_messages" && msg.before == null && w.messagesLoaded) {
-    const ids = downgradedMessageIds(w.messages, updated.messages);
-    if (ids.length) {
+  const owed = refetch.get(wsId);
+  const latest = msg.type === "workspace_messages" && msg.before == null && w.messagesLoaded;
+  if (
+    latest ||
+    (owed &&
+      (msg.type === "message_details" ||
+        msg.type === "message_removed" ||
+        msg.type === "workspace_archived"))
+  ) {
+    const ids = new Set(latest ? downgradedMessageIds(w.messages, updated.messages) : []);
+    if (owed) {
+      for (const message of updated.messages) {
+        if (message.detail === "summary" && owed.has(message.id)) ids.add(message.id);
+      }
+    }
+    if (ids.size || owed) {
       const pending = new Map(refetch);
-      pending.set(wsId, new Set([...(pending.get(wsId) ?? []), ...ids]));
+      if (ids.size) pending.set(wsId, ids);
+      else pending.delete(wsId);
       return { workspaces: next, refetch: pending };
     }
   }

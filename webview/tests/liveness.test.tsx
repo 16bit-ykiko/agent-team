@@ -167,7 +167,57 @@ describe("connection liveness", () => {
     expect(next.frames().filter((f) => f.type === "load_message_details")).toEqual([
       { type: "load_message_details", workspaceId: "w", messageId: "m1" },
     ]);
+
+    const reconnect = (socket: FakeSocket) => {
+      act(() => socket.drop());
+      act(() => {
+        vi.advanceTimersByTime(2001);
+      });
+      const replacement = FakeSocket.instances.at(-1)!;
+      act(() => replacement.open());
+      replacement.receive({ ...init, workspaces: [W] });
+      return replacement;
+    };
+    const third = reconnect(next);
+    third.receive(summary);
+    third.receive(summary);
+    expect(third.frames().filter((f) => f.type === "load_message_details")).toEqual([
+      { type: "load_message_details", workspaceId: "w", messageId: "m1" },
+    ]);
+    third.receive({
+      type: "message_details",
+      workspaceId: "w",
+      messageId: "m1",
+      events: page.messages[0].events,
+    });
+    expect(
+      reconnect(third)
+        .frames()
+        .filter((f) => f.type === "load_message_details"),
+    ).toEqual([]);
   });
+  it.each(["message_removed", "workspace_archived", "workspace_deleted"])(
+    "drops outstanding detail requests on %s",
+    (type) => {
+      const { ws } = connected();
+      const page = { type: "workspace_messages", workspaceId: "w" };
+      ws.receive({
+        ...page,
+        messages: [liveMessage({ events: [{ kind: "thinking", content: "body" }] })],
+      });
+      ws.receive({ ...page, messages: [liveMessage({ detail: "summary" })] });
+      expect(ws.frames().at(-1)?.type).toBe("load_message_details");
+      ws.receive({ type, workspaceId: "w", messageId: "m1" });
+      act(() => ws.drop());
+      act(() => {
+        vi.advanceTimersByTime(2001);
+      });
+      const next = FakeSocket.instances.at(-1)!;
+      act(() => next.open());
+      next.receive({ ...init, workspaces: [W] });
+      expect(next.frames().filter((f) => f.type === "load_message_details")).toEqual([]);
+    },
+  );
   it("keeps a healthy socket when the server answers the probe", () => {
     renderHook(() => useServer());
     const ws = FakeSocket.instances[0];

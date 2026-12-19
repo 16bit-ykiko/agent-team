@@ -190,13 +190,17 @@ export function useServer() {
   const [demoConnected, setDemoConnected] = useState(false);
   const connected = connection.connected || demoConnected;
 
+  const { generation } = connection;
+  const requested = useRef({ generation, ids: new Map<string, Set<string>>() });
   useEffect(() => {
-    if (!connected || !refetch.size) return;
+    if (!connected) return;
+    const last = requested.current;
     for (const [wsId, ids] of refetch) {
-      for (const id of ids) if (!loadMessageDetails(wsId, id)) return;
+      const sent = last.generation === generation ? last.ids.get(wsId) : undefined;
+      for (const id of ids) if (!sent?.has(id) && !loadMessageDetails(wsId, id)) return;
     }
-    dispatch({ type: "requested", refetch });
-  }, [connected, refetch, loadMessageDetails]);
+    requested.current = { generation, ids: refetch };
+  }, [connected, generation, refetch, loadMessageDetails]);
 
   useEffect(() => {
     let disposed = false;
