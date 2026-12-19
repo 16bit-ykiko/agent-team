@@ -1059,12 +1059,12 @@ button {
 }
 .message {
   display: flex;
-  gap: 12px;
-  padding: 8px 20px;
+  flex-direction: column;
+  padding: 10px 20px;
   line-height: 1.55;
 }
 .message-compact {
-  padding-top: 0;
+  padding-top: 2px;
   padding-bottom: 6px;
 }
 .message-highlight {
@@ -1078,23 +1078,45 @@ button {
     background: transparent;
   }
 }
-.message-gutter {
+/* Header row sits above the body so body text aligns flush-left with the
+   avatar and keeps symmetric horizontal margins on desktop and mobile. */
+.message-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  min-width: 0;
+}
+.message-head-tall {
+  gap: 10px;
+}
+.message-avatar {
   flex-shrink: 0;
-  width: 32px;
-  padding-top: 2px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.message-avatar .avatar-user {
+  width: 24px;
+  height: 24px;
+  font-size: 12px;
 }
 .message-avatar-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
+  width: 24px;
+  height: 24px;
   padding: 0;
   background: none;
   border: none;
   border-radius: 50%;
   cursor: pointer;
   transition: box-shadow 0.12s;
+}
+.message-head-tall .message-avatar-btn {
+  width: 32px;
+  height: 32px;
 }
 @media (hover: hover) {
   .message-avatar-btn:hover {
@@ -1105,15 +1127,20 @@ button {
   outline: none;
   box-shadow: 0 0 0 2px var(--accent);
 }
-.message-body {
+.message-meta {
   flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.message-body {
   min-width: 0;
 }
 .message-header {
   display: flex;
   align-items: center;
   gap: 7px;
-  margin-bottom: 4px;
   min-width: 0;
 }
 .message-author {
@@ -1171,6 +1198,9 @@ button {
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
+  margin: 0;
+}
+.message-compact .message-status {
   margin: 1px 0 5px;
 }
 .status-chip {
@@ -2094,7 +2124,9 @@ button.action-target:hover {
 
 .system-message {
   display: flex;
+  align-items: center;
   justify-content: center;
+  gap: 6px;
   padding: 4px 20px;
   color: var(--text-muted);
   font-size: 12px;
@@ -2106,10 +2138,9 @@ button.action-target:hover {
 .system-avatar {
   width: 16px;
   height: 16px;
-  margin-right: 6px;
+  flex-shrink: 0;
   border-radius: 50%;
   object-fit: cover;
-  align-self: center;
 }
 .system-message strong {
   color: var(--text-secondary);
@@ -3135,23 +3166,37 @@ button.action-target:hover {
     padding: 8px 0 12px;
   }
 
-  /* Messages: smaller gutter, tighter nesting so tool/thinking content
-     keeps most of the width instead of marching to the right. */
+  /* Messages: symmetric margins with avatar inline in the header row so body
+     text and nested lists use the full mobile width. */
   .message {
-    padding: 6px 10px;
+    padding: 8px 14px;
+  }
+  .message-compact {
+    padding-top: 2px;
+    padding-bottom: 6px;
+  }
+  .message-head {
     gap: 8px;
+    margin-bottom: 5px;
   }
-  .message-gutter {
-    width: 28px;
+  .message-avatar .avatar-user {
+    font-size: 11px;
   }
-  .avatar-user,
-  .message-gutter .agent-avatar {
-    width: 28px !important;
-    height: 28px !important;
+  .message-avatar .avatar-user,
+  .message-avatar-btn,
+  .message-avatar .agent-avatar,
+  .message-avatar .agent-avatar img {
+    width: 22px !important;
+    height: 22px !important;
   }
-  .message-gutter .agent-avatar img {
-    width: 28px !important;
-    height: 28px !important;
+  .message-head-tall .message-avatar-btn,
+  .message-head-tall .message-avatar .agent-avatar,
+  .message-head-tall .message-avatar .agent-avatar img {
+    width: 30px !important;
+    height: 30px !important;
+  }
+  .system-message {
+    padding: 4px 14px;
   }
   .message-content {
     font-size: 13px;

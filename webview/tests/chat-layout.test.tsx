@@ -342,4 +342,68 @@ describe("the transcript's rules", () => {
     expect(rule(".subagent-failed .subagent-summary").body).toMatch(/var\(--error\)/);
     expect(rule(".banner-error .banner-label").body).toMatch(/var\(--error\)/);
   });
+
+  it("places the avatar inline in a full-width header above symmetric message bodies", () => {
+    const phone = "@media (max-width: 768px), (max-height: 500px)";
+    expect(rule(".message").body).toMatch(/flex-direction:\s*column/);
+    expect(rule(".message").body).toMatch(/padding:\s*10px 20px/);
+    expect(rule(".message", phone).body).toMatch(/padding:\s*8px 14px/);
+    expect(rule(".message-head").body).toMatch(/align-items:\s*center/);
+    expect(rule(".system-message", phone).body).toMatch(/padding:\s*4px 14px/);
+
+    const agentWithStatus = render(
+      <MessageItem
+        msg={{
+          id: "m-status",
+          kind: "agent",
+          agentId: "a1",
+          content: "All good.",
+          timestamp: 0,
+          status: "done",
+          effort: "high",
+          context: { tokens: 12_000, window: 200_000 },
+        }}
+        agents={[agent]}
+      />,
+    ).container;
+    expect(agentWithStatus.querySelector(".message-gutter")).toBeNull();
+    expect(agentWithStatus.querySelector(".message-head.message-head-tall")).not.toBeNull();
+    expect(agentWithStatus.querySelector(".message-head .message-status")).not.toBeNull();
+    expect(agentWithStatus.querySelector(".message-body .message-status")).toBeNull();
+
+    const leadMsg = render(
+      <MessageItem
+        msg={{
+          id: "m-lead",
+          kind: "user",
+          agentId: null,
+          content: "Do this next",
+          timestamp: 0,
+          status: "done",
+          from: { workspaceId: "w-lead", name: "Lead", role: "lead" },
+        }}
+        agents={[agent]}
+      />,
+    ).container;
+    expect(leadMsg.querySelector(".message-head")).not.toBeNull();
+    expect(leadMsg.querySelector(".message-head-tall")).toBeNull();
+    expect(leadMsg.querySelector(".message-head .avatar-from")).not.toBeNull();
+
+    const userMsg = render(
+      <MessageItem
+        msg={{
+          id: "m-user",
+          kind: "user",
+          agentId: null,
+          content: "Hello",
+          timestamp: 0,
+          status: "done",
+        }}
+        agents={[agent]}
+      />,
+    ).container;
+    expect(userMsg.querySelector(".message-head")).not.toBeNull();
+    expect(userMsg.querySelector(".message-head-tall")).toBeNull();
+    expect(userMsg.querySelector(".message-head .avatar-user")).not.toBeNull();
+  });
 });

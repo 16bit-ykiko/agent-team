@@ -1075,6 +1075,37 @@ export const MessageItem = memo(function MessageItem({
       </button>
     ) : null;
 
+  const hasStatus = !isUser && Boolean(msg.effort || msg.fast || msg.context);
+  const avatarSize = hasStatus ? 32 : 24;
+
+  const avatarEl = from ? (
+    <div className="avatar-user avatar-from">{ORIGIN_GLYPH[from.role]}</div>
+  ) : isUser ? (
+    <div className="avatar-user">
+      <img
+        src="avatars/ykiko.jpg"
+        alt="You"
+        style={{ width: "100%", height: "100%", borderRadius: "50%", objectFit: "cover" }}
+      />
+    </div>
+  ) : agent ? (
+    onOpenAgent ? (
+      <button
+        type="button"
+        className="message-avatar-btn"
+        title={`Inspect ${agent.name}`}
+        aria-label={`Inspect ${agent.name}`}
+        onClick={(e) => onOpenAgent(agent.id, e.currentTarget)}
+      >
+        <AgentAvatar agent={agent} size={avatarSize} />
+      </button>
+    ) : (
+      <AgentAvatar agent={agent} size={avatarSize} />
+    )
+  ) : (
+    <div className="avatar-user">?</div>
+  );
+
   return (
     <SessionLinkContext.Provider value={sessionLinks}>
       <TurnRunningContext.Provider value={streaming}>
@@ -1082,102 +1113,81 @@ export const MessageItem = memo(function MessageItem({
           id={`msg-${msg.id}`}
           className={`message${isUser ? " message-user" : " message-agent"}${compact ? " message-compact" : ""}${highlight ? " message-highlight" : ""}${msg.status === "queued" ? " message-queued" : ""}${msg.status === "error" ? " message-error" : ""}`}
         >
-          <div className="message-gutter">
-            {compact ? null : from ? (
-              <div className="avatar-user avatar-from">{ORIGIN_GLYPH[from.role]}</div>
-            ) : isUser ? (
-              <div className="avatar-user">
-                <img
-                  src="avatars/ykiko.jpg"
-                  alt="You"
-                  style={{ width: "100%", height: "100%", borderRadius: "50%", objectFit: "cover" }}
-                />
-              </div>
-            ) : agent ? (
-              onOpenAgent ? (
-                <button
-                  type="button"
-                  className="message-avatar-btn"
-                  title={`Inspect ${agent.name}`}
-                  aria-label={`Inspect ${agent.name}`}
-                  onClick={(e) => onOpenAgent(agent.id, e.currentTarget)}
-                >
-                  <AgentAvatar agent={agent} size={32} />
-                </button>
-              ) : (
-                <AgentAvatar agent={agent} size={32} />
-              )
-            ) : (
-              <div className="avatar-user">?</div>
-            )}
-          </div>
-          <div className="message-body">
-            {!compact && (
-              <div className="message-header">
-                {isUser ? (
-                  <>
-                    {from ? (
-                      <button
-                        className="message-author from-author"
-                        title="Open that session"
-                        onClick={() => onOpenWorkspace?.(from.workspaceId)}
-                      >
-                        {originLabel(from)}
-                      </button>
-                    ) : (
-                      <span className="message-author user-author">You</span>
-                    )}
-                    {msg.status === "queued" && (
-                      <span
-                        className="queued-badge"
-                        title={msg.steering ? "Sent into the running turn" : undefined}
-                      >
-                        queued
-                        {onCancelQueued && !msg.steering && (
-                          <button
-                            className="queued-cancel"
-                            title="Remove from queue"
-                            onClick={() => onCancelQueued(msg.id)}
-                          >
-                            ✕
-                          </button>
-                        )}
-                      </span>
-                    )}
-                  </>
-                ) : agent ? (
-                  <>
-                    <span className="message-author" style={{ color: agent.color }}>
-                      {agent.name}
-                    </span>
-                    {(() => {
-                      const modelId = msg.model ?? agent.model;
-                      return (
-                        <span
-                          className={`message-model mb-${backendOfModel(modelId)}`}
-                          title={modelId}
+          {!compact && (
+            <div className={`message-head${hasStatus ? " message-head-tall" : ""}`}>
+              <div className="message-avatar">{avatarEl}</div>
+              <div className="message-meta">
+                <div className="message-header">
+                  {isUser ? (
+                    <>
+                      {from ? (
+                        <button
+                          className="message-author from-author"
+                          title="Open that session"
+                          onClick={() => onOpenWorkspace?.(from.workspaceId)}
                         >
-                          {shortModel(modelId)}
+                          {originLabel(from)}
+                        </button>
+                      ) : (
+                        <span className="message-author user-author">You</span>
+                      )}
+                      {msg.status === "queued" && (
+                        <span
+                          className="queued-badge"
+                          title={msg.steering ? "Sent into the running turn" : undefined}
+                        >
+                          queued
+                          {onCancelQueued && !msg.steering && (
+                            <button
+                              className="queued-cancel"
+                              title="Remove from queue"
+                              onClick={() => onCancelQueued(msg.id)}
+                            >
+                              ✕
+                            </button>
+                          )}
                         </span>
-                      );
-                    })()}
-                  </>
-                ) : null}
-                <span className="message-time">{time}</span>
-                {streaming && <span className="streaming-dot" />}
-                {activity && <span className="activity-label">{activity}</span>}
-                {!streaming && quoteButton}
+                      )}
+                    </>
+                  ) : agent ? (
+                    <>
+                      <span className="message-author" style={{ color: agent.color }}>
+                        {agent.name}
+                      </span>
+                      {(() => {
+                        const modelId = msg.model ?? agent.model;
+                        return (
+                          <span
+                            className={`message-model mb-${backendOfModel(modelId)}`}
+                            title={modelId}
+                          >
+                            {shortModel(modelId)}
+                          </span>
+                        );
+                      })()}
+                    </>
+                  ) : null}
+                  <span className="message-time">{time}</span>
+                  {streaming && <span className="streaming-dot" />}
+                  {activity && <span className="activity-label">{activity}</span>}
+                  {!streaming && quoteButton}
+                </div>
+                {hasStatus && <MessageStatus msg={msg} />}
               </div>
-            )}
+            </div>
+          )}
+          <div className="message-body">
             {compact && (
-              <div className="compact-header">
-                <span className="message-time">{time}</span>
-                {streaming && <span className="streaming-dot" />}
-                {activity && <span className="activity-label">{activity}</span>}
-                {!streaming && quoteButton}
-              </div>
+              <>
+                <div className="compact-header">
+                  <span className="message-time">{time}</span>
+                  {streaming && <span className="streaming-dot" />}
+                  {activity && <span className="activity-label">{activity}</span>}
+                  {!streaming && quoteButton}
+                </div>
+                {hasStatus && <MessageStatus msg={msg} />}
+              </>
             )}
-            {!isUser && <MessageStatus msg={msg} />}
 
             {msg.forwardRef && (
               <div className="forward-ref">
