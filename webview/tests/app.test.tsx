@@ -636,14 +636,14 @@ describe("files panel", () => {
   it("opens the workspace folder from the rail, and a file named in a reply", async () => {
     boot([{ ...settled(1), content: "Changed `src/a.ts:3`." }], { others: ["w2"] });
     fireEvent.click(document.querySelector('.side-rail [aria-label="Files"]')!);
-    await act(async () => {});
+    await act(() => vi.dynamicImportSettled());
     expect(panel()!.querySelector(".dir-view")).not.toBeNull();
     expect(lastFetch()).toBe("api/file?ws=w1&path=.");
     fireEvent.click(panel()!.querySelector(".side-panel-close")!);
     expect(panel()).toBeNull();
 
     fireEvent.click(document.querySelector(".message-content .file-ref")!);
-    await act(async () => {});
+    await act(() => vi.dynamicImportSettled());
     expect(lastFetch()).toBe("api/file?ws=w1&path=src%2Fa.ts");
     expect(panel()!.querySelector(".code-mark")).not.toBeNull();
 
@@ -658,7 +658,7 @@ describe("files panel", () => {
     const input = document.querySelector("textarea")!;
     fireEvent.input(input, { target: { value: "context first" } });
     fireEvent.click(document.querySelector(".message-content .file-ref")!);
-    await act(async () => {});
+    await act(() => vi.dynamicImportSettled());
     const pickAll = () =>
       act(() => {
         const range = document.createRange();
@@ -690,7 +690,7 @@ describe("files panel", () => {
 
     // A panel maximised over the chat covers the composer too.
     fireEvent.click(document.querySelector(".message-content .file-ref")!);
-    await act(async () => {});
+    await act(() => vi.dynamicImportSettled());
     fireEvent.click(panel()!.querySelector(".side-panel-max")!);
     expect(panel()!.classList.contains("maximized")).toBe(true);
     pickAll();
@@ -701,7 +701,7 @@ describe("files panel", () => {
   it("keeps where the reader went in each session's panel", async () => {
     boot([settled(1)], { others: ["w2"] });
     fireEvent.click(document.querySelector('.side-rail [aria-label="Files"]')!);
-    await act(async () => {});
+    await act(() => vi.dynamicImportSettled());
     fireEvent.click(panel()!.querySelector(".dir-entry")!);
     await act(async () => {});
     expect(lastFetch()).toBe("api/file?ws=w1&path=%2Ftmp%2Fb.ts");
@@ -745,7 +745,7 @@ describe("changes panel", () => {
   it("opens the session's changes from the rail, and a changed file in the Files panel", async () => {
     boot([settled(1)], { others: ["w2"] });
     fireEvent.click(document.querySelector('.side-rail [aria-label="Changes"]')!);
-    await act(async () => {});
+    await act(() => vi.dynamicImportSettled());
     expect(urls).toEqual(["api/diff?ws=w1&dir=%2Ftmp"]);
     const panel = aside("Changes")!;
     expect(panel.querySelector(".change-entry")).not.toBeNull();
@@ -764,7 +764,7 @@ describe("changes panel", () => {
 
     // Another session's changes are its own.
     fireEvent.click(document.querySelector('.side-rail [aria-label="Changes"]')!);
-    await act(async () => {});
+    await act(() => vi.dynamicImportSettled());
     selectWorkspace("w2");
     await act(async () => {});
     expect(urls.at(-1)).toBe("api/diff?ws=w2&dir=%2Ftmp");

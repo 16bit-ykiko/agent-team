@@ -528,19 +528,21 @@ describe("the agent popover and board auto-selection in the app", () => {
     expect(headerRail.querySelectorAll(".rail-btn")).toHaveLength(3);
   });
 
-  it("opens the board pre-selected to the open worker session's linked objective", () => {
+  it("opens the board pre-selected to the open worker session's linked objective", async () => {
     boot("w1");
     fireEvent.click(document.querySelector('.side-rail [aria-label="Objectives of clice"]')!);
+    await act(() => vi.dynamicImportSettled());
     expect(document.querySelector(".bp-detail-title")!.textContent).toBe("C++20 modules");
     fireEvent.click(document.querySelector(".bp-close")!);
 
     // From lead (not linked to a single worker objective), the board opens without a selection.
     fireEvent.click(document.querySelector(".ws-group-header")!);
     fireEvent.click(document.querySelector('.side-rail [aria-label="Objectives of clice"]')!);
+    await act(() => vi.dynamicImportSettled());
     expect(document.querySelector(".bp-detail-title")).toBeNull();
   });
 
-  it("prefers doing work over a dropped assignment, and falls back to archived links in the board", () => {
+  it("prefers doing work over a dropped assignment, and falls back to archived links in the board", async () => {
     const droppedFirst: Project = {
       ...project,
       objectives: [
@@ -558,11 +560,12 @@ describe("the agent popover and board auto-selection in the app", () => {
     };
     boot("w1", [lead, w1], [opus], [droppedFirst]);
     fireEvent.click(document.querySelector('.side-rail [aria-label="Objectives of clice"]')!);
+    await act(() => vi.dynamicImportSettled());
     expect(document.querySelector(".bp-detail-title")!.textContent).toBe("Current work");
     fireEvent.click(document.querySelector(".bp-close")!);
   });
 
-  it("opens the archive view and details when a session's only linked objective is archived", () => {
+  it("opens the archive view and details when a session's only linked objective is archived", async () => {
     const archivedOnly: Project = {
       ...project,
       objectives: [
@@ -577,6 +580,7 @@ describe("the agent popover and board auto-selection in the app", () => {
     };
     boot("w1", [lead, w1], [opus], [archivedOnly]);
     fireEvent.click(document.querySelector('.side-rail [aria-label="Objectives of clice"]')!);
+    await act(() => vi.dynamicImportSettled());
     expect(document.querySelector(".bp-detail-title")!.textContent).toBe("Shipped feature");
     expect(document.querySelector(".bp-archive-toggle")?.getAttribute("aria-pressed")).toBe("true");
     expect(document.querySelector(".bp-card.selected")?.textContent).toContain("Shipped feature");

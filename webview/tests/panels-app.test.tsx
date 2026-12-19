@@ -46,14 +46,24 @@ beforeEach(() => {
   });
   vi.stubGlobal(
     "fetch",
-    vi.fn(() =>
-      Promise.resolve({
-        ok: true,
-        status: 200,
-        json: () =>
-          Promise.resolve({ kind: "dir", path: "/repo/clice", truncated: false, entries: [] }),
-      }),
-    ),
+    vi.fn((url: string) => {
+      if (url.startsWith("api/diff?"))
+        return Promise.resolve(
+          Response.json({
+            top: "/repo/clice",
+            branch: "main",
+            base: "main",
+            against: "HEAD",
+            files: [],
+            truncated: false,
+          }),
+        );
+      if (url.startsWith("api/file?"))
+        return Promise.resolve(
+          Response.json({ kind: "dir", path: "/repo/clice", truncated: false, entries: [] }),
+        );
+      throw new Error("Unexpected request " + url);
+    }),
   );
   FakeSocket.instances = [];
   vi.stubGlobal("WebSocket", FakeSocket);
@@ -77,8 +87,12 @@ function boot(active: string, workspaces = [lead, worker]) {
   );
   return utils;
 }
-const rail = (label: string) =>
+const rail = async (label: string) => {
   fireEvent.click(document.querySelector(`.side-rail [aria-label="${label}"]`)!);
+  await act(() => vi.dynamicImportSettled());
+  if (label === "Files") expect(panel().textContent).toContain("Empty folder");
+  if (label === "Changes") expect(panel().textContent).toContain("No changes");
+};
 const panel = () => document.querySelector(".side-panel") as HTMLElement;
 const resize = (width: number) =>
   act(() => {
@@ -100,10 +114,10 @@ describe("the chat header's title", () => {
 });
 
 describe("panel widths", () => {
-  it("give the Files and Changes panels a wide automatic and saved width", () => {
+  it("give the Files and Changes panels a wide automatic and saved width", async () => {
     vi.stubGlobal("innerWidth", 2560);
     boot("lead");
-    rail("Files");
+    await rail("Files");
     expect(panel().getAttribute("aria-label")).toBe("Files");
     expect(panel().style.width).toBe("1075px");
     const edge = document.querySelector(".side-panel-resize")!;
@@ -112,7 +126,7 @@ describe("panel widths", () => {
     fireEvent.pointerUp(edge, { pointerId: 1 });
     expect(panel().style.width).toBe("1175px");
     expect(localStorage.getItem("filesPanelWidth")).toBe("1175");
-    rail("Changes");
+    await rail("Changes");
     expect(panel().getAttribute("aria-label")).toBe("Changes");
     expect(panel().style.width).toBe("1175px");
     fireEvent.doubleClick(document.querySelector(".side-panel-resize")!);
@@ -120,10 +134,10 @@ describe("panel widths", () => {
     expect(localStorage.getItem("filesPanelWidth")).toBeNull();
   });
 
-  it("leave the chat its room when the window narrows", () => {
+  it("leave the chat its room when the window narrows", async () => {
     vi.stubGlobal("innerWidth", 1440);
     boot("lead");
-    rail("Files");
+    await rail("Files");
     expect(panel().style.width).toBe("605px");
     resize(960);
     // 960 - 260 (sidebar) - 44 (rail) - 360 (the chat's least), or the panel's least.
@@ -132,25 +146,25 @@ describe("panel widths", () => {
 });
 
 describe("docked or floating", () => {
-  it("docks unless floating was chosen, and saves a change", () => {
+  it("docks unless floating was chosen, and saves a change", async () => {
     localStorage.setItem("panelDock", "0");
     const first = boot("lead");
-    rail("Changes");
+    await rail("Changes");
     expect(panel().className).toContain("floating");
     first.unmount();
     localStorage.removeItem("panelDock");
     boot("lead");
-    rail("Changes");
+    await rail("Changes");
     expect(panel().className).toContain("docked");
     fireEvent.click(document.querySelector(".side-panel-pin")!);
     expect(panel().className).toContain("floating");
     expect(localStorage.getItem("panelDock")).toBe("0");
   });
 
-  it("floats a pinned panel over a chat too narrow to use, and docks it again", () => {
+  it("floats a pinned panel over a chat too narrow to use, and docks it again", async () => {
     vi.stubGlobal("innerWidth", 1440);
     boot("lead");
-    rail("Files");
+    await rail("Files");
     expect(panel().className).toContain("docked");
     // 900 - 260 (sidebar) - 44 (rail) - 300 (the panel) leaves the chat 296px:
     // narrow, but Send is in view.
@@ -168,33 +182,34 @@ describe("docked or floating", () => {
 });
 
 describe("a maximised panel", () => {
-  it("steps back when another panel is opened", () => {
+  it("steps back when another panel is opened", async () => {
     boot("lead");
-    rail("Changes");
+    await rail("Changes");
     fireEvent.click(document.querySelector(".side-panel-max")!);
     expect(panel().className).toContain("maximized");
-    rail("Files");
+    await rail("Files");
     expect(panel().className).not.toContain("maximized");
     expect(document.querySelector(".side-panel-pin")).not.toBeNull();
   });
 
-  it("does not follow to a workspace picked in the sidebar", () => {
+  it("does not follow to a workspace picked in the sidebar", async () => {
     boot("lead");
-    rail("Files");
+    await rail("Files");
     fireEvent.click(document.querySelector(".side-panel-max")!);
     fireEvent.click(
       [...document.querySelectorAll(".task-item")].find((el) =>
         el.textContent?.includes("modules"),
       )!,
     );
+    await act(() => vi.dynamicImportSettled());
     expect(panel().className).not.toContain("maximized");
   });
 });
 
 describe("panel chrome", () => {
-  it("titles every panel over the same second line, and keeps the pin's label", () => {
+  it("titles every panel over the same second line, and keeps the pin's label", async () => {
     boot("lead");
-    rail("Files");
+    await rail("Files");
     expect(document.querySelector(".side-panel-sub")!.textContent).toBe("clice");
     const pin = () => document.querySelector(".side-panel-pin")!;
     const [label, pressed] = [pin().getAttribute("title"), pin().getAttribute("aria-pressed")];
@@ -203,13 +218,13 @@ describe("panel chrome", () => {
     expect(pin().getAttribute("aria-pressed")).not.toBe(pressed);
   });
 
-  it("sets the board apart in the rail, and cuts the folder path at its front", () => {
+  it("sets the board apart in the rail, and cuts the folder path at its front", async () => {
     boot("lead");
     expect(document.querySelector(".side-rail .rail-page")!.getAttribute("aria-label")).toBe(
       "Objectives of clice",
     );
     expect(document.querySelector(".ws-info-path")!.textContent).toBe("/repo/clice");
-    rail("Objectives of clice");
+    await rail("Objectives of clice");
     expect(document.querySelector(".bp-head .bp-close svg")).not.toBeNull();
   });
 });
