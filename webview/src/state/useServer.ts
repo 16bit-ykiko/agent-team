@@ -435,6 +435,7 @@ export function useServer() {
   const [hostConfigs, setHostConfigs] = useState<Record<string, HostConfig>>({});
   const [systemStatus, setSystemStatus] = useState<SystemStatus | null>(null);
   const [archiveAfterDays, setArchiveAfterDays] = useState<number>(0);
+  const [voiceEnabled, setVoiceEnabled] = useState<boolean>(false);
   const [lastError, setLastError] = useState<string | null>(null);
   const [searchResults, setSearchResults] = useState<{ query: string; hits: SearchHit[] }>({
     query: "",
@@ -548,10 +549,12 @@ export function useServer() {
             accounts?: string[];
             defaultAccount?: string | null;
             archiveAfterDays?: number;
+            voiceEnabled?: boolean;
           };
           setAccounts(cfgExtra.accounts ?? []);
           setDefaultAccountState(cfgExtra.defaultAccount ?? null);
           setArchiveAfterDays(cfgExtra.archiveAfterDays ?? 0);
+          setVoiceEnabled(Boolean(cfgExtra.voiceEnabled));
           if (config.commands) setCommands(config.commands);
           if (config.hosts) setHostConfigs(config.hosts);
           if (msg.hosts) setHosts(msg.hosts as HostInfo[]);
@@ -963,6 +966,7 @@ export function useServer() {
         case "config_update":
           setAccounts((msg.accounts as string[]) ?? []);
           setDefaultAccountState((msg.defaultAccount as string | null) ?? null);
+          if (typeof msg.voiceEnabled === "boolean") setVoiceEnabled(msg.voiceEnabled);
           break;
 
         case "default_account":
@@ -1140,6 +1144,7 @@ export function useServer() {
     hostConfigs,
     systemStatus,
     archiveAfterDays,
+    voiceEnabled,
     lastError,
     clearError: useCallback(() => setLastError(null), []),
     loadMessages: useCallback(

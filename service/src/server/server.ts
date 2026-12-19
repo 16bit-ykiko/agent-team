@@ -27,7 +27,13 @@ import {
   saveSettings,
   RuntimeSettings,
 } from "../workspace/state";
-import { loadConfig, AppConfig, effectiveAccount, pickFailoverAccount } from "../config/config";
+import {
+  loadConfig,
+  AppConfig,
+  effectiveAccount,
+  isVoiceEnabled,
+  pickFailoverAccount,
+} from "../config/config";
 import {
   AGENT_PRESETS,
   MODEL_OPTIONS,
@@ -47,6 +53,7 @@ import { mergeLocalCommands } from "./commands";
 import { HttpHandler } from "./http";
 import { QuotaMonitor } from "./quota";
 import { SystemMonitor } from "./system";
+import { buildWorkspaceVoiceContext } from "./voice";
 
 function stripEventsInnerEvents(events: StreamEvent[]): StreamEvent[] {
   return events.map((e) => {
@@ -146,6 +153,12 @@ export class Server {
       (id) => {
         const project = this.workspaces.get(id)?.projectLink?.projectId;
         return project && this.projects.paths(project)?.notesDir;
+      },
+      undefined,
+      () => this.config.voice,
+      (id) => {
+        const ws = this.workspaces.get(id);
+        return ws ? buildWorkspaceVoiceContext(ws) : undefined;
       },
     );
     this.httpServer = http.createServer((req, res) => this.http.handle(req, res));
@@ -286,6 +299,7 @@ export class Server {
         commands: this.commands,
         hosts: this.config.hosts,
         archiveAfterDays: this.config.workspace.archive_after_days,
+        voiceEnabled: isVoiceEnabled(this.config),
       },
       hosts: this.hostRegistry.getAllInfo(),
       projects: this.projects.list(),
@@ -856,6 +870,7 @@ export class Server {
         type: "config_update",
         accounts: Object.keys(this.config.accounts),
         defaultAccount: this.defaultAccount,
+        voiceEnabled: isVoiceEnabled(this.config),
       });
       console.log("[config] reloaded config.toml");
     });

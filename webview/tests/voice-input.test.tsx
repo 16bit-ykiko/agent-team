@@ -1,0 +1,380 @@
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { render, act, fireEvent } from "@testing-library/react";
+import { App } from "../src/App";
+import {
+  appendTranscriptToDraft,
+  formatElapsed,
+  pickAudioMimeType,
+} from "../src/workspace/VoiceRecorder";
+import type { AgentInfo } from "../src/state/useServer";
+
+class FakeSocket {
+  static instances: FakeSocket[] = [];
+  static CONNECTING = 0;
+  static OPEN = 1;
+  static CLOSING = 2;
+  static CLOSED = 3;
+  readyState = FakeSocket.CONNECTING;
+  sent: string[] = [];
+  onopen: (() => void) | null = null;
+  onclose: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+  onmessage: ((e: { data: string }) => void) | null = null;
+  constructor(public url: string) {
+    FakeSocket.instances.push(this);
+  }
+  open() {
+    this.readyState = FakeSocket.OPEN;
+    this.onopen?.();
+  }
+  receive(frame: unknown) {
+    act(() => this.onmessage?.({ data: JSON.stringify(frame) }));
+  }
+  send(data: string) {
+    this.sent.push(data);
+  }
+  close() {
+    this.readyState = FakeSocket.CLOSED;
+  }
+  frames(): Array<Record<string, unknown>> {
+    return this.sent.map((s) => JSON.parse(s) as Record<string, unknown>);
+  }
+}
+
+class FakeTrack {
+  stopped = false;
+  stop = vi.fn(() => {
+    this.stopped = true;
+  });
+}
+
+class FakeStream {
+  tracks: FakeTrack[];
+  constructor() {
+    this.tracks = [new FakeTrack()];
+  }
+  getTracks() {
+    return this.tracks;
+  }
+}
+
+class FakeMediaRecorder {
+  static instances: FakeMediaRecorder[] = [];
+  static supported = new Set(["audio/webm;codecs=opus", "audio/webm"]);
+  static isTypeSupported = (mime: string) => FakeMediaRecorder.supported.has(mime);
+
+  state: "inactive" | "recording" = "inactive";
+  mimeType: string;
+  ondataavailable: ((ev: { data: Blob }) => void) | null = null;
+  onstop: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+
+  constructor(
+    public stream: FakeStream,
+    opts?: { mimeType?: string },
+  ) {
+    this.mimeType = opts?.mimeType ?? "audio/webm";
+    FakeMediaRecorder.instances.push(this);
+  }
+
+  start = vi.fn(() => {
+    this.state = "recording";
+  });
+
+  stop = vi.fn(() => {
+    if (this.state === "inactive") return;
+    this.state = "inactive";
+    this.ondataavailable?.({
+      data: new Blob(["recorded-audio"], { type: this.mimeType }),
+    });
+    this.onstop?.();
+  });
+}
+
+const AGENT: AgentInfo = {
+  id: "a1",
+  name: "Alice",
+  model: "claude-opus-5-5",
+  avatar: "🤖",
+  color: "#888",
+  isDefault: true,
+};
+
+function bootApp(voiceEnabled: boolean) {
+  render(<App />);
+  const sock = FakeSocket.instances.at(-1)!;
+  act(() => sock.open());
+  sock.receive({
+    type: "init",
+    workspaces: [
+      {
+        id: "w1",
+        name: "voice-test",
+        project: "agent-team",
+        hostId: "local",
+        cwd: "/tmp",
+        agents: [AGENT],
+        messages: [],
+        createdAt: 1,
+      },
+    ],
+    config: { presets: [], models: [], commands: [], hosts: {}, voiceEnabled },
+    hosts: [],
+  });
+  sock.receive({ type: "workspace_messages", workspaceId: "w1", messages: [], hasMore: false });
+  return sock;
+}
+
+describe("voice helpers", () => {
+  it("picks opus webm first and falls back to mp4 for iOS Safari", () => {
+    expect(pickAudioMimeType((m) => m === "audio/webm;codecs=opus")).toBe("audio/webm;codecs=opus");
+    expect(pickAudioMimeType((m) => m === "audio/mp4")).toBe("audio/mp4");
+    expect(pickAudioMimeType(() => false)).toBeUndefined();
+  });
+
+  it("formats elapsed duration cleanly", () => {
+    expect(formatElapsed(0)).toBe("0:00");
+    expect(formatElapsed(8)).toBe("0:08");
+    expect(formatElapsed(65)).toBe("1:05");
+  });
+
+  it("appends transcripts into existing drafts with natural spacing", () => {
+    expect(appendTranscriptToDraft("", "选第二个方案")).toBe("选第二个方案");
+    expect(appendTranscriptToDraft("看一下", "Mermaid 图")).toBe("看一下 Mermaid 图");
+    expect(appendTranscriptToDraft("先修这个。", "然后跑测试")).toBe("先修这个。然后跑测试");
+    expect(appendTranscriptToDraft("line1\n", "line2")).toBe("line1\nline2");
+  });
+});
+
+describe("keyboard-less mobile voice input", () => {
+  let streams: FakeStream[];
+  let getUserMedia: ReturnType<typeof vi.fn<() => Promise<FakeStream>>>;
+  let fetchMock: ReturnType<typeof vi.fn<(...args: unknown[]) => Promise<unknown>>>;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    FakeSocket.instances = [];
+    FakeMediaRecorder.instances = [];
+    streams = [];
+    getUserMedia = vi.fn<() => Promise<FakeStream>>(() => {
+      const s = new FakeStream();
+      streams.push(s);
+      return Promise.resolve(s);
+    });
+    fetchMock = vi.fn<(...args: unknown[]) => Promise<unknown>>();
+
+    vi.stubGlobal("WebSocket", FakeSocket);
+    vi.stubGlobal("MediaRecorder", FakeMediaRecorder);
+    vi.stubGlobal("fetch", fetchMock);
+    Object.defineProperty(window, "isSecureContext", { value: true, configurable: true });
+    Object.defineProperty(navigator, "mediaDevices", {
+      value: { getUserMedia },
+      configurable: true,
+    });
+    Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+    Element.prototype.scrollIntoView = vi.fn();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it("hides the mic button when voiceEnabled is false and toggles live via config_update", () => {
+    const sock = bootApp(false);
+    expect(document.querySelector(".btn-voice")).toBeNull();
+
+    sock.receive({ type: "config_update", accounts: [], defaultAccount: null, voiceEnabled: true });
+    expect(document.querySelector(".btn-voice")).not.toBeNull();
+
+    sock.receive({
+      type: "config_update",
+      accounts: [],
+      defaultAccount: null,
+      voiceEnabled: false,
+    });
+    expect(document.querySelector(".btn-voice")).toBeNull();
+  });
+
+  it("shows a helpful notice on insecure HTTP instead of crashing", () => {
+    Object.defineProperty(window, "isSecureContext", { value: false, configurable: true });
+    bootApp(true);
+    fireEvent.click(document.querySelector(".btn-voice")!);
+    expect(document.querySelector(".info-toast")?.textContent).toContain("HTTPS");
+    expect(getUserMedia).not.toHaveBeenCalled();
+  });
+
+  it("blurs the textarea on start, transcribes into draft without focusing textarea, and stops mic tracks", async () => {
+    let resolveFetch!: (res: unknown) => void;
+    fetchMock.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveFetch = resolve;
+        }),
+    );
+
+    bootApp(true);
+    const textarea = document.querySelector("textarea")!;
+    fireEvent.change(textarea, { target: { value: "先看下" } });
+    textarea.focus();
+    expect(document.activeElement).toBe(textarea);
+
+    await act(async () => {
+      fireEvent.click(document.querySelector(".btn-voice")!);
+      await Promise.resolve();
+    });
+
+    // Keyboard is dismissed and composer morphed into compact recording bar.
+    expect(document.activeElement).not.toBe(textarea);
+    expect(document.querySelector(".voice-bar-recording")).not.toBeNull();
+    expect(document.querySelector(".input-row")?.classList.contains("voice-hidden")).toBe(true);
+
+    act(() => {
+      vi.advanceTimersByTime(3100);
+    });
+    expect(document.querySelector(".voice-timer")?.textContent).toBe("0:03");
+
+    // Tap Done -> mic tracks stop immediately and transcribing bar shows.
+    act(() => {
+      fireEvent.click(document.querySelector(".voice-btn-done")!);
+    });
+    expect(streams[0].tracks[0].stop).toHaveBeenCalledTimes(1);
+    expect(document.querySelector(".voice-bar-transcribing")?.textContent).toContain(
+      "Transcribing…",
+    );
+    expect(fetchMock).toHaveBeenCalledWith(
+      "api/transcribe?ws=w1",
+      expect.objectContaining({ method: "POST", credentials: "include" }),
+    );
+
+    await act(async () => {
+      resolveFetch({
+        ok: true,
+        status: 200,
+        json: () => Promise.resolve({ text: "Mermaid 图的细节" }),
+      });
+      await Promise.resolve();
+    });
+
+    // Transcript appended cleanly WITHOUT focusing textarea (OS keyboard stays closed).
+    expect(document.querySelector(".voice-bar")).toBeNull();
+    expect(textarea.value).toBe("先看下 Mermaid 图的细节");
+    expect(document.activeElement).not.toBe(textarea);
+  });
+
+  it("supports quick Send directly from the recording bar", async () => {
+    fetchMock.mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: () => Promise.resolve({ text: "选方案 2，直接开始实现" }),
+    });
+
+    const sock = bootApp(true);
+    await act(async () => {
+      fireEvent.click(document.querySelector(".btn-voice")!);
+      await Promise.resolve();
+    });
+
+    await act(async () => {
+      fireEvent.click(document.querySelector(".voice-btn-send")!);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const sent = sock.frames().find((f) => f.type === "send_message");
+    expect(sent).toMatchObject({
+      type: "send_message",
+      workspaceId: "w1",
+      content: "选方案 2，直接开始实现",
+    });
+    expect(document.querySelector("textarea")!.value).toBe("");
+    expect(document.activeElement).not.toBe(document.querySelector("textarea"));
+  });
+
+  it("preserves existing draft on error and lets the user retry with the held audio clip", async () => {
+    fetchMock
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 502,
+        json: () => Promise.resolve({ error: "Gemini API timeout" }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: () => Promise.resolve({ text: "重试成功" }),
+      });
+
+    bootApp(true);
+    const textarea = document.querySelector("textarea")!;
+    fireEvent.change(textarea, { target: { value: "保留草稿。" } });
+
+    await act(async () => {
+      fireEvent.click(document.querySelector(".btn-voice")!);
+      await Promise.resolve();
+    });
+
+    await act(async () => {
+      fireEvent.click(document.querySelector(".voice-btn-done")!);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(textarea.value).toBe("保留草稿。");
+    expect(document.querySelector(".voice-error-bar")?.textContent).toContain("Gemini API timeout");
+
+    await act(async () => {
+      fireEvent.click(document.querySelector(".voice-error-retry")!);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(document.querySelector(".voice-error-bar")).toBeNull();
+    expect(textarea.value).toBe("保留草稿。重试成功");
+    expect(document.activeElement).not.toBe(textarea);
+  });
+
+  it("stops all mic tracks immediately on cancel and on visibilitychange hidden", async () => {
+    bootApp(true);
+    await act(async () => {
+      fireEvent.click(document.querySelector(".btn-voice")!);
+      await Promise.resolve();
+    });
+    act(() => {
+      fireEvent.click(document.querySelector(".voice-btn-cancel")!);
+    });
+    expect(streams[0].tracks[0].stop).toHaveBeenCalledTimes(1);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    // Start again and lock screen / switch app -> tracks must stop immediately.
+    await act(async () => {
+      fireEvent.click(document.querySelector(".btn-voice")!);
+      await Promise.resolve();
+    });
+    Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+    act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(streams[1].tracks[0].stop).toHaveBeenCalledTimes(1);
+    expect(document.querySelector(".voice-bar")).toBeNull();
+
+    // pagehide also stops tracks immediately, and AudioContext errors are non-fatal.
+    Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+    vi.stubGlobal(
+      "AudioContext",
+      vi.fn(() => {
+        throw new Error("AudioContext blocked");
+      }),
+    );
+    await act(async () => {
+      fireEvent.click(document.querySelector(".btn-voice")!);
+      await Promise.resolve();
+    });
+    expect(document.querySelector(".voice-bar-recording")).not.toBeNull();
+    act(() => {
+      window.dispatchEvent(new Event("pagehide"));
+    });
+    expect(streams[2].tracks[0].stop).toHaveBeenCalledTimes(1);
+    expect(document.querySelector(".voice-bar")).toBeNull();
+  });
+});

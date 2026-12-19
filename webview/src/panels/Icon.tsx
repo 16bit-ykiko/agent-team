@@ -16,6 +16,8 @@ export const ICONS = {
   plus: "M8 3.5v9M3.5 8h9",
   snapshot: "M6 2.5v11M10 2.5v11M2.5 6h11M2.5 10h11",
   checklist: "M2.5 2.5h11v11h-11zM5.2 8.2l2 2 3.8-4.2",
+  mic: "M8 2a2 2 0 0 1 2 2v4a2 2 0 0 1-4 0V4a2 2 0 0 1 2-2zM4.5 7.5a3.5 3.5 0 0 0 7 0M8 11v3M6 14h4",
+  check: "M3 8.5l3.2 3.2L13 4.5",
 } as const;
 
 export type IconName = keyof typeof ICONS;

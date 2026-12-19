@@ -53,6 +53,29 @@ export interface CursorConfig {
   api_key: string;
 }
 
+export const DEFAULT_GEMINI_BASE_URL = "https://generativelanguage.googleapis.com";
+export const DEFAULT_VOICE_GEMINI_MODEL = "gemini-2.5-flash";
+export const DEFAULT_VOICE_OPENAI_BASE_URL = "https://api.openai.com/v1";
+export const DEFAULT_VOICE_OPENAI_MODEL = "whisper-1";
+
+// Shared Gemini API credentials (falls back to GEMINI_API_KEY env var).
+export interface GeminiConfig {
+  api_key?: string;
+  base_url: string;
+}
+
+export type VoiceProvider = "gemini" | "openai";
+
+// Speech-to-text configuration for mobile voice input.
+export interface VoiceConfig {
+  provider: VoiceProvider;
+  model: string;
+  api_key?: string;
+  base_url: string;
+  language?: string;
+  enabled: boolean;
+}
+
 // Browser control via the bundled `chrome-devtools` CLI (~/.config/cd4a/config.json).
 // Absent means `agent-team` leaves cd4a untouched; an empty [browser] auto-connects
 // to the local Chrome (or Windows Chrome on WSL2).
@@ -75,11 +98,32 @@ export interface AppConfig {
   hosts: Record<string, HostConfig>;
   providers: Record<string, ProviderConfig>;
   cursor: CursorConfig | null;
+  gemini: GeminiConfig | null;
+  voice: VoiceConfig | null;
   projects: ProjectsConfig;
   browser: BrowserConfig | null;
 }
 
-export function loadConfig(baseDir: string): AppConfig {
+export function isVoiceEnabled(config: Pick<AppConfig, "voice">): boolean {
+  return Boolean(config.voice?.enabled);
+}
+
+function readTrimmedString(
+  obj: Record<string, unknown> | undefined,
+  key: string,
+): string | undefined {
+  const value = obj?.[key];
+  return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
+function normalizeHttpBaseUrl(url: string, label: string): string {
+  if (!/^https?:\/\//.test(url)) {
+    throw new Error(`${label} base_url must start with http:// or https://`);
+  }
+  return url.replace(/\/+$/, "");
+}
+
+export function loadConfig(baseDir: string, env: NodeJS.ProcessEnv = process.env): AppConfig {
   const configPath = path.join(baseDir, "config.toml");
   if (!fs.existsSync(configPath)) {
     throw new Error(
@@ -163,6 +207,71 @@ export function loadConfig(baseDir: string): AppConfig {
       ? { api_key: rawCursor.api_key }
       : null;
 
+  const rawGemini = parsed.gemini as Record<string, unknown> | undefined;
+  const envGeminiKey = env.GEMINI_API_KEY?.trim() || undefined;
+  const geminiKey = readTrimmedString(rawGemini, "api_key") ?? envGeminiKey;
+  const rawGeminiBase = readTrimmedString(rawGemini, "base_url");
+  const geminiBase = rawGeminiBase
+    ? normalizeHttpBaseUrl(rawGeminiBase, "[gemini]")
+    : DEFAULT_GEMINI_BASE_URL;
+  const gemini: GeminiConfig | null =
+    geminiKey || rawGemini
+      ? {
+          ...(geminiKey && { api_key: geminiKey }),
+          base_url: geminiBase,
+        }
+      : null;
+
+  const rawVoice = parsed.voice as Record<string, unknown> | undefined;
+  let voice: VoiceConfig | null = null;
+  if (rawVoice !== undefined && (typeof rawVoice !== "object" || rawVoice === null)) {
+    throw new Error("[voice] must be a table");
+  }
+  if (rawVoice || gemini?.api_key) {
+    const rawProvider = rawVoice?.provider;
+    if (rawProvider !== undefined && rawProvider !== "gemini" && rawProvider !== "openai") {
+      throw new Error('[voice] provider must be "gemini" or "openai"');
+    }
+    if (rawVoice?.enabled !== undefined && typeof rawVoice.enabled !== "boolean") {
+      throw new Error("[voice] enabled must be a boolean");
+    }
+    const provider: VoiceProvider = rawProvider === "openai" ? "openai" : "gemini";
+    const explicitEnabled = typeof rawVoice?.enabled === "boolean" ? rawVoice.enabled : undefined;
+    const rawVoiceBase = readTrimmedString(rawVoice, "base_url");
+    const voiceBase = rawVoiceBase ? normalizeHttpBaseUrl(rawVoiceBase, "[voice]") : undefined;
+    const voiceKey = readTrimmedString(rawVoice, "api_key");
+    const language = readTrimmedString(rawVoice, "language");
+
+    if (provider === "gemini") {
+      const apiKey = voiceKey ?? gemini?.api_key;
+      const baseUrl = voiceBase ?? gemini?.base_url ?? DEFAULT_GEMINI_BASE_URL;
+      const model = readTrimmedString(rawVoice, "model") ?? DEFAULT_VOICE_GEMINI_MODEL;
+      const usable = Boolean(apiKey);
+      voice = {
+        provider: "gemini",
+        model,
+        ...(apiKey && { api_key: apiKey }),
+        base_url: baseUrl,
+        ...(language && { language }),
+        enabled: explicitEnabled === false ? false : usable,
+      };
+    } else {
+      const apiKey = voiceKey ?? (env.OPENAI_API_KEY?.trim() || undefined);
+      const baseUrl = voiceBase ?? DEFAULT_VOICE_OPENAI_BASE_URL;
+      const model = readTrimmedString(rawVoice, "model") ?? DEFAULT_VOICE_OPENAI_MODEL;
+      // OpenAI-compatible local ASR (Qwen3-ASR / faster-whisper) often needs no API key.
+      const usable = Boolean(apiKey || voiceBase);
+      voice = {
+        provider: "openai",
+        model,
+        ...(apiKey && { api_key: apiKey }),
+        base_url: baseUrl,
+        ...(language && { language }),
+        enabled: explicitEnabled === false ? false : usable,
+      };
+    }
+  }
+
   const rawProjects = parsed.projects as Record<string, unknown> | undefined;
   const rawDisabled = rawProjects?.disabled_backends;
   const disabled_backends = Array.isArray(rawDisabled)
@@ -224,7 +333,19 @@ export function loadConfig(baseDir: string): AppConfig {
     };
   }
 
-  return { server, workspace, auth, hosts, providers, accounts, cursor, projects, browser };
+  return {
+    server,
+    workspace,
+    auth,
+    hosts,
+    providers,
+    accounts,
+    cursor,
+    gemini,
+    voice,
+    projects,
+    browser,
+  };
 }
 
 // Which account a session should run on: an explicit per-agent account wins,

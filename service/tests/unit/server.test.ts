@@ -501,4 +501,33 @@ describe("server websocket", () => {
       false,
     );
   });
+
+  it("hot-reloads [gemini]/[voice] config and broadcasts voiceEnabled without leaking api_key", async () => {
+    const configPath = path.join(base, "config.toml");
+    const original = fs.readFileSync(configPath, "utf-8");
+    const { ws, next } = await connect();
+    try {
+      const init = await next("init");
+      expect((init.config as Record<string, unknown>).voiceEnabled).toBe(false);
+
+      const secret = "AIza-hot-reload-secret-value";
+      fs.writeFileSync(configPath, `${original}\n[gemini]\napi_key = "${secret}"\n`);
+      const enabledUpdate = await next("config_update");
+      expect(enabledUpdate.voiceEnabled).toBe(true);
+      expect(JSON.stringify(enabledUpdate)).not.toContain(secret);
+
+      const fresh = await connect();
+      const freshInit = await fresh.next("init");
+      fresh.ws.close();
+      expect((freshInit.config as Record<string, unknown>).voiceEnabled).toBe(true);
+      expect(JSON.stringify(freshInit)).not.toContain(secret);
+
+      fs.writeFileSync(configPath, original);
+      const disabledUpdate = await next("config_update");
+      expect(disabledUpdate.voiceEnabled).toBe(false);
+    } finally {
+      fs.writeFileSync(configPath, original);
+      ws.close();
+    }
+  }, 15_000);
 });

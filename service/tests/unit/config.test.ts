@@ -2,7 +2,16 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
-import { loadConfig, effectiveAccount, pickFailoverAccount } from "../../src/config/config";
+import {
+  DEFAULT_GEMINI_BASE_URL,
+  DEFAULT_VOICE_GEMINI_MODEL,
+  DEFAULT_VOICE_OPENAI_BASE_URL,
+  DEFAULT_VOICE_OPENAI_MODEL,
+  loadConfig,
+  effectiveAccount,
+  isVoiceEnabled,
+  pickFailoverAccount,
+} from "../../src/config/config";
 import { loadSettings, saveSettings } from "../../src/workspace/state";
 
 let dir: string;
@@ -236,6 +245,138 @@ describe("browser config", () => {
       const d = writeConfig(toml);
       try {
         expect(() => loadConfig(d)).toThrow(/\[browser\]/);
+      } finally {
+        fs.rmSync(d, { recursive: true, force: true });
+      }
+    }
+  });
+});
+
+describe("gemini and voice config", () => {
+  it("defaults to disabled when neither [gemini], [voice], nor GEMINI_API_KEY is set", () => {
+    const cfg = loadConfig(dir, {});
+    expect(cfg.gemini).toBeNull();
+    expect(cfg.voice).toBeNull();
+    expect(isVoiceEnabled(cfg)).toBe(false);
+  });
+
+  it("auto-enables Gemini Flash voice when [gemini].api_key or GEMINI_API_KEY is present", () => {
+    const fromEnv = loadConfig(dir, { GEMINI_API_KEY: "AIza-env-key" });
+    expect(fromEnv.gemini).toEqual({
+      api_key: "AIza-env-key",
+      base_url: DEFAULT_GEMINI_BASE_URL,
+    });
+    expect(fromEnv.voice).toEqual({
+      provider: "gemini",
+      model: DEFAULT_VOICE_GEMINI_MODEL,
+      api_key: "AIza-env-key",
+      base_url: DEFAULT_GEMINI_BASE_URL,
+      enabled: true,
+    });
+    expect(isVoiceEnabled(fromEnv)).toBe(true);
+
+    const d = writeConfig(
+      `[gemini]\napi_key = "AIza-toml-key"\nbase_url = "https://proxy.example.com/"\n`,
+    );
+    try {
+      const fromToml = loadConfig(d, { GEMINI_API_KEY: "AIza-env-key" });
+      expect(fromToml.gemini).toEqual({
+        api_key: "AIza-toml-key",
+        base_url: "https://proxy.example.com",
+      });
+      expect(fromToml.voice).toEqual({
+        provider: "gemini",
+        model: DEFAULT_VOICE_GEMINI_MODEL,
+        api_key: "AIza-toml-key",
+        base_url: "https://proxy.example.com",
+        enabled: true,
+      });
+    } finally {
+      fs.rmSync(d, { recursive: true, force: true });
+    }
+  });
+
+  it("supports explicit [voice] overrides and enabled = false", () => {
+    const disabled = writeConfig(`[gemini]\napi_key = "AIza-key"\n[voice]\nenabled = false\n`);
+    const custom = writeConfig(`
+[gemini]
+api_key = "AIza-shared"
+[voice]
+provider = "gemini"
+model = "gemini-2.5-flash-lite"
+api_key = "AIza-voice-only"
+base_url = "https://voice-proxy.example.com/"
+language = "zh"
+`);
+    try {
+      const dCfg = loadConfig(disabled, {});
+      expect(dCfg.voice?.enabled).toBe(false);
+      expect(isVoiceEnabled(dCfg)).toBe(false);
+
+      const cCfg = loadConfig(custom, {});
+      expect(cCfg.voice).toEqual({
+        provider: "gemini",
+        model: "gemini-2.5-flash-lite",
+        api_key: "AIza-voice-only",
+        base_url: "https://voice-proxy.example.com",
+        language: "zh",
+        enabled: true,
+      });
+    } finally {
+      fs.rmSync(disabled, { recursive: true, force: true });
+      fs.rmSync(custom, { recursive: true, force: true });
+    }
+  });
+
+  it("supports OpenAI-compatible local ASR without an API key, and cloud OpenAI with a key", () => {
+    const localAsr = writeConfig(`
+[voice]
+provider = "openai"
+base_url = "http://127.0.0.1:8000/v1/"
+model = "Qwen/Qwen3-ASR-1.7B"
+language = "zh"
+`);
+    const cloudNoKey = writeConfig(`[voice]\nprovider = "openai"\n`);
+    const cloudKey = writeConfig(`[voice]\nprovider = "openai"\napi_key = "sk-test"\n`);
+    try {
+      expect(loadConfig(localAsr, {}).voice).toEqual({
+        provider: "openai",
+        model: "Qwen/Qwen3-ASR-1.7B",
+        base_url: "http://127.0.0.1:8000/v1",
+        language: "zh",
+        enabled: true,
+      });
+      expect(loadConfig(cloudNoKey, {}).voice).toEqual({
+        provider: "openai",
+        model: DEFAULT_VOICE_OPENAI_MODEL,
+        base_url: DEFAULT_VOICE_OPENAI_BASE_URL,
+        enabled: false,
+      });
+      expect(loadConfig(cloudKey, {}).voice).toEqual({
+        provider: "openai",
+        model: DEFAULT_VOICE_OPENAI_MODEL,
+        api_key: "sk-test",
+        base_url: DEFAULT_VOICE_OPENAI_BASE_URL,
+        enabled: true,
+      });
+    } finally {
+      fs.rmSync(localAsr, { recursive: true, force: true });
+      fs.rmSync(cloudNoKey, { recursive: true, force: true });
+      fs.rmSync(cloudKey, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects invalid [gemini] or [voice] values", () => {
+    const cases = [
+      `[gemini]\nbase_url = "ftp://bad.example.com"\n`,
+      `[voice]\nprovider = "whisper"\n`,
+      `[voice]\nbase_url = "ws://bad.example.com"\n`,
+      `[voice]\nenabled = "yes"\n`,
+    ];
+    for (const toml of cases) {
+      const d = writeConfig(toml);
+      try {
+        expect(() => loadConfig(d, {})).toThrow(/\[(gemini|voice)\]/);
       } finally {
         fs.rmSync(d, { recursive: true, force: true });
       }

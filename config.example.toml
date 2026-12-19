@@ -52,6 +52,23 @@ type = "local"
 # [cursor]
 # api_key = "key_..."
 
+# Gemini API (optional): shared Google AI Studio credentials (falls back to
+# GEMINI_API_KEY env var). Used by voice transcription and future Gemini features.
+# [gemini]
+# api_key = "AIza..."
+# base_url = "https://generativelanguage.googleapis.com"
+
+# Mobile voice input (optional): enabled automatically when [gemini].api_key
+# (or GEMINI_API_KEY) is configured, or point provider = "openai" at a local
+# OpenAI-compatible ASR server (e.g. Qwen3-ASR 1.7B / faster-whisper).
+# [voice]
+# enabled = true
+# provider = "gemini"                  # "gemini" | "openai"
+# model = "gemini-2.5-flash"           # Gemini audio model or OpenAI/local ASR model
+# language = "zh"                      # optional primary language hint
+# api_key = ""                         # optional override (gemini falls back to [gemini])
+# base_url = ""                        # optional override (e.g. "http://127.0.0.1:8000/v1")
+
 # External LLM providers (optional)
 # The provider name must be a prefix of the model ID you want to route.
 # [providers.deepseek]

@@ -6,11 +6,19 @@ import * as path from "path";
 import { pipeline } from "stream";
 import * as zlib from "zlib";
 import type { Auth } from "./auth";
+import type { VoiceConfig } from "../config/config";
 import { NotRegularFile, readFileView, resolveFilePath } from "../repo/files";
 import { MediaPreviewCache, etagMatches, makeEtag, parsePreviewWidth, parseRange } from "./media";
 import { changes, fileDiff, NotARepository } from "../repo/diff";
 import { openInVSCode, VSCodeUnavailable } from "../repo/vscode";
 import { boardRef, findBySuffix, resolveProjectPath } from "../project/paths";
+import {
+  MAX_AUDIO_BYTES,
+  VoiceError,
+  normalizeAudioMime,
+  transcribeAudio,
+  type VoiceContext,
+} from "./voice";
 
 // Where a project's board paths lead: its repository and its notes.
 export interface ProjectPaths {
@@ -78,6 +86,8 @@ export class HttpHandler {
     // The notes of the project a workspace belongs to.
     private notesOf: (workspaceId: string) => string | undefined = () => undefined,
     mediaCache?: MediaPreviewCache,
+    private voiceConfigOf: () => VoiceConfig | null = () => null,
+    private voiceContextOf: (workspaceId: string) => VoiceContext | undefined = () => undefined,
   ) {
     this.mediaCache = mediaCache ?? new MediaPreviewCache();
   }
@@ -120,6 +130,11 @@ export class HttpHandler {
 
       if (req.method === "POST" && pathname === "/api/open") {
         this.handleOpen(req, res);
+        return;
+      }
+
+      if (req.method === "POST" && pathname === "/api/transcribe") {
+        this.handleTranscribe(req, url, res);
         return;
       }
 
@@ -548,6 +563,58 @@ export class HttpHandler {
         if (!res.headersSent) opts.fail(e);
       }
     })();
+  }
+
+  private handleTranscribe(req: http.IncomingMessage, url: URL, res: http.ServerResponse): void {
+    const config = this.voiceConfigOf();
+    if (!config?.enabled) {
+      req.resume();
+      return json(res, 503, { error: "Voice transcription is not configured" });
+    }
+    const contentType = req.headers["content-type"];
+    if (!normalizeAudioMime(contentType)) {
+      req.resume();
+      return json(res, 400, { error: "Unsupported Content-Type; expected audio/*" });
+    }
+    const declared = Number(req.headers["content-length"]);
+    if (Number.isFinite(declared) && declared > MAX_AUDIO_BYTES) {
+      req.resume();
+      return json(res, 413, { error: "Audio exceeds 20 MB limit" });
+    }
+
+    const chunks: Buffer[] = [];
+    let size = 0;
+    let rejected = false;
+    req.on("data", (chunk: Buffer) => {
+      if (rejected) return;
+      size += chunk.length;
+      if (size > MAX_AUDIO_BYTES) {
+        rejected = true;
+        json(res, 413, { error: "Audio exceeds 20 MB limit" });
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => {
+      if (rejected) return;
+      const audio = Buffer.concat(chunks);
+      if (audio.length === 0) {
+        return json(res, 400, { error: "Empty audio body" });
+      }
+      const wsId = url.searchParams.get("ws")?.trim();
+      const context = wsId ? this.voiceContextOf(wsId) : undefined;
+      void transcribeAudio(audio, contentType, config, context).then(
+        (result) => {
+          if (!res.destroyed && !res.writableEnded) json(res, 200, result);
+        },
+        (e: unknown) => {
+          if (res.destroyed || res.writableEnded) return;
+          if (e instanceof VoiceError) return json(res, e.status, { error: e.message });
+          json(res, 502, { error: "Transcription failed" });
+        },
+      );
+    });
   }
 
   private handleUpload(req: http.IncomingMessage, res: http.ServerResponse): void {

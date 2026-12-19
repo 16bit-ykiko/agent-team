@@ -47,6 +47,13 @@ import { AddAgentDialog, CreateWorkspaceDialog, ConfirmDialog } from "./workspac
 import { Sidebar } from "./sidebar/Sidebar";
 import { GitBar } from "./workspace/GitBar";
 import { ReportSwitch } from "./workspace/ReportSwitch";
+import {
+  VoiceBar,
+  VoiceErrorBanner,
+  appendTranscriptToDraft,
+  useVoiceRecorder,
+  type VoiceFinishMode,
+} from "./workspace/VoiceRecorder";
 import { backendOfModel } from "./workspace/ModelPicker";
 import { BoardPage, type SessionInfo } from "./project/BoardPage";
 import { HistoryHint } from "./chat/HistoryHint";
@@ -184,6 +191,7 @@ export function App() {
     purgeArchived,
     archiveProject,
     archiveAfterDays,
+    voiceEnabled,
   } = useServer();
   // Sessions and projects named in the chat, by their names as they are now;
   // recomputed only when one of those names changes.
@@ -1448,6 +1456,60 @@ export function App() {
     setHasInput(false);
   }, [sendMessage, pendingImages, quotedMsg]);
 
+  const dismissKeyboard = () => {
+    textareaRef.current?.blur();
+    if (document.activeElement instanceof HTMLElement && isTextInput(document.activeElement)) {
+      document.activeElement.blur();
+    }
+  };
+
+  const handleVoiceTranscript = (
+    transcript: string,
+    wsId: string | null,
+    mode: VoiceFinishMode,
+  ) => {
+    const targetId = wsId ?? activeWsRef.current?.id ?? null;
+    if (!targetId) return;
+    const isActive = activeWsRef.current?.id === targetId;
+    const existing = isActive
+      ? (textareaRef.current?.value ?? inputMapRef.current.get(targetId) ?? "")
+      : (inputMapRef.current.get(targetId) ?? "");
+    const next = appendTranscriptToDraft(existing, transcript);
+    inputMapRef.current.set(targetId, next);
+    if (!isActive) return;
+    const el = textareaRef.current;
+    if (el) {
+      el.value = next;
+      el.style.height = "36px";
+      el.style.height = Math.min(el.scrollHeight, 120) + "px";
+    }
+    setHasInput(next.trim().length > 0);
+    setMentionTarget(next.match(/(?:^|\s)@(\S+)/)?.[1] ?? null);
+    if (mode === "send") {
+      void handleSend();
+    }
+  };
+
+  const voice = useVoiceRecorder({
+    workspaceId: activeWsId,
+    disabled: !hasAgents || uploading,
+    onBeforeStart: dismissKeyboard,
+    onTranscript: handleVoiceTranscript,
+    onNotice: setNotice,
+  });
+
+  useEffect(() => {
+    if (pickMode && voice.phase !== "idle") voice.cancel();
+  }, [pickMode, voice.phase, voice.cancel]);
+
+  useLayoutEffect(() => {
+    if (voice.phase !== "idle") return;
+    const el = textareaRef.current;
+    if (!el || !el.value) return;
+    el.style.height = "36px";
+    el.style.height = Math.min(el.scrollHeight, 120) + "px";
+  }, [voice.phase, hasInput]);
+
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (isImeKeyEvent(e, composingRef.current, compositionEndTsRef.current)) return;
     if (cmdQuery !== null && filteredCmds.length > 0) {
@@ -1843,6 +1905,8 @@ export function App() {
                     onPickMore={enterPickMode}
                   />
                 )}
+                {!pickMode && <VoiceErrorBanner voice={voice} />}
+                {!pickMode && <VoiceBar voice={voice} targetBusy={targetBusy} />}
                 {pickMode && (
                   <SelectionBar
                     picks={draftPicks}
@@ -1860,7 +1924,9 @@ export function App() {
                     sendLabel={uploading ? "发送中…" : targetBusy ? "排队发送" : "直接发送"}
                   />
                 )}
-                <div className={pickMode ? "input-row input-row-hidden" : "input-row"}>
+                <div
+                  className={`input-row${pickMode ? " input-row-hidden" : ""}${voice.phase !== "idle" ? " voice-hidden" : ""}`}
+                >
                   <input
                     ref={fileInputRef}
                     type="file"
@@ -1927,6 +1993,18 @@ export function App() {
                     }
                     rows={1}
                   />
+                  {voiceEnabled && (
+                    <button
+                      type="button"
+                      className="btn-voice"
+                      onClick={voice.start}
+                      disabled={!hasAgents || uploading}
+                      title="Voice input (scroll chat freely while speaking)"
+                      aria-label="Voice input"
+                    >
+                      <Icon name="mic" />
+                    </button>
+                  )}
                   {othersRunning && (
                     <button
                       className="btn-abort btn-abort-others"
