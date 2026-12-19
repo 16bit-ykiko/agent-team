@@ -1,3 +1,4 @@
+import { FakeSocket } from "./fakeSocket";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { render, act, fireEvent } from "@testing-library/react";
 import { App } from "../src/App";
@@ -8,39 +9,6 @@ import {
   pickAudioMimeType,
 } from "../src/workspace/VoiceRecorder";
 import type { AgentInfo } from "../src/state/useServer";
-
-class FakeSocket {
-  static instances: FakeSocket[] = [];
-  static CONNECTING = 0;
-  static OPEN = 1;
-  static CLOSING = 2;
-  static CLOSED = 3;
-  readyState = FakeSocket.CONNECTING;
-  sent: string[] = [];
-  onopen: (() => void) | null = null;
-  onclose: (() => void) | null = null;
-  onerror: (() => void) | null = null;
-  onmessage: ((e: { data: string }) => void) | null = null;
-  constructor(public url: string) {
-    FakeSocket.instances.push(this);
-  }
-  open() {
-    this.readyState = FakeSocket.OPEN;
-    this.onopen?.();
-  }
-  receive(frame: unknown) {
-    act(() => this.onmessage?.({ data: JSON.stringify(frame) }));
-  }
-  send(data: string) {
-    this.sent.push(data);
-  }
-  close() {
-    this.readyState = FakeSocket.CLOSED;
-  }
-  frames(): Array<Record<string, unknown>> {
-    return this.sent.map((s) => JSON.parse(s) as Record<string, unknown>);
-  }
-}
 
 class FakeTrack {
   stopped = false;
@@ -406,5 +374,80 @@ describe("keyboard-less mobile voice input", () => {
       await Promise.resolve();
     });
     expect(document.querySelector(".voice-error-bar")?.textContent).toContain("too large");
+  });
+
+  it.each(["workspace", "hidden", "pagehide"])(
+    "discards a late permission grant on %s",
+    async (reason) => {
+      let grant!: (stream: FakeStream) => void;
+      getUserMedia.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            grant = resolve;
+          }),
+      );
+      const sock = bootApp(true);
+      fireEvent.click(document.querySelector(".btn-voice")!);
+      if (reason === "workspace") {
+        sock.receive({
+          type: "workspace_created",
+          workspace: {
+            id: "w2",
+            name: "second",
+            project: "agent-team",
+            hostId: "local",
+            cwd: "/tmp",
+            agents: [AGENT],
+            messages: [],
+            createdAt: 2,
+          },
+        });
+        fireEvent.click(
+          [...document.querySelectorAll(".task-item")].find((el) =>
+            el.textContent?.includes("second"),
+          )!,
+        );
+        expect(document.querySelector(".panel-title")?.textContent).toContain("second");
+      } else if (reason === "hidden") {
+        Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+        fireEvent(document, new Event("visibilitychange"));
+      } else fireEvent(window, new Event("pagehide"));
+      const stream = new FakeStream();
+      await act(async () => {
+        await Promise.resolve();
+        grant(stream);
+      });
+      expect(stream.tracks[0].stopped).toBe(true);
+      expect(FakeMediaRecorder.instances).toHaveLength(0);
+    },
+  );
+
+  it("ignores delayed data and stop from the previous recording", async () => {
+    bootApp(true);
+    const start = async () => {
+      await act(async () => {
+        await Promise.resolve();
+        fireEvent.click(document.querySelector(".btn-voice")!);
+      });
+    };
+    await start();
+    const old = FakeMediaRecorder.instances[0];
+    old.stop.mockImplementationOnce(() => {
+      old.state = "inactive";
+    });
+    fireEvent.click(document.querySelector(".voice-btn-cancel")!);
+    await start();
+    act(() => {
+      old.ondataavailable?.({ data: new Blob(["old"]) });
+      old.onstop?.();
+    });
+    expect(streams[1].tracks[0].stopped).toBe(false);
+    fetchMock.mockResolvedValue({ ok: true, json: () => Promise.resolve({ text: "new" }) });
+    await act(async () => {
+      await Promise.resolve();
+      fireEvent.click(document.querySelector(".voice-btn-done")!);
+    });
+    expect((fetchMock.mock.calls[0][1] as { body: Blob }).body.size).toBe("recorded-audio".length);
+    expect(document.querySelector("textarea")!.value).toBe("new");
   });
 });
