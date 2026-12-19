@@ -372,7 +372,7 @@ describe("FilesPanel", () => {
     await waitFor(() => expect(getByTitle("Copy path").textContent).toBe("Copied"));
     const index = schedule.mock.calls.findIndex(([, delay]) => delay === 1500);
     expect(index).toBeGreaterThanOrEqual(0);
-    const timer = schedule.mock.results[index].value;
+    const timer: unknown = schedule.mock.results[index].value;
     expect(clearSpy).not.toHaveBeenCalledWith(timer);
     unmount();
     expect(clearSpy).toHaveBeenCalledWith(timer);

@@ -196,6 +196,11 @@ const objective = (container: HTMLElement) => {
   return screen.getByRole("complementary", { name: "Docs truth" });
 };
 const preview = () => screen.findByRole("region", { name: /\.(md|cpp)$/ });
+const resolveRequest = (resolve: () => void) =>
+  act(async () => {
+    resolve();
+    await Promise.resolve();
+  });
 const VSCODE_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Code/1.140.0 Chrome/138.0.7204.251 Electron/37.6.0 Safari/537.36";
 
@@ -486,10 +491,10 @@ describe("the notes view", () => {
     fireEvent.click(within(detail).getByText("notes/release/docs-truth.md"));
     fireEvent.click(within(detail).getByText("src/server/a.cpp:12"));
     await waitFor(() => expect(gates).toHaveLength(2));
-    await act(async () => gates[1]());
+    await resolveRequest(gates[1]);
     const shown = await preview();
     expect(shown.getAttribute("aria-label")).toBe("a.cpp");
-    await act(async () => gates[0]());
+    await resolveRequest(gates[0]);
     expect((await preview()).getAttribute("aria-label")).toBe("a.cpp");
   });
 
@@ -548,7 +553,7 @@ describe("the notes view", () => {
     fireEvent.click(within(objective(container)).getByText("src/server/a.cpp:12"));
     await waitFor(() => expect(gates).toHaveLength(1));
     fireEvent.keyDown(document.body, { key: "Escape" });
-    await act(async () => gates[0]());
+    await resolveRequest(gates[0]);
     expect(container.querySelector(".bn-preview")).toBeNull();
     expect(screen.getByRole("button", { name: "Objectives" }).getAttribute("aria-pressed")).toBe(
       "true",
@@ -607,9 +612,9 @@ it.each(["success", "failure"])(
     expect(requests).toHaveLength(2);
     const listing = (name: string) =>
       Response.json({ kind: "dir", entries: [{ name, dir: false, size: 1 }] });
-    await act(async () => requests[1](listing("recent.md")));
+    await resolveRequest(() => requests[1](listing("recent.md")));
     expect(screen.getByRole("treeitem", { name: /recent.md/ })).toBeTruthy();
-    await act(async () =>
+    await resolveRequest(() =>
       requests[0](outcome === "success" ? listing("old.md") : Response.error()),
     );
     expect(screen.getByRole("treeitem", { name: /recent.md/ })).toBeTruthy();
