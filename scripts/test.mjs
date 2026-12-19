@@ -1,13 +1,10 @@
-import { spawn } from "node:child_process";
 import * as os from "node:os";
 import * as path from "node:path";
-import { fileURLToPath } from "node:url";
+import { aborted, binPath, formatDuration, rootDir, runTask } from "./runner.mjs";
 
-const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const binExt = process.platform === "win32" ? ".cmd" : "";
-const vitestBin = path.join(rootDir, "node_modules", ".bin", `vitest${binExt}`);
-
-const extraArgs = process.argv.slice(2);
+const options = process.argv.slice(2);
+const selected = new Set(options.filter((arg) => arg === "--service" || arg === "--webview"));
+const extraArgs = options.filter((arg) => !selected.has(arg));
 const hasMaxWorkers = extraArgs.some(
   (arg) => arg === "--maxWorkers" || arg.startsWith("--maxWorkers="),
 );
@@ -24,77 +21,16 @@ const webviewWorkers = Math.max(1, Math.min(8, memCap, Math.ceil(workerBudget / 
 const suites = [
   { name: "service", cwd: path.join(rootDir, "service"), workers: serviceWorkers },
   { name: "webview", cwd: path.join(rootDir, "webview"), workers: webviewWorkers },
-];
-
-const active = new Set();
-let aborted = false;
-
-function terminateChildren(signal) {
-  aborted = true;
-  for (const child of active) {
-    if (!child.killed) child.kill(signal);
-  }
-}
-
-process.on("SIGINT", () => {
-  terminateChildren("SIGINT");
-  process.exitCode = 130;
-});
-process.on("SIGTERM", () => {
-  terminateChildren("SIGTERM");
-  process.exitCode = 143;
-});
-
-function formatDuration(ms) {
-  return `${(ms / 1000).toFixed(2)}s`;
-}
+].filter((suite) => !selected.size || selected.has("--" + suite.name));
 
 function runSuite(suite) {
-  return new Promise((resolve) => {
-    const start = performance.now();
-    const args = ["run"];
-    if (!hasMaxWorkers) args.push("--maxWorkers", String(suite.workers));
-    args.push(...extraArgs);
+  const args = ["run"];
+  if (!hasMaxWorkers) args.push("--maxWorkers", String(suite.workers));
+  args.push(...extraArgs);
+  const env = { ...process.env };
+  if (env.FORCE_COLOR === undefined && process.stdout.isTTY) env.FORCE_COLOR = "1";
 
-    const env = { ...process.env };
-    if (env.FORCE_COLOR === undefined && process.stdout.isTTY) env.FORCE_COLOR = "1";
-
-    const child = spawn(vitestBin, args, {
-      cwd: suite.cwd,
-      stdio: ["ignore", "pipe", "pipe"],
-      shell: process.platform === "win32",
-      env,
-    });
-    active.add(child);
-    let output = "";
-    child.stdout.on("data", (chunk) => {
-      output += chunk.toString();
-    });
-    child.stderr.on("data", (chunk) => {
-      output += chunk.toString();
-    });
-    child.on("error", (err) => {
-      active.delete(child);
-      resolve({
-        name: suite.name,
-        ok: false,
-        code: 1,
-        durationMs: performance.now() - start,
-        output: `${output}${err.message}\n`,
-      });
-    });
-    child.on("close", (code, signal) => {
-      active.delete(child);
-      resolve({
-        name: suite.name,
-        ok: code === 0 && !signal,
-        code: code ?? 1,
-        signal,
-        durationMs: performance.now() - start,
-        output,
-      });
-    });
-  });
+  return runTask({ ...suite, cmd: binPath("vitest"), args, env });
 }
 
 const totalStart = performance.now();
