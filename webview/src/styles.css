@@ -1076,12 +1076,14 @@ button {
 .message {
   display: flex;
   flex-direction: column;
-  padding: 12px 28px;
+  /* Slightly wider left inset optically balances ragged-right left-aligned
+     prose and offsets the 8px right scrollbar on desktop. */
+  padding: 7px 20px 7px 28px;
   line-height: 1.55;
 }
 .message-compact {
   padding-top: 2px;
-  padding-bottom: 6px;
+  padding-bottom: 4px;
 }
 .message-highlight {
   animation: highlight-fade 2s ease-out;
@@ -1100,7 +1102,7 @@ button {
   display: flex;
   align-items: center;
   gap: 10px;
-  margin-bottom: 7px;
+  margin-bottom: 5px;
   min-width: 0;
 }
 .message-avatar {
@@ -3170,18 +3172,18 @@ button.action-target:hover {
     padding: 8px 0 12px;
   }
 
-  /* Messages: symmetric margins with uniform avatar inline in the header
-     row so body text and nested lists breathe cleanly on mobile. */
+  /* Messages: optical horizontal margins (18px left / 14px right) balance
+     ragged-right left-aligned prose while keeping tight inter-message rhythm. */
   .message {
-    padding: 9px 18px;
+    padding: 6px 14px 6px 18px;
   }
   .message-compact {
     padding-top: 2px;
-    padding-bottom: 6px;
+    padding-bottom: 4px;
   }
   .message-head {
     gap: 9px;
-    margin-bottom: 6px;
+    margin-bottom: 4px;
   }
   .message-avatar .avatar-user,
   .message-avatar-btn,
@@ -3191,7 +3193,7 @@ button.action-target:hover {
     height: 28px !important;
   }
   .system-message {
-    padding: 4px 18px;
+    padding: 4px 16px;
   }
   .message-content {
     font-size: 13px;

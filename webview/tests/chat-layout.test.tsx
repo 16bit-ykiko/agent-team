@@ -346,11 +346,11 @@ describe("the transcript's rules", () => {
   it("places the avatar inline in a full-width header above symmetric message bodies", () => {
     const phone = "@media (max-width: 768px), (max-height: 500px)";
     expect(rule(".message").body).toMatch(/flex-direction:\s*column/);
-    expect(rule(".message").body).toMatch(/padding:\s*12px 28px/);
-    expect(rule(".message", phone).body).toMatch(/padding:\s*9px 18px/);
+    expect(rule(".message").body).toMatch(/padding:\s*7px 20px 7px 28px/);
+    expect(rule(".message", phone).body).toMatch(/padding:\s*6px 14px 6px 18px/);
     expect(rule(".message-head").body).toMatch(/align-items:\s*center/);
     expect(rule(".avatar-user").body).toMatch(/overflow:\s*hidden/);
-    expect(rule(".system-message", phone).body).toMatch(/padding:\s*4px 18px/);
+    expect(rule(".system-message", phone).body).toMatch(/padding:\s*4px 16px/);
 
     const agentWithStatus = render(
       <MessageItem
