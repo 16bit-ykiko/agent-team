@@ -54,6 +54,7 @@ const MARKDOWN_PKGS = new Set([
 ]);
 
 function manualChunks(id: string): string | undefined {
+  if (id.includes("/src/fonts/sarasa-mono-sc/")) return "sarasa-mono-sc";
   const pkg = packageName(id);
   if (!pkg) return undefined;
   if (REACT_PKGS.has(pkg)) return "react-vendor";

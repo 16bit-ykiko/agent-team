@@ -16,14 +16,10 @@ export function useSuggestions(
   activeWs: Workspace,
   commands: CommandInfo[],
   composer: ComposerState,
+  text: string,
   pickMode: boolean,
 ) {
-  const {
-    draft: { text },
-    setText,
-    insertText,
-    send,
-  } = composer;
+  const { setText, insertText, send } = composer;
   const [caret, setCaret] = useState<number | null>(null);
   const [index, setIndex] = useState(0);
   const composingRef = useRef(false);

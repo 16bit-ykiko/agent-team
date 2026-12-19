@@ -89,8 +89,14 @@ const frame = () =>
   });
 const textarea = () => document.querySelector("textarea") as HTMLTextAreaElement;
 const type = (text: string) => fireEvent.change(textarea(), { target: { value: text } });
-const openBoard = () =>
-  fireEvent.click(document.querySelector('.side-rail [aria-label^="Objectives of"]')!);
+const openBoard = async () => {
+  const button = document.querySelector<HTMLButtonElement>(
+    '.side-rail [aria-label^="Objectives of"]',
+  )!;
+  button.focus();
+  fireEvent.click(button);
+  await act(() => vi.dynamicImportSettled());
+};
 const ask = () => {
   fireEvent.click(document.querySelector(".bp-card")!);
   fireEvent.click(document.querySelector(".bp-ask")!);
@@ -117,15 +123,15 @@ afterEach(() => {
 });
 
 describe("Ask the lead", () => {
-  it("adds the objective to the draft in the lead's composer", () => {
+  it("adds the objective to the draft in the lead's composer", async () => {
     boot([lead, worker], [project()], "lead");
     type("half-written question for the lead");
-    openBoard();
+    await openBoard();
     ask();
     expect(textarea().value).toBe("half-written question for the lead\nAbout core/modules: ");
   });
 
-  it("adds it to the lead's saved draft from another session and focuses the composer", () => {
+  it("adds it to the lead's saved draft from another session and focuses the composer", async () => {
     boot([lead, worker], [project()], "lead");
     type("half-written question for the lead");
     fireEvent.click(
@@ -133,25 +139,25 @@ describe("Ask the lead", () => {
     );
     frame();
     expect(textarea().value).toBe("");
-    openBoard();
+    await openBoard();
     ask();
     expect(document.querySelector(".panel-title")!.textContent).toMatch(/^clice · lead/);
     expect(textarea().value).toBe("half-written question for the lead\nAbout core/modules: ");
     expect(document.activeElement).toBe(textarea());
   });
 
-  it("is not offered when the project has no lead", () => {
+  it("is not offered when the project has no lead", async () => {
     boot([worker], [project({ leadWorkspaceId: null })], "w1");
-    openBoard();
+    await openBoard();
     fireEvent.click(document.querySelector(".bp-card")!);
     expect(document.querySelector(".bp-ask")).toBeNull();
   });
 });
 
 describe("Delete project over the board", () => {
-  it("Escape cancels the confirmation and leaves the board open", () => {
+  it("Escape cancels the confirmation and leaves the board open", async () => {
     boot([lead, worker], [project()], "w1");
-    openBoard();
+    await openBoard();
     fireEvent.click(document.querySelector(".bp-delete")!);
     expect(document.querySelector(".dialog-confirm")).not.toBeNull();
     act(() => {
@@ -163,7 +169,7 @@ describe("Delete project over the board", () => {
 });
 
 describe("stream frames", () => {
-  it("keeps BoardPage out of App re-renders", () => {
+  it("keeps BoardPage out of App re-renders", async () => {
     const busy = ws("other", {
       name: "other",
       lastMessageAt: NOW - 2000,
@@ -193,7 +199,7 @@ describe("stream frames", () => {
         status: "streaming",
       },
     });
-    openBoard();
+    await openBoard();
     frame();
     const areas = vi.mocked(board.areaCounts);
     const before = areas.mock.calls.length;
@@ -236,7 +242,7 @@ describe("Issues from the server", () => {
   });
   const rows = () => [...document.querySelectorAll(".bi-row .bp-id")].map((e) => e.textContent);
 
-  it("come with init and are replaced by a project's own message, apart from its objectives", () => {
+  it("come with init and are replaced by a project's own message, apart from its objectives", async () => {
     localStorage.setItem("activeWsId", "lead");
     render(<App />);
     const sock = FakeSocket.instances.at(-1)!;
@@ -250,7 +256,7 @@ describe("Issues from the server", () => {
       projects: [project()],
       issues: { p1: [module("paths", "10-07#1", "Bad path")] },
     });
-    openBoard();
+    await openBoard();
     fireEvent.click(
       [...document.querySelectorAll(".bp-modes button")].find((b) =>
         b.textContent.startsWith("Issues"),
@@ -271,11 +277,11 @@ describe("Issues from the server", () => {
 });
 
 describe("the board over a session", () => {
-  it("leaves the session's new messages unread while it covers it", () => {
+  it("leaves the session's new messages unread while it covers it", async () => {
     vi.spyOn(document, "hasFocus").mockReturnValue(true);
     const { sock, recv } = boot([lead, worker], [project()], "lead");
     const marks = () => sock.frames().filter((f) => f.type === "mark_seen");
-    openBoard();
+    await openBoard();
     sock.sent = [];
     recv({
       type: "new_message",
@@ -291,4 +297,17 @@ describe("the board over a session", () => {
     });
     expect(marks()).toEqual([]);
   });
+});
+
+it("marks the uncovered session seen when its board project disappears", async () => {
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  const { sock, recv } = boot([lead, worker], [project()], "w1");
+  await openBoard();
+  expect(document.querySelector(".board-page")).not.toBeNull();
+  sock.sent = [];
+  recv({ type: "project_deleted", projectId: "p1" });
+  expect(document.querySelector(".board-page")).toBeNull();
+  expect(sock.frames()).toContainEqual({ type: "mark_seen", workspaceId: "w1" });
+  recv({ type: "project_updated", project: project() });
+  expect(document.querySelector(".board-page")).toBeNull();
 });

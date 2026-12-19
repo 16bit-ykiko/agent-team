@@ -103,7 +103,7 @@ class Drafts {
     if (!content && !pendingImages.length) return false;
     const sentImageIds = new Set(pendingImages.map((image) => image.id));
     const sentPickKeys = new Set(picks.map((pick) => pick.key));
-    const originalPicks = new Set(attached.attachedPicks);
+    const originalPicks = new Set([...attached.attachedPicks, ...picks]);
     this.sending.add(id);
     try {
       let images;
@@ -166,7 +166,7 @@ export function useComposer(
 ) {
   const [drafts] = useState(() => new Drafts());
   const id = activeWsId ?? "";
-  const draft = useSyncExternalStore(drafts.subscribe, () => drafts.get(id));
+  const context = useSyncExternalStore(drafts.subscribe, () => drafts.get(id).context);
   const live = useRef(new Set<string>());
   useLayoutEffect(() => {
     live.current = new Set(workspaces.map((w) => w.id));
@@ -229,23 +229,12 @@ export function useComposer(
     },
     [drafts],
   );
-  useLayoutEffect(() => {
-    const el = textareaRef.current;
-    if (!el) return;
-    el.style.height = "36px";
-    if (draft.text) el.style.height = Math.min(el.scrollHeight, 120) + "px";
-    if (focus.current?.id === id) {
-      const { caret } = focus.current;
-      focus.current = null;
-      el.focus();
-      el.setSelectionRange(caret, caret);
-    }
-  }, [id, draft.textRevision, draft.text, textareaRef]);
-
   const getText = useCallback((wsId: string) => drafts.get(wsId).text, [drafts]);
   return {
-    draft,
-    ...useMemo(() => attachments(draft.context), [draft.context]),
+    drafts,
+    id,
+    focus,
+    ...useMemo(() => attachments(context), [context]),
     handleQuote,
     removePendingImage,
     addImages,
@@ -257,4 +246,25 @@ export function useComposer(
     },
     send: (selection?: PickItem[]) => drafts.send(id, sendMessage, selection),
   };
+}
+
+export function useDraft(
+  { drafts, id, focus }: ComposerState,
+  textareaRef: React.RefObject<HTMLTextAreaElement | null>,
+) {
+  const draft = useSyncExternalStore(drafts.subscribe, () => drafts.get(id));
+  useLayoutEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "36px";
+    if (draft.text) el.style.height = Math.min(el.scrollHeight, 120) + "px";
+    if (focus.current?.id === id) {
+      const { caret } = focus.current;
+      focus.current = null;
+      el.focus();
+      el.setSelectionRange(caret, caret);
+    }
+  }, [id, draft.textRevision, draft.text, textareaRef, focus]);
+
+  return draft;
 }

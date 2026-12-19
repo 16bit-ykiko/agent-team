@@ -1,15 +1,12 @@
 import { memo, useState } from "react";
 import type { Workspace, Project, SystemStatus, SearchHit } from "../state/useServer";
-import {
-  groupWorkspaces,
-  isGroupExpanded,
-  archivedWorkspaces,
-  type WorkspaceGroup,
-} from "./groups";
+import { groupWorkspaces, isGroupExpanded, type WorkspaceGroup } from "./groups";
 import { isAgentActive } from "../workspace/agents";
 import { Icon } from "../panels/Icon";
 import { DEFAULT_BRANCH } from "../panels/scope";
-import { formatBytes, formatRelative, formatResetTime } from "../format";
+import { formatRelative } from "../format";
+import { SystemStatusPanel } from "./SystemStatusPanel";
+import { useArchives } from "./useArchives";
 import { RoleTag } from "../workspace/RoleTag";
 import { NameInput } from "../project/NameInput";
 
@@ -19,104 +16,6 @@ function gitTitle(git: { dirty: number; ahead: number; behind: number }): string
   if (git.ahead) parts.push(`${git.ahead} ahead`);
   if (git.behind) parts.push(`${git.behind} behind`);
   return parts.length ? parts.join(", ") : "clean";
-}
-
-function quotaBarColor(pct: number): string {
-  if (pct >= 80) return "var(--error)";
-  if (pct >= 50) return "var(--warning)";
-  return "var(--accent)";
-}
-
-function StatusBar({ label, pct, extra }: { label: string; pct: number; extra?: string }) {
-  return (
-    <div className="status-item">
-      <span className="status-label">{label}</span>
-      <span className="status-value">
-        <span className="status-bar">
-          <span
-            className="status-bar-fill"
-            style={{ width: `${pct}%`, background: quotaBarColor(pct) }}
-          />
-        </span>
-        <span className="status-pct">{extra ?? `${pct}%`}</span>
-      </span>
-    </div>
-  );
-}
-
-export function SystemStatusPanel({
-  status,
-  accounts,
-  defaultAccount,
-  onSetDefault,
-}: {
-  status: SystemStatus;
-  accounts: string[];
-  defaultAccount: string | null;
-  onSetDefault: (account: string | null) => void;
-}) {
-  const memPct = Math.round((status.memUsed / status.memTotal) * 100);
-
-  return (
-    <div className="system-status-panel">
-      {accounts.length > 0 && (
-        <div className="default-account-row" title="Account used by agents without an explicit one">
-          <span>Account</span>
-          <select
-            value={defaultAccount ?? ""}
-            onChange={(e) => onSetDefault(e.target.value || null)}
-          >
-            <option value="">local</option>
-            {accounts.map((a) => (
-              <option key={a} value={a}>
-                {a}
-              </option>
-            ))}
-          </select>
-        </div>
-      )}
-      <div className="system-status-grid">
-        <StatusBar label="CPU" pct={status.cpuUsage} />
-        <StatusBar
-          label="Mem"
-          pct={memPct}
-          extra={`${formatBytes(status.memUsed)} / ${formatBytes(status.memTotal)}`}
-        />
-        {status.quota.flatMap((q) => {
-          // One Claude login is "Opus"; several go by their account names.
-          // Codex and agy's pools by theirs.
-          const isClaude = (e: typeof q) =>
-            (e.source ?? "claude") === "claude" && e.label !== "Codex";
-          const claude = status.quota.filter(isClaude).length;
-          const tag = !isClaude(q) || claude > 1 ? q.label : "Opus";
-          const items = [];
-          if (q.fiveHour) {
-            const pct = Math.round(q.fiveHour.utilization * 100);
-            items.push(
-              <StatusBar
-                key={`${q.label}-5h`}
-                label={`${tag} 5h`}
-                pct={pct}
-                extra={`${pct}% · ${formatResetTime(q.fiveHour.resetsAt)}`}
-              />,
-            );
-          }
-          if (q.sevenDay) {
-            const pct = Math.round(q.sevenDay.utilization * 100);
-            items.push(
-              <StatusBar
-                key={`${q.label}-7d`}
-                label={`${tag} 7d`}
-                pct={pct}
-                extra={`${pct}% · ${formatResetTime(q.sevenDay.resetsAt)}`}
-              />,
-            );
-          }
-          return items;
-        })}
-      </div>
-    </div>
-  );
 }
 
 export interface SidebarProps {
@@ -176,90 +75,10 @@ export const Sidebar = memo(function Sidebar(p: SidebarProps) {
     );
   };
   const groups = groupWorkspaces(p.workspaces, p.projects);
-  const archived = archivedWorkspaces(p.workspaces, p.projects);
-  const [archivedOpen, setArchivedOpen] = useState(false);
-  const activeIsArchived = archived.some((w) => w.id === p.activeWsId);
-  const showArchived = archivedOpen || activeIsArchived;
   const live = groups.filter((g) => !g.project?.archivedAt);
-  const shelved = groups.filter((g) => g.project?.archivedAt);
-  const [shelfOpen, setShelfOpen] = useState(false);
-  const showShelf =
-    shelfOpen ||
-    shelved.some((g) => [...g.workspaces, ...g.archived].some((w) => w.id === p.activeWsId));
+  const { archiveList, renderArchives, hasArchived } = useArchives(p, groups, now, deleteButton);
   // The project whose name is being edited.
   const [renaming, setRenaming] = useState<string | null>(null);
-  // Groups whose archived sessions are unfolded.
-  const [openArchives, setOpenArchives] = useState<ReadonlySet<string>>(new Set());
-  const toggleArchive = (key: string) =>
-    setOpenArchives((prev) => {
-      const next = new Set(prev);
-      if (!next.delete(key)) next.add(key);
-      return next;
-    });
-
-  const archivedItem = (ws: Workspace, folder: string | null) => (
-    <div
-      key={ws.id}
-      className={`task-item task-item-archived ${ws.id === p.activeWsId ? "active" : ""}`}
-      onClick={() => p.onSelect(ws.id)}
-      title={ws.cwd}
-    >
-      <div className="task-status idle" />
-      <div className="task-info">
-        <div className="task-name">
-          <span className="task-name-text">
-            <span className="clip">{ws.name}</span>
-          </span>
-          <span className="task-time">{formatRelative(ws.lastMessageAt ?? ws.createdAt, now)}</span>
-        </div>
-        {folder && <div className="task-meta">{folder}</div>}
-      </div>
-      <span className="task-hover">
-        <span className="task-time">{formatRelative(ws.lastMessageAt ?? ws.createdAt, now)}</span>
-        {deleteButton(ws)}
-      </span>
-    </div>
-  );
-
-  // A group's archived sessions, folded until asked for (or one is open).
-  const archiveList = (g: WorkspaceGroup, list: Workspace[]) => {
-    const open = openArchives.has(g.key) || list.some((w) => w.id === p.activeWsId);
-    const root = g.project?.root;
-    return (
-      <>
-        <div
-          className="ws-archive-toggle"
-          role="button"
-          aria-expanded={open}
-          onClick={() => toggleArchive(g.key)}
-        >
-          <span className="events-toggle">{open ? "▾" : "▸"}</span>
-          <span>Archived</span>
-          {open && <span className="ws-group-count">{list.length}</span>}
-          {open && g.project && (
-            <button
-              className="ws-archived-purge"
-              title={`Delete the archived sessions of ${g.label}`}
-              onClick={(e) => {
-                e.stopPropagation();
-                p.onPurgeArchived(g.project!.id);
-              }}
-            >
-              Clear
-            </button>
-          )}
-        </div>
-        {open &&
-          list.map((w) =>
-            archivedItem(
-              w,
-              w.cwd === root ? null : (w.cwd.split("/").filter(Boolean).pop() ?? w.cwd),
-            ),
-          )}
-      </>
-    );
-  };
-
   // A folder's group or a project's (its row is its lead), with its archived
   // sessions folded under it; `shelf` for an archived project's.
   const renderGroup = (g: WorkspaceGroup, shelf = false) => {
@@ -497,54 +316,11 @@ export const Sidebar = memo(function Sidebar(p: SidebarProps) {
         </div>
       ) : (
         <div className="task-list">
-          {groups.length === 0 && archived.length === 0 && (
+          {groups.length === 0 && !hasArchived && (
             <div className="sidebar-empty">No workspaces yet</div>
           )}
           {live.map((g) => renderGroup(g))}
-          {shelved.length > 0 && (
-            <div className="ws-group ws-shelf">
-              <div
-                className="ws-group-header ws-archived-header"
-                onClick={() => setShelfOpen((v) => !v)}
-                title="Projects filed away. Their leads and history are still there."
-              >
-                <span className="events-toggle">{showShelf ? "▾" : "▸"}</span>
-                <span className="ws-group-label">Archived projects</span>
-                <span className="ws-group-count">{shelved.length}</span>
-              </div>
-              {showShelf && shelved.map((g) => renderGroup(g, true))}
-            </div>
-          )}
-          {archived.length > 0 && (
-            <div className="ws-group ws-archived">
-              <div
-                className="ws-group-header ws-archived-header"
-                onClick={() => setArchivedOpen((v) => !v)}
-                title="Idle workspaces. History stays on disk; sending a message restores one."
-              >
-                <span className="events-toggle">{showArchived ? "▾" : "▸"}</span>
-                <span className="ws-group-label">Archived</span>
-                {showArchived && <span className="ws-group-count">{archived.length}</span>}
-                {showArchived && (
-                  <button
-                    className="ws-archived-purge"
-                    title="Delete the archived workspaces that belong to no project"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      p.onPurgeArchived(null);
-                    }}
-                  >
-                    Clear
-                  </button>
-                )}
-              </div>
-              {showArchived && (
-                <div className="ws-group-items">
-                  {archived.map((ws) => archivedItem(ws, ws.project))}
-                </div>
-              )}
-            </div>
-          )}
+          {renderArchives(renderGroup)}
         </div>
       )}
       {p.systemStatus && (

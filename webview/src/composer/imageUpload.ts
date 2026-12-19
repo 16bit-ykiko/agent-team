@@ -50,9 +50,10 @@ export async function uploadImage(file: File) {
     URL.revokeObjectURL(src);
   }
   const contentType = blob.type || "image/jpeg";
-  const name =
-    contentType === "image/jpeg" ? file.name.replace(/\.[^.]*$/, "") + ".jpg" : file.name;
-  const transportName = encodeURIComponent(name);
+  const subtype = /^image\/(?:x-)?([a-z0-9]+)(?:\+xml)?(?:;|$)/i
+    .exec(contentType)?.[1]
+    ?.toLowerCase();
+  const transportName = `image.${subtype === "jpeg" ? "jpg" : (subtype ?? "bin")}`;
   const res = await fetch("upload", {
     method: "POST",
     headers: { "Content-Type": contentType, "X-Filename": transportName },

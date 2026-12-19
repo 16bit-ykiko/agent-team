@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { render } from "@testing-library/react";
+import { act, render } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { ComponentProps } from "react";
 
@@ -205,7 +205,9 @@ describe("math", () => {
     const { container, findAllByText } = render(
       <MdBlock>{"Euler: $e^{i\\pi} + 1 = 0$\n\n$$\n\\int_0^1 x\\,dx\n$$"}</MdBlock>,
     );
-    await loadMath();
+    await act(async () => {
+      await loadMath();
+    });
     await findAllByText((_, el) => el?.classList.contains("katex") ?? false);
     expect(container.querySelectorAll(".katex")).toHaveLength(2);
     expect(container.querySelectorAll(".katex-display")).toHaveLength(1);

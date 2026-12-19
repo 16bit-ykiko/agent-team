@@ -1,8 +1,9 @@
-import { useCallback, useMemo } from "react";
+import { lazy, useCallback, useMemo } from "react";
 import { useServer } from "./state/useServer";
 import { SidePanel } from "./panels/SidePanel";
 import { Rail } from "./panels/Rail";
-import { FilesPanel, type CodeQuote } from "./panels/FilesPanel";
+import { LazyView } from "./shell/LazyView";
+import type { CodeQuote } from "./panels/FilesPanel";
 import { SessionLinkContext } from "./chat/messages";
 import { Sidebar } from "./sidebar/Sidebar";
 import { useAppViewport } from "./viewport/useAppViewport";
@@ -21,6 +22,10 @@ export { GitBar } from "./workspace/GitBar";
 export { EventItem, SubAgentItem, StepGroup, MessageItem, BannerItem } from "./chat/messages";
 export { AddAgentDialog, CreateWorkspaceDialog, ConfirmDialog } from "./workspace/dialogs";
 export { Sidebar } from "./sidebar/Sidebar";
+
+const FilesPanel = lazy(async () => ({
+  default: (await import("./panels/FilesPanel")).FilesPanel,
+}));
 
 export function App() {
   const server = useServer();
@@ -202,14 +207,6 @@ export function App() {
                 scroll={scroll}
                 fileOpener={fileOpener}
               />
-              <Composer
-                activeWs={activeWs}
-                server={server}
-                composer={composer}
-                picks={picks}
-                textareaRef={textareaRef}
-                setNotice={setNotice}
-              />
             </>
           ) : (
             <>
@@ -226,6 +223,14 @@ export function App() {
               </div>
             </>
           )}
+          <Composer
+            activeWs={activeWs}
+            server={server}
+            composer={composer}
+            picks={picks}
+            textareaRef={textareaRef}
+            setNotice={setNotice}
+          />
         </div>
 
         {files && openPanel === "files" && (
@@ -243,14 +248,16 @@ export function App() {
             onWidth={setFilesWidth}
             flush
           >
-            <FilesPanel
-              key={`${files.wsId}:${files.seq}`}
-              wsId={files.wsId}
-              target={files.ref}
-              roots={roots}
-              onAsk={askAbout}
-              onOpen={keepFile}
-            />
+            <LazyView name="Files">
+              <FilesPanel
+                key={`${files.wsId}:${files.seq}`}
+                wsId={files.wsId}
+                target={files.ref}
+                roots={roots}
+                onAsk={askAbout}
+                onOpen={keepFile}
+              />
+            </LazyView>
           </SidePanel>
         )}
         {activeWs && openPanel === "changes" && (
@@ -268,15 +275,17 @@ export function App() {
             onWidth={setFilesWidth}
             flush
           >
-            <FilesPanel
-              key={activeWs.id}
-              wsId={activeWs.id}
-              target={{ path: activeWs.cwd }}
-              roots={roots}
-              onAsk={askAbout}
-              changesOnly
-              openFile={(path) => showFile(activeWs.id, { path }, fileScope)}
-            />
+            <LazyView name="Changes">
+              <FilesPanel
+                key={activeWs.id}
+                wsId={activeWs.id}
+                target={{ path: activeWs.cwd }}
+                roots={roots}
+                onAsk={askAbout}
+                changesOnly
+                openFile={(path) => showFile(activeWs.id, { path }, fileScope)}
+              />
+            </LazyView>
           </SidePanel>
         )}
         {activeWs && <Rail className="side-rail" items={railItems} />}

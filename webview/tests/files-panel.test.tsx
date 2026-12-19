@@ -353,6 +353,7 @@ describe("FilesPanel", () => {
       ...navigator,
       clipboard: { writeText: vi.fn(() => Promise.resolve()) },
     });
+    const schedule = vi.spyOn(globalThis, "setTimeout");
     const clearSpy = vi.spyOn(globalThis, "clearTimeout");
     const { container, getByTitle, unmount } = open("docs/a.md");
     await waitFor(() => expect(container.querySelector(".file-markdown .file-ref")).not.toBeNull());
@@ -361,15 +362,21 @@ describe("FilesPanel", () => {
 
     fireEvent.click(container.querySelector(".file-markdown .file-ref")!);
     await waitFor(() =>
-      expect(container.querySelector(".fp-path")!.textContent).toBe("/w/docs/b.md"),
+      expect(container.querySelector(".file-markdown h1")?.textContent).toBe("B"),
     );
+    expect(container.querySelector(".fp-path")!.textContent).toBe("/w/docs/b.md");
     expect(getByTitle("Copy path").textContent).toBe("Copy");
 
+    schedule.mockClear();
     fireEvent.click(getByTitle("Copy path"));
     await waitFor(() => expect(getByTitle("Copy path").textContent).toBe("Copied"));
-    const callsBeforeUnmount = clearSpy.mock.calls.length;
+    const index = schedule.mock.calls.findIndex(([, delay]) => delay === 1500);
+    expect(index).toBeGreaterThanOrEqual(0);
+    const timer: unknown = schedule.mock.results[index].value;
+    expect(clearSpy).not.toHaveBeenCalledWith(timer);
     unmount();
-    expect(clearSpy.mock.calls.length).toBeGreaterThan(callsBeforeUnmount);
+    expect(clearSpy).toHaveBeenCalledWith(timer);
+    schedule.mockRestore();
     clearSpy.mockRestore();
   });
 

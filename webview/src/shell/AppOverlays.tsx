@@ -1,13 +1,16 @@
-import { useState, useRef, useEffect, useCallback, useMemo } from "react";
+import { lazy, useState, useRef, useEffect, useCallback, useMemo } from "react";
 import { type IssueModules, type Project, type Workspace } from "../state/useServer";
 import { isAgentActive } from "../workspace/agents";
 import { AgentPopover, type AgentPopoverActions } from "../workspace/AgentPopover";
 import { primaryObjectiveId } from "../panels/scope";
 import { AddAgentDialog, CreateWorkspaceDialog, ConfirmDialog } from "../workspace/dialogs";
-import { BoardPage, type SessionInfo } from "../project/BoardPage";
+import { LazyView } from "./LazyView";
+import type { SessionInfo } from "../project/BoardPage";
 import { uploadSnapshot } from "../dev/debugSnapshot";
 import type { Server } from "../state/useServer";
 import type { ComposerState } from "../composer/useComposer";
+
+const BoardPage = lazy(async () => ({ default: (await import("../project/BoardPage")).BoardPage }));
 
 const NO_ISSUES: IssueModules = [];
 
@@ -62,7 +65,11 @@ export function useOverlays({ projects, lastError, clearError }: Server) {
     );
   }, []);
   // The project whose board page is open, whichever workspace is.
-  const [boardProjectId, setBoardProjectId] = useState<string | null>(null);
+  const [requestedBoard, setBoardProjectId] = useState<string | null>(null);
+  const boardProjectId = projects.find((p) => p.id === requestedBoard)?.id ?? null;
+  useEffect(() => {
+    if (requestedBoard && !boardProjectId) setBoardProjectId(null);
+  }, [requestedBoard, boardProjectId]);
   const closeBoard = useCallback(() => setBoardProjectId(null), []);
   const [deletingProjectId, setDeletingProjectId] = useState<string | null>(null);
   const closeDeleteProject = useCallback(() => setDeletingProjectId(null), []);
@@ -323,28 +330,29 @@ export function AppOverlays({
       )}
 
       {boardProject && (
-        <BoardPage
-          key={boardProject.id}
-          project={boardProject}
-          issues={issues[boardProject.id] ?? NO_ISSUES}
-          sessions={boardSessions}
-          initialObjectiveId={
-            activeWs && activeWs.projectLink?.projectId === boardProject.id
-              ? primaryObjectiveId(activeWs.id, boardProject.objectives)
-              : null
-          }
-          onClose={closeBoard}
-          onOpenSession={openSessionFromBoard}
-          onAskLead={
-            boardProject.leadWorkspaceId &&
-            workspaces.some((w) => w.id === boardProject.leadWorkspaceId)
-              ? askLead
-              : null
-          }
-          onRename={onRenameProject}
-          onArchive={onArchiveBoardProject}
-          onDelete={onDeleteBoardProject}
-        />
+        <LazyView key={boardProject.id} name="objectives" closeBoard={closeBoard}>
+          <BoardPage
+            project={boardProject}
+            issues={issues[boardProject.id] ?? NO_ISSUES}
+            sessions={boardSessions}
+            initialObjectiveId={
+              activeWs && activeWs.projectLink?.projectId === boardProject.id
+                ? primaryObjectiveId(activeWs.id, boardProject.objectives)
+                : null
+            }
+            onClose={closeBoard}
+            onOpenSession={openSessionFromBoard}
+            onAskLead={
+              boardProject.leadWorkspaceId &&
+              workspaces.some((w) => w.id === boardProject.leadWorkspaceId)
+                ? askLead
+                : null
+            }
+            onRename={onRenameProject}
+            onArchive={onArchiveBoardProject}
+            onDelete={onDeleteBoardProject}
+          />
+        </LazyView>
       )}
 
       {deletingProjectId &&

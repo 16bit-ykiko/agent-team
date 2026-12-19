@@ -246,8 +246,12 @@ export const BoardPage = memo(function BoardPage({
   // Focus moves into the page and goes back where it was on close.
   useEffect(() => {
     const opener = document.activeElement as HTMLElement | null;
-    pageRef.current?.focus();
-    return () => opener?.focus?.();
+    const page = pageRef.current;
+    page?.focus();
+    return () => {
+      if (document.activeElement === document.body || page?.contains(document.activeElement))
+        opener?.focus?.();
+    };
   }, []);
 
   // A new view starts at its top-left, unless it opens on a selection: the

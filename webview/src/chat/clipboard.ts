@@ -113,6 +113,7 @@ export function installMacCtrlClipboard(
 ): (() => void) | undefined {
   if (!/Mac|iP(hone|ad|od)/.test(platform)) return undefined;
   const vscode = inVSCode(ua);
+  let installed = true;
 
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.isComposing) return;
@@ -171,18 +172,31 @@ export function installMacCtrlClipboard(
       // shortcut when an API fallback is actually available.
       if (!navigator.clipboard?.readText) return;
       e.preventDefault();
-      void pasteFromClipboard(getFallbackTarget, addImages);
+      let blurred = false;
+      const invalidate = () => {
+        blurred = true;
+      };
+      target?.addEventListener("blur", invalidate, { once: true });
+      void pasteFromClipboard(
+        target,
+        addImages,
+        () => installed && !blurred && (!target || document.activeElement === target),
+      ).finally(() => target?.removeEventListener("blur", invalidate));
     }
   };
 
   // Capture before React or another component can stop propagation.
   window.addEventListener("keydown", onKeyDown, true);
-  return () => window.removeEventListener("keydown", onKeyDown, true);
+  return () => {
+    installed = false;
+    window.removeEventListener("keydown", onKeyDown, true);
+  };
 }
 
 async function pasteFromClipboard(
-  getFallbackTarget: () => HTMLTextAreaElement | null,
+  target: HTMLInputElement | HTMLTextAreaElement | null,
   addImages: (files: File[]) => void,
+  current: () => boolean,
 ): Promise<void> {
   try {
     // Screenshots first: an image on the clipboard becomes a pending upload,
@@ -196,19 +210,12 @@ async function pasteFromClipboard(
         files.push(new File([blob], `clipboard.${type.split("/")[1]}`, { type }));
       }
       if (files.length > 0) {
-        addImages(files);
+        if (current()) addImages(files);
         return;
       }
     }
     const text = await navigator.clipboard.readText();
-    if (!text) return;
-    const el = document.activeElement;
-    const target =
-      el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement
-        ? el
-        : getFallbackTarget();
-    if (!target) return;
-    target.focus();
+    if (!text || !target || !current()) return;
     // execCommand keeps the browser's undo stack and fires a real input
     // event (so React onChange runs); fall back to manual insertion where
     // it is unsupported.

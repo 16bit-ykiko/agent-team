@@ -264,9 +264,10 @@ describe("the board page", () => {
     ],
   });
 
-  it("opens over any workspace from the header or the sidebar, and closes", () => {
+  it("opens over any workspace from the header or the sidebar, and closes", async () => {
     boot([lead, worker], [withBoard], "w1");
     fireEvent.click(document.querySelector('.side-rail [aria-label="Objectives of clice"]')!);
+    await act(() => vi.dynamicImportSettled());
     expect(document.querySelector("[role='dialog'][aria-label='clice objectives']")).not.toBeNull();
     fireEvent.click(document.querySelector(".bp-close")!);
     expect(document.querySelector(".board-page")).toBeNull();
@@ -275,18 +276,20 @@ describe("the board page", () => {
     expect(document.querySelector('.sidebar [title^="Objectives"]')).toBeNull();
   });
 
-  it("opens a working session from an objective and closes itself", () => {
+  it("opens a working session from an objective and closes itself", async () => {
     boot([lead, worker], [withBoard], "lead");
     fireEvent.click(document.querySelector('.side-rail [aria-label="Objectives of clice"]')!);
+    await act(() => vi.dynamicImportSettled());
     fireEvent.click(document.querySelector(".bp-card")!);
     fireEvent.click(document.querySelector(".bp-session")!);
     expect(document.querySelector(".board-page")).toBeNull();
     expect(title()).toMatch(/^modules/);
   });
 
-  it("hands the question to the lead with the objective named in the composer", () => {
+  it("hands the question to the lead with the objective named in the composer", async () => {
     boot([lead, worker], [withBoard], "w1");
     fireEvent.click(document.querySelector('.side-rail [aria-label="Objectives of clice"]')!);
+    await act(() => vi.dynamicImportSettled());
     fireEvent.click(document.querySelector(".bp-card")!);
     fireEvent.click(document.querySelector(".bp-ask")!);
     frame();
@@ -388,7 +391,7 @@ describe("the files panel in a project", () => {
     recv({ type: "workspace_messages", workspaceId: "lead", messages: [reply], hasMore: false });
     frame();
     fireEvent.click(document.querySelector(".message-content .file-ref")!);
-    await act(async () => {});
+    await act(() => vi.dynamicImportSettled());
     const panel = () => document.querySelector('aside[aria-label="Files"]')!;
     expect(panel().querySelector(".fp-path")!.textContent).toBe("src/x.cpp");
     expect(panel().querySelector(".fp-path")!.getAttribute("title")).toBe("/repo/clice/src/x.cpp");
@@ -450,7 +453,7 @@ describe("files named in a delivered message", () => {
     });
     frame();
     fireEvent.click(document.querySelector(".file-ref")!);
-    await act(async () => {});
+    await act(() => vi.dynamicImportSettled());
     expect(fetchMock.mock.calls.at(-1)![0]).toBe("api/file?ws=w1&path=src%2Fa.ts");
   });
 
@@ -472,7 +475,7 @@ describe("files named in a delivered message", () => {
     });
     frame();
     fireEvent.click(document.querySelector(".file-ref")!);
-    await act(async () => {});
+    await act(() => vi.dynamicImportSettled());
     expect(fetchMock.mock.calls.at(-1)![0]).toBe("api/file?ws=olead&path=src%2Fa.ts");
     expect(document.querySelector('aside[aria-label="Files"] .fp-path')!.textContent).toBe(
       "/olead/src/a.ts",

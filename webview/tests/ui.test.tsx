@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, fireEvent, act } from "@testing-library/react";
 import { EventItem, BannerItem, StepGroup, MessageItem } from "../src/chat/messages";
-import { Sidebar, SidebarProps, SystemStatusPanel } from "../src/sidebar/Sidebar";
+import { SystemStatusPanel } from "../src/sidebar/SystemStatusPanel";
+import { Sidebar, SidebarProps } from "../src/sidebar/Sidebar";
 import { ConfirmDialog } from "../src/workspace/dialogs";
 import { StreamEvent, Message, AgentInfo, Workspace, SystemStatus } from "../src/state/useServer";
 
@@ -325,6 +326,16 @@ describe("Sidebar archived section", () => {
     fireEvent.click(getByTitle("Delete the archived workspaces that belong to no project"));
     expect(props.onPurgeArchived).toHaveBeenCalledWith(null);
     // Clicking Clear must not toggle the section.
+    expect(container.querySelector(".task-item-archived")).toBeTruthy();
+  });
+
+  it("remembers expanded archives when returning from search", () => {
+    const props = base();
+    const { container, rerender } = render(<Sidebar {...props} />);
+    fireEvent.click(container.querySelector(".ws-archived-header")!);
+    rerender(<Sidebar {...props} searchQuery="live" />);
+    expect(container.querySelector(".task-item-archived")).toBeNull();
+    rerender(<Sidebar {...props} />);
     expect(container.querySelector(".task-item-archived")).toBeTruthy();
   });
 
