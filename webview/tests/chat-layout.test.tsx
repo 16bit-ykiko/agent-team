@@ -2,7 +2,9 @@
 // pushed off the row, no invisible tap targets over the text.
 import { describe, it, expect, vi } from "vitest";
 import { act, fireEvent, render } from "@testing-library/react";
-import css from "../src/styles.css?raw";
+import { loadStylesCss } from "./helpers/styles";
+
+const css = loadStylesCss();
 import { EventItem, MessageItem, SubAgentItem } from "../src/chat/messages";
 import type { AgentInfo, Message, StreamEvent, SubAgentInfo } from "../src/state/useServer";
 

@@ -1,7 +1,9 @@
 import { describe, it, expect, beforeEach, afterEach, vi, type MockInstance } from "vitest";
 import { render, act, fireEvent } from "@testing-library/react";
 import { App } from "../src/App";
-import css from "../src/styles.css?raw";
+import { loadStylesCss } from "./helpers/styles";
+
+const css = loadStylesCss();
 import { AUTO_RELOAD, type AgentInfo, type Message } from "../src/state/useServer";
 
 // The server end of the socket: the test opens it, feeds frames and reads

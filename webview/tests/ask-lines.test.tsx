@@ -3,7 +3,9 @@
 // numbered, and the button that hands them over.
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, fireEvent, waitFor, act } from "@testing-library/react";
-import css from "../src/styles.css?raw";
+import { loadStylesCss } from "./helpers/styles";
+
+const css = loadStylesCss();
 import { FilesPanel, type CodeQuote } from "../src/panels/FilesPanel";
 import { parseDiff, pickRows } from "../src/panels/ChangesView";
 import { pickLines } from "../src/panels/selection";

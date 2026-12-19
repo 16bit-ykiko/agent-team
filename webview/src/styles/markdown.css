@@ -1,0 +1,258 @@
+.message-content {
+  position: relative;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.message-content p {
+  margin: 4px 0;
+}
+.message-content p:first-child {
+  margin-top: 0;
+}
+.message-content p:last-child {
+  margin-bottom: 0;
+}
+.message-content h1,
+.message-content h2,
+.message-content h3,
+.message-content h4 {
+  margin: 14px 0 6px;
+  line-height: 1.3;
+  font-weight: 600;
+}
+.message-content h1 {
+  font-size: 18px;
+}
+.message-content h2 {
+  font-size: 16px;
+}
+.message-content h3 {
+  font-size: 14px;
+}
+.message-content h4 {
+  font-size: 13px;
+}
+.message-content code {
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 1px 5px;
+  font-size: 12px;
+  /* A path broken across lines stays two whole boxes. */
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+.message-content pre {
+  position: relative;
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 10px 12px;
+  margin: 8px 0;
+  overflow-x: auto;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.message-content pre code {
+  background: none;
+  border: none;
+  padding: 0;
+  font-size: inherit;
+}
+/* Over the code's top right corner, taking no room from it: the negative
+   margins leave the float nothing to wrap the text around, and sticky keeps
+   it above the text and in view as a tall block scrolls. Beside the <pre>,
+   not in it, so a wide block scrolls sideways under it. */
+.code-block .copy-btn,
+.event-summary-line .copy-btn {
+  float: right;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: 10.5px;
+  padding: 1px 7px;
+  border-radius: 4px;
+  margin: 6px 6px -100% -100%;
+  opacity: 0;
+  transition: opacity 0.15s;
+  user-select: none;
+}
+/* A path wraps, it does not scroll: its first line makes room for the
+   button, which stays there instead of running over the lines below. */
+.event-summary-line .copy-btn {
+  position: static;
+  margin: -4px -6px 0 8px;
+}
+.code-block:hover .copy-btn,
+.event-summary-line:hover .copy-btn {
+  opacity: 1;
+}
+/* No hover on touch screens: keep the button shown, so a tap has a target
+   and "Copied" has somewhere to show; small and solid over the code it
+   covers, an invisible margin around it taking a finger. */
+@media (hover: none) {
+  .code-block .copy-btn,
+  .event-summary-line .copy-btn {
+    opacity: 1;
+    font-size: 11.5px;
+    padding: 1px 8px;
+  }
+  /* Only where the button is positioned: a static one would hand the
+     margin to whatever positioned box holds it. */
+  .code-block .copy-btn::after {
+    content: "";
+    position: absolute;
+    inset: -8px -6px;
+  }
+  /* Always shown here: a wrapping block's first line ends before it rather
+     than under it. */
+  .code-block code::before {
+    content: "";
+    float: right;
+    width: 40px;
+    height: 1lh;
+  }
+}
+.code-block .copy-btn:hover,
+.event-summary-line .copy-btn:hover {
+  color: var(--text-primary);
+}
+.message-content blockquote {
+  border-left: 3px solid var(--border-strong);
+  padding: 2px 12px;
+  margin: 6px 0;
+  color: var(--text-secondary);
+}
+.message-content ul,
+.message-content ol {
+  padding-left: 22px;
+  margin: 4px 0;
+}
+/* A task list's checkboxes stand for its bullets. */
+.message-content .contains-task-list {
+  list-style: none;
+  padding-left: 4px;
+}
+.message-content .task-list-item input {
+  margin-right: 6px;
+}
+.message-content li {
+  margin: 2px 0;
+}
+.message-content details {
+  margin: 6px 0;
+}
+.message-content summary {
+  cursor: pointer;
+  color: var(--text-secondary);
+}
+.message-content details[open] > summary {
+  margin-bottom: 4px;
+}
+/* The global reset zeroes list padding; every other markdown container
+   (tool bodies, thinking, subagent prompts/summaries, banners) gets it back
+   here, or the markers hang outside the box over the step border. */
+.event-content ul,
+.event-content ol,
+.subagent-prompt ul,
+.subagent-prompt ol,
+.subagent-summary ul,
+.subagent-summary ol,
+.banner-text ul,
+.banner-text ol,
+.system-message ul,
+.system-message ol {
+  padding-left: 20px;
+  margin: 3px 0;
+}
+.event-content li,
+.subagent-prompt li,
+.subagent-summary li,
+.banner-text li {
+  margin: 2px 0;
+}
+/* Display math, like tables, scrolls inside itself (span.: outranks the
+   KaTeX stylesheet, which loads later). */
+span.katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+  max-width: 100%;
+  margin: 8px 0;
+  padding: 2px 0;
+}
+/* Tables render in every markdown container (answers, tool bodies, subagent
+   prompts/summaries, banners): scroll inside their wrapper, never widen the
+   transcript. */
+.table-scroll-wrapper {
+  overflow-x: auto;
+  margin: 8px 0;
+  max-width: 100%;
+}
+.table-scroll-wrapper table {
+  border-collapse: collapse;
+  min-width: 100%;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.table-scroll-wrapper th,
+.table-scroll-wrapper td {
+  border: 1px solid var(--border);
+  padding: 5px 10px;
+  text-align: left;
+}
+.table-scroll-wrapper th {
+  background: var(--bg-tertiary);
+  font-weight: 600;
+}
+.message-content a {
+  color: var(--accent);
+  text-decoration: none;
+}
+.message-content a:hover {
+  text-decoration: underline;
+}
+.message-content hr {
+  border: none;
+  border-top: 1px solid var(--border);
+  margin: 10px 0;
+}
+.message-content img {
+  max-width: 100%;
+  border-radius: var(--radius);
+}
+
+/* In the message's header row, at its end: over the text it would hide its
+   first line, and on touch take taps meant for it. */
+.btn-quote {
+  flex-shrink: 0;
+  align-self: center;
+  margin-left: auto;
+  font-size: 12px;
+  line-height: 14px;
+  padding: 1px 6px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.message:hover .btn-quote,
+.btn-quote:focus-visible {
+  opacity: 1;
+}
+@media (hover: none) {
+  .btn-quote {
+    opacity: 0.6;
+  }
+}
+.btn-quote:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+}

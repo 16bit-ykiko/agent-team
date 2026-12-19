@@ -1,0 +1,365 @@
+/* ---- Mobile ------------------------------------------------------------- */
+
+.mobile-menu-btn {
+  display: none;
+  background: none;
+  border: none;
+  color: var(--text-primary);
+  font-size: 20px;
+  cursor: pointer;
+  padding: 0 8px 0 0;
+  flex-shrink: 0;
+}
+.sidebar-overlay {
+  display: none;
+}
+
+@media (max-width: 768px), (max-height: 500px) {
+  .subagent-counts,
+  .step-tools,
+  .task-item .task-time {
+    display: none;
+  }
+  .mobile-menu-btn {
+    display: inline-block;
+  }
+  /* Touch targets in the sidebar and the header: 32-40px. */
+  .mobile-menu-btn {
+    width: 40px;
+    height: 40px;
+    padding: 0;
+    text-align: left;
+  }
+  .sidebar-header button {
+    width: 36px;
+    height: 36px;
+  }
+  .sidebar-header .icon {
+    width: 16px;
+    height: 16px;
+  }
+  .ws-group-add .icon,
+  .task-delete .icon {
+    width: 14px;
+    height: 14px;
+  }
+  .ws-group-add {
+    width: 32px;
+    height: 32px;
+  }
+  .ws-group-toggle {
+    width: 28px;
+    height: 28px;
+    margin-left: -9px;
+  }
+  .search-clear {
+    top: 0;
+    right: 12px;
+    height: 30px;
+    padding: 0 10px;
+  }
+  /* Fixed overlays are laid out against the (possibly short) layout viewport,
+     so they take the app height explicitly instead of pinning top+bottom. */
+  .sidebar {
+    position: fixed;
+    top: var(--app-offset, 0px);
+    left: 0;
+    height: var(--app-height, 100%);
+    z-index: 100;
+    width: 280px !important;
+    transform: translateX(-100%);
+    transition: transform 0.2s ease;
+    box-shadow: none;
+    /* The status panel's own bottom padding counts toward the home bar's. */
+    padding-bottom: max(0px, calc(env(safe-area-inset-bottom, 0px) - 10px));
+  }
+  .sidebar.sidebar-open {
+    transform: translateX(0);
+    box-shadow: 4px 0 20px rgba(0, 0, 0, 0.4);
+  }
+  .sidebar-overlay {
+    display: block;
+    position: fixed;
+    top: var(--app-offset, 0px);
+    left: 0;
+    right: 0;
+    height: var(--app-height, 100%);
+    z-index: 99;
+    background: rgba(0, 0, 0, 0.4);
+  }
+  /* Over the drawer as it slides away, too. */
+  .sidebar-overlay.closing {
+    z-index: 101;
+    background: transparent;
+  }
+  .resize-handle {
+    display: none;
+  }
+
+  /* Header: one row of title + agents, a slim info line under it. */
+  .panel-header {
+    padding: calc(6px + env(safe-area-inset-top, 0px)) 12px 6px;
+  }
+  .panel-header-top {
+    gap: 8px;
+  }
+  .agents-chip {
+    max-width: 38vw;
+  }
+  /* "Alice · model · time · ● sleeping until 03:01": let the status drop to
+     its own line rather than be cut to a few characters. */
+  .message-header {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+  .message-header .activity-label {
+    flex: 1 1 auto;
+  }
+  .panel-title {
+    font-size: var(--fs-text);
+  }
+  .workspace-info-bar {
+    gap: 10px;
+    margin-top: 4px;
+    padding-top: 4px;
+  }
+  .ws-info-item:first-child {
+    display: none;
+  }
+  /* The branch gives way to the rail and Lead beside it, keeping a few of
+     its letters. */
+  .ws-info-branch {
+    flex-shrink: 1;
+    min-width: 6em;
+    max-width: none;
+  }
+  /* A PR by its number, its state in the number's colour and its checks in
+     the dot: its title and state word would push the branch off the line. */
+  .pr-title,
+  .pr-state {
+    display: none;
+  }
+  .pr-card {
+    flex-shrink: 0;
+    max-width: none;
+    padding: 1px 6px;
+  }
+  .pr-open .pr-number {
+    color: var(--success);
+  }
+  .pr-merged .pr-number {
+    color: var(--purple);
+  }
+  .pr-closed .pr-number {
+    color: var(--error);
+  }
+  .ws-archive-btn,
+  .ws-report-btn {
+    display: none;
+  }
+  .archived-banner {
+    font-size: 11px;
+  }
+
+  /* Follow the body box rather than the layout viewport: in a standalone
+     home-screen app WebKit's layout viewport can be stuck ~60px short of the
+     screen, and `position: fixed; inset: 0` would inherit that shortfall as a
+     dead band under the composer. body is already fixed + overflow:hidden, so
+     relative positioning here is enough to contain .main-panel. */
+  .app {
+    position: relative;
+    height: 100%;
+    overflow: hidden;
+  }
+  .main-panel {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .panel-header,
+  .empty-header {
+    flex-shrink: 0;
+  }
+  .messages {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    padding: 8px 0 12px;
+  }
+
+  /* Messages: optical horizontal margins (18px left / 14px right) balance
+     ragged-right left-aligned prose while keeping tight inter-message rhythm. */
+  .message {
+    padding: 6px 14px 6px 18px;
+  }
+  .message-compact {
+    padding-top: 2px;
+    padding-bottom: 4px;
+  }
+  .message-head {
+    gap: 9px;
+    margin-bottom: 4px;
+  }
+  .message-avatar .avatar-user,
+  .message-avatar-btn,
+  .message-avatar .agent-avatar,
+  .message-avatar .agent-avatar img {
+    width: 28px !important;
+    height: 28px !important;
+  }
+  .system-message {
+    padding: 4px 16px;
+  }
+  .message-content {
+    font-size: 13px;
+  }
+  .step-group {
+    padding-left: 6px;
+    margin: 3px 0;
+  }
+  .event {
+    padding-left: 4px;
+  }
+  .event-content pre,
+  .event-summary-line {
+    padding: 6px 8px;
+    font-size: 11.5px;
+  }
+  .subagent-item {
+    padding: 2px 6px;
+  }
+  .subagent-details {
+    padding-left: 8px;
+  }
+  .banner {
+    padding: 4px 8px;
+  }
+  .message-status .status-chip {
+    font-size: 10px;
+  }
+  .ctx-bar {
+    display: none;
+  }
+  .event-row .btn-inline {
+    opacity: 1;
+  }
+  /* Its time and buttons never shrink: rather than push them off the row,
+     it wraps them. */
+  .event-row {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+
+  /* Composer: one rounded pill, icon-only round buttons (Discord-style). */
+  .input-area {
+    flex-shrink: 0;
+    /* The home indicator needs the inset; on top of it a few px is enough. */
+    padding: 6px 10px calc(4px + env(safe-area-inset-bottom, 0px));
+    border-top: none;
+  }
+  .input-row {
+    align-items: flex-end;
+    border-radius: 22px;
+    padding: 4px 4px 4px 4px;
+    gap: 4px;
+    background: var(--bg-tertiary);
+    border-color: var(--border-strong);
+  }
+  .input-row .chat-input {
+    font-size: 16px;
+    padding: 7px 6px;
+    min-height: 34px;
+    line-height: 1.35;
+  }
+  .input-row .chat-input::placeholder {
+    font-size: 14px;
+    opacity: 0.6;
+  }
+  .input-row button {
+    width: 34px;
+    min-width: 34px;
+    height: 34px;
+    padding: 0;
+    border-radius: 50%;
+    font-size: 16px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    line-height: 1;
+  }
+  .input-row .btn-text {
+    display: none;
+  }
+  .input-row .btn-icon {
+    display: inline;
+  }
+  .btn-primary-slot {
+    min-width: 34px;
+  }
+  .btn-attach {
+    background: transparent !important;
+    color: var(--text-secondary) !important;
+    font-size: 22px !important;
+  }
+  .btn-voice {
+    background: transparent !important;
+    color: var(--text-secondary) !important;
+    border-radius: 50% !important;
+  }
+  .voice-bar {
+    min-height: 44px;
+    border-radius: 22px;
+    padding: 4px 6px;
+    gap: 6px;
+  }
+  .voice-btn {
+    border-radius: 17px;
+    padding: 0 11px;
+    font-size: 13px;
+  }
+  .voice-bar-recording .voice-btn-cancel {
+    width: 34px;
+    min-width: 34px;
+    padding: 0;
+    border-radius: 50%;
+  }
+  .voice-bar-recording .voice-btn-cancel .voice-btn-label {
+    display: none;
+  }
+  .btn-abort {
+    font-size: 12px;
+  }
+  .btn-abort-others {
+    opacity: 1;
+    font-size: 13px;
+  }
+  .command-popup,
+  .mention-popup {
+    margin-bottom: 6px;
+  }
+  /* A command's description gets a line of its own under its name. */
+  .command-item {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+  .command-desc {
+    flex-basis: 100%;
+    margin-left: 0;
+    white-space: normal;
+  }
+
+  .empty-header.mobile-only {
+    display: flex;
+  }
+  .msg-images img {
+    max-width: 200px;
+    max-height: 150px;
+  }
+  .image-preview-item {
+    width: 60px;
+    height: 60px;
+  }
+}

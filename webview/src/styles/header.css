@@ -1,0 +1,290 @@
+/* ---- Main panel header -------------------------------------------------- */
+
+.main-panel {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--bg-primary);
+}
+
+.panel-header {
+  padding: calc(10px + env(safe-area-inset-top, 0px)) 20px 8px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-secondary);
+  display: flex;
+  flex-direction: column;
+}
+.panel-header-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+}
+.panel-title {
+  flex: 1 1 auto;
+  font-size: 13px;
+  font-weight: 600;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* The open workspace's agents at a glance; opens the agent popover. */
+.agents-chip {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 50%;
+  padding: 2px 10px 2px 3px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--text-secondary);
+  background: var(--bg-primary);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  cursor: pointer;
+}
+.agents-chip:hover,
+.agents-chip[aria-pressed="true"] {
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+}
+.agents-chip-avatars {
+  display: flex;
+  flex-shrink: 0;
+}
+.agents-chip-avatars > * + * {
+  margin-left: -6px;
+}
+.agents-chip-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.agents-chip-count {
+  flex-shrink: 0;
+  padding: 0 5px;
+  font-size: var(--fs-tag);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 15px;
+  border-radius: 8px;
+  color: var(--purple);
+  background: rgba(198, 120, 221, 0.16);
+}
+
+.agent-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.agent-status-dot.agent-status-online {
+  background: var(--success);
+}
+.agent-status-dot.agent-status-offline {
+  background: var(--error);
+}
+.agent-status-dot.agent-status-busy {
+  background: var(--accent);
+  animation: pulse 1.5s infinite;
+}
+.agent-status-dot.agent-status-waiting {
+  background: var(--purple);
+  animation: pulse 1.5s infinite;
+}
+.workspace-info-bar {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  padding-top: 6px;
+  margin-top: 6px;
+  border-top: 1px solid var(--border);
+  min-width: 0;
+}
+.ws-info-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  max-width: 50%;
+  font-family: var(--font-mono);
+}
+.ws-info-icon {
+  flex-shrink: 0;
+  font-size: 12px;
+}
+.ws-info-branch {
+  flex-shrink: 0;
+  color: var(--success);
+  gap: 6px;
+}
+/* Cut at the front: the folder's own name is the part worth reading. */
+.ws-info-path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  direction: rtl;
+  text-align: left;
+}
+.ws-branch-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.git-badge {
+  flex-shrink: 0;
+  font-size: 10px;
+  line-height: 14px;
+  padding: 0 5px;
+  border-radius: 7px;
+  background: var(--bg-tertiary);
+  color: var(--text-muted);
+}
+.git-dirty {
+  color: var(--warning);
+}
+.git-ahead {
+  color: var(--accent);
+}
+.git-behind {
+  color: var(--error);
+}
+.ws-info-spacer {
+  flex: 1;
+}
+.pr-card {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  text-decoration: none;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  transition: border-color 0.15s;
+  max-width: 40%;
+  overflow: hidden;
+  flex-shrink: 1;
+  min-width: 0;
+}
+.pr-card:hover {
+  border-color: var(--accent);
+  color: var(--text-primary);
+}
+.pr-state {
+  flex-shrink: 0;
+  font-size: 10px;
+  line-height: 14px;
+  padding: 0 6px;
+  border-radius: 7px;
+  background: var(--bg-tertiary);
+  color: var(--text-muted);
+}
+.pr-open .pr-state {
+  color: var(--success);
+}
+.pr-draft .pr-state {
+  color: var(--text-secondary);
+}
+.pr-merged .pr-state {
+  color: var(--purple);
+}
+.pr-closed .pr-state {
+  color: var(--error);
+}
+.pr-checks {
+  flex-shrink: 0;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+.pr-checks-success {
+  background: var(--success);
+}
+.pr-checks-failure {
+  background: var(--error);
+}
+.pr-checks-pending {
+  background: var(--warning);
+  animation: pulse 1.5s infinite;
+}
+.pr-number {
+  font-weight: 600;
+  white-space: nowrap;
+}
+.pr-title {
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.archived-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 8px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  background: rgba(229, 192, 123, 0.08);
+  border: 1px solid rgba(229, 192, 123, 0.25);
+  color: var(--warning);
+  font-size: 12px;
+}
+.archived-banner .btn-inline {
+  color: var(--warning);
+  border: 1px solid rgba(229, 192, 123, 0.4);
+  padding: 2px 10px;
+}
+
+/* ---- Avatars ------------------------------------------------------------ */
+
+.agent-avatar {
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  overflow: hidden;
+  line-height: 1;
+}
+.agent-avatar img {
+  display: block;
+}
+.avatar-user {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  overflow: hidden;
+  font-size: 14px;
+  font-weight: 600;
+}
+.avatar-user-img {
+  background: transparent;
+}
+.avatar-user img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+}

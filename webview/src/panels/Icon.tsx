@@ -1,5 +1,3 @@
-import table from "./vscode-icons.json";
-
 // The panels' icons: 16px line drawings in one stroke, so the rail, the
 // panel headers and the row actions read as one family.
 export const ICONS = {
@@ -27,42 +25,5 @@ export function Icon({ name }: { name: IconName }) {
     <svg className="icon" viewBox="0 0 16 16" aria-hidden="true">
       <path d={ICONS[name]} />
     </svg>
-  );
-}
-
-interface IconTable {
-  file: number;
-  folder: number;
-  // The icons' SVG names (public/file-icons/<name>.svg).
-  icons: string[];
-  names: Record<string, number>;
-  exts: Record<string, number>;
-  folders: Record<string, number>;
-}
-const TABLE = table as IconTable;
-
-// The icon vscode-icons gives a file or folder in VS Code: a file by its
-// name, its longest extension, its language (folded into both by
-// scripts/vscode-icons.ts), else the default one; a folder by its name.
-export function fileIconName(name: string, dir = false): string {
-  const base = (name.replace(/\/+$/, "").split("/").pop() ?? name).toLowerCase();
-  if (dir) return TABLE.icons[TABLE.folders[base] ?? TABLE.folder];
-  let i: number | undefined = TABLE.names[base];
-  const parts = base.split(".");
-  for (let k = 1; i === undefined && k < parts.length; k++)
-    i = TABLE.exts[parts.slice(k).join(".")];
-  return TABLE.icons[i ?? TABLE.file];
-}
-
-export function FileIcon({ name, dir = false }: { name: string; dir?: boolean }) {
-  return (
-    <img
-      className="file-icon"
-      src={`file-icons/${fileIconName(name, dir)}.svg`}
-      alt=""
-      width={16}
-      height={16}
-      draggable={false}
-    />
   );
 }

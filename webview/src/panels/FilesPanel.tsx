@@ -1,32 +1,17 @@
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
-import { toJsxRuntime } from "hast-util-to-jsx-runtime";
-import { Fragment, jsx, jsxs } from "react/jsx-runtime";
-import { highlightTree } from "../chat/highlight";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { copyText } from "../chat/clipboard";
 import { MdBlock } from "../chat/markdown";
 import { FileOpenContext, parseFileRef, type FileRef } from "../chat/fileRef";
 import { AudioPlayer, ImagePreview, VideoPlayer } from "../media/MediaView";
 import { MediaUrlContext } from "../media/mediaUrl";
 import { formatSize, utf8Length } from "../format";
-import { FileIcon, Icon } from "./Icon";
-import {
-  ChangeCount,
-  ChangesList,
-  changeTotals,
-  DiffView,
-  type ChangedFile,
-  type Changes,
-  type FileDiff,
-} from "./ChangesView";
-import { pickLines, textOffset, useSelectedLines, type PickedLines } from "./selection";
+import { CodeView, languageFor, type FileView } from "./CodeView";
+import { FileIcon } from "./FileIcon";
+import { FilesChangesPane } from "./FilesChangesPane";
+import { Icon } from "./Icon";
+import type { PickedLines } from "./selection";
+
+export { CodeView, languageFor, type FileView };
 
 // Lines picked out of a file or a diff, to ask about in the chat.
 export interface CodeQuote extends PickedLines {
@@ -34,94 +19,7 @@ export interface CodeQuote extends PickedLines {
   lang: string | null;
 }
 
-interface DirEntry {
-  name: string;
-  dir: boolean;
-  size: number;
-}
-
-// `ref`: a note's notes/... path, its notes/... links being the project's.
-export type FileView = (
-  | { kind: "dir"; path: string; entries: DirEntry[]; truncated: boolean }
-  | { kind: "text"; path: string; size: number; content: string; truncated: boolean }
-  | { kind: "image" | "video" | "audio" | "binary"; path: string; size: number }
-) & { ref?: string };
-
 type Load = { loading: true } | { error: string; path?: string } | { view: FileView };
-type Fetched<T> = { loading: true } | { error: string } | { value: T };
-
-function fetchJson<T>(url: string, done: (r: Fetched<T>) => void): () => void {
-  let cancelled = false;
-  done({ loading: true });
-  fetch(url)
-    .then(async (res) => {
-      const body = (await res.json()) as T & { error?: string };
-      if (!cancelled) done(res.ok ? { value: body } : { error: body.error ?? res.statusText });
-    })
-    .catch((e: unknown) => {
-      if (!cancelled) done({ error: e instanceof Error ? e.message : String(e) });
-    });
-  return () => {
-    cancelled = true;
-  };
-}
-
-// Fixed so the line gutter, the code and the target-line band stay aligned.
-const LINE_HEIGHT = 18;
-// Highlighting a huge file blocks the main thread; beyond this it is plain.
-const HIGHLIGHT_LIMIT = 300_000;
-
-const LANG_BY_EXT: Record<string, string> = {
-  ts: "typescript",
-  tsx: "typescript",
-  mts: "typescript",
-  cts: "typescript",
-  js: "javascript",
-  jsx: "javascript",
-  mjs: "javascript",
-  cjs: "javascript",
-  json: "json",
-  jsonl: "json",
-  md: "markdown",
-  c: "c",
-  h: "cpp",
-  hh: "cpp",
-  hpp: "cpp",
-  hxx: "cpp",
-  cc: "cpp",
-  cpp: "cpp",
-  cxx: "cpp",
-  cs: "csharp",
-  py: "python",
-  rs: "rust",
-  go: "go",
-  java: "java",
-  lua: "lua",
-  sh: "bash",
-  bash: "bash",
-  zsh: "bash",
-  toml: "ini",
-  ini: "ini",
-  cfg: "ini",
-  conf: "ini",
-  yaml: "yaml",
-  yml: "yaml",
-  css: "css",
-  html: "xml",
-  htm: "xml",
-  xml: "xml",
-  svg: "xml",
-  sql: "sql",
-  diff: "diff",
-  patch: "diff",
-};
-
-export function languageFor(path: string): string | null {
-  const name = path.split("/").pop() ?? "";
-  if (/^(GNU)?makefile$/i.test(name)) return "makefile";
-  const ext = name.includes(".") ? name.split(".").pop()!.toLowerCase() : "";
-  return LANG_BY_EXT[ext] ?? null;
-}
 
 function parentOf(path: string): string {
   const trimmed = path.replace(/\/+$/, "");
@@ -150,68 +48,6 @@ function resolveFrom(dir: string, ref: string): string {
     else if (seg && seg !== ".") parts.push(seg);
   }
   return parts.join("/") || "/";
-}
-
-export function CodeView({
-  content,
-  lang,
-  target,
-  onPick,
-}: {
-  content: string;
-  lang: string | null;
-  target: FileRef;
-  onPick?: (lines: PickedLines | null) => void;
-}) {
-  const lines = useMemo(() => {
-    const n = content.split("\n").length;
-    return content.endsWith("\n") ? n - 1 : n;
-  }, [content]);
-  const body = useMemo((): ReactNode => {
-    if (!lang || content.length > HIGHLIGHT_LIMIT) return content;
-    const tree = highlightTree(lang, content);
-    // Its typings name the global JSX namespace React 19 no longer has.
-    return tree ? (toJsxRuntime(tree, { Fragment, jsx, jsxs }) as ReactNode) : content;
-  }, [content, lang]);
-  const scroller = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    if (target.line && scroller.current) {
-      scroller.current.scrollTop = Math.max(0, (target.line - 4) * LINE_HEIGHT);
-    }
-  }, [target.line, content]);
-  const gutter = useMemo(() => Array.from({ length: lines }, (_, i) => i + 1).join("\n"), [lines]);
-  const text = useRef<HTMLPreElement>(null);
-  const read = useCallback(
-    (range: Range) => {
-      const pre = text.current;
-      return (
-        pre && pickLines(content, textOffset(pre, range, "start"), textOffset(pre, range, "end"))
-      );
-    },
-    [content],
-  );
-  useSelectedLines(text, read, onPick);
-  return (
-    <div className="code-view" ref={scroller}>
-      <div className="code-view-inner">
-        {target.line && (
-          <div
-            className="code-mark"
-            style={{
-              top: (target.line - 1) * LINE_HEIGHT,
-              height: ((target.endLine ?? target.line) - target.line + 1) * LINE_HEIGHT,
-            }}
-          />
-        )}
-        <div className="code-gutter" aria-hidden="true">
-          {gutter}
-        </div>
-        <pre className="code-text hljs" ref={text}>
-          <code>{body}</code>
-        </pre>
-      </div>
-    </div>
-  );
 }
 
 function DirView({
@@ -279,12 +115,25 @@ export function FilesPanel({
   const [load, setLoad] = useState<Load>({ loading: true });
   // A line to show is a line of the source, not of the rendered page.
   const [source, setSource] = useState(!!target.line);
-  const [copied, setCopied] = useState(false);
-  // The branch's changes, and the one whose diff is shown.
+  const [copiedPath, setCopiedPath] = useState<string | null>(null);
+  const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mountedRef = useRef(true);
+  const pathRef = useRef(ref.path);
+  const clearCopyTimer = useCallback(() => {
+    if (copyTimer.current !== null) {
+      clearTimeout(copyTimer.current);
+      copyTimer.current = null;
+    }
+  }, []);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      clearCopyTimer();
+    };
+  }, [clearCopyTimer]);
+
   const [changesOn, setChangesOn] = useState(!!changesOnly);
-  const [changes, setChanges] = useState<Fetched<Changes>>({ loading: true });
-  const [changed, setChanged] = useState<ChangedFile | null>(null);
-  const [diff, setDiff] = useState<Fetched<FileDiff>>({ loading: true });
   const [folded, setFolded] = useState<ReadonlySet<string>>(new Set());
   const fold = (folder: string) =>
     setFolded((c) => {
@@ -294,7 +143,7 @@ export function FilesPanel({
     });
   const [picked, setPicked] = useState<PickedLines | null>(null);
   const pick = onAsk && setPicked;
-  const askButton = (path: string, lang: string | null) =>
+  const askButton = (filePath: string, lang: string | null) =>
     onAsk &&
     picked && (
       <button
@@ -303,7 +152,7 @@ export function FilesPanel({
         // Keeps the selection: the click reads it.
         onMouseDown={(e) => e.preventDefault()}
         onClick={() => {
-          onAsk({ ...picked, path, lang });
+          onAsk({ ...picked, path: filePath, lang });
           document.getSelection()?.removeAllRanges();
         }}
       >
@@ -333,6 +182,12 @@ export function FilesPanel({
 
   const view = "view" in load ? load.view : null;
   const path = view?.path ?? ("path" in load && load.path ? load.path : ref.path);
+  pathRef.current = path;
+  useEffect(() => {
+    clearCopyTimer();
+    setCopiedPath(null);
+  }, [path, clearCopyTimer]);
+
   const raw = `api/file/raw?ws=${encodeURIComponent(wsId)}&path=${encodeURIComponent(path)}`;
   const isMarkdown = view?.kind === "text" && languageFor(path) === "markdown";
   const go = (next: FileRef) => {
@@ -372,88 +227,24 @@ export function FilesPanel({
       undefined,
     );
 
-  const dir = root?.path ?? ".";
-  const repo = `ws=${encodeURIComponent(wsId)}&dir=${encodeURIComponent(dir)}`;
-  useEffect(
-    () => (changesOn ? fetchJson<Changes>(`api/diff?${repo}`, setChanges) : undefined),
-    [changesOn, repo],
-  );
-  const against = "value" in changes ? changes.value.against : null;
-  useEffect(() => {
-    if (!changed || !against) return;
-    const q = new URLSearchParams({ path: changed.path, against });
-    if (changed.oldPath) q.set("old", changed.oldPath);
-    if (changed.status === "untracked") q.set("untracked", "1");
-    return fetchJson<FileDiff>(`api/diff/file?${repo}&${q}`, setDiff);
-  }, [changed, against, repo]);
-  const top = "value" in changes ? changes.value.top : dir;
-
   if (changesOn) {
-    const shown = changed ? `${top}/${changed.path}` : top;
     return (
-      <div className="files-panel">
-        <div className="fp-bar">
-          {(changed || !changesOnly) && (
-            <button
-              className="fp-btn fp-up"
-              title={changed ? "All changes" : "Files"}
-              onClick={() => (changed ? setChanged(null) : setChangesOn(false))}
-            >
-              <Icon name="up" />
-            </button>
-          )}
-          <span className="fp-path" title={shown}>
-            <bdi>{changed ? changed.path : changesOnly ? (root?.label ?? top) : "Changes"}</bdi>
-          </span>
-          {changed ? (
-            <ChangeCount added={changed.added} removed={changed.removed} />
-          ) : (
-            "value" in changes && <ChangeCount {...changeTotals(changes.value.files)} />
-          )}
-          {changed && changed.status !== "deleted" && (
-            <button
-              className="fp-btn"
-              title="Open the file"
-              onClick={() => {
-                if (changesOnly) return openFile?.(shown);
-                setChangesOn(false);
-                setChanged(null);
-                open(shown);
-              }}
-            >
-              Open
-            </button>
-          )}
-          {!changesOnly && (
-            <button
-              className="fp-btn fp-toggle on"
-              title="Back to the files"
-              aria-pressed="true"
-              onClick={() => {
-                setChangesOn(false);
-                setChanged(null);
-              }}
-            >
-              <Icon name="changes" />
-            </button>
-          )}
-        </div>
-        <div className="fp-body">
-          {!changed && "loading" in changes && <div className="file-note">Loading…</div>}
-          {!changed && "error" in changes && (
-            <div className="file-note file-error">{changes.error}</div>
-          )}
-          {!changed && "value" in changes && (
-            <ChangesList changes={changes.value} open={setChanged} closed={folded} toggle={fold} />
-          )}
-          {changed && "loading" in diff && <div className="file-note">Loading…</div>}
-          {changed && "error" in diff && <div className="file-note file-error">{diff.error}</div>}
-          {changed && "value" in diff && (
-            <DiffView diff={diff.value} lang={languageFor(changed.path)} onPick={pick} />
-          )}
-        </div>
-        {changed && askButton(shown, "diff")}
-      </div>
+      <FilesChangesPane
+        wsId={wsId}
+        dir={root?.path ?? "."}
+        rootLabel={root?.label}
+        changesOnly={!!changesOnly}
+        folded={folded}
+        onToggleFold={fold}
+        onExitChanges={() => setChangesOn(false)}
+        onOpenChangedFile={(filePath) => {
+          if (changesOnly) return openFile?.(filePath);
+          setChangesOn(false);
+          open(filePath);
+        }}
+        onPick={pick}
+        renderAskButton={askButton}
+      />
     );
   }
 
@@ -490,14 +281,19 @@ export function FilesPanel({
           className="fp-btn"
           title="Copy path"
           onClick={() => {
-            void copyText(path).then((ok) => {
-              if (!ok) return;
-              setCopied(true);
-              setTimeout(() => setCopied(false), 1500);
+            const targetPath = path;
+            void copyText(targetPath).then((ok) => {
+              if (!ok || !mountedRef.current || pathRef.current !== targetPath) return;
+              clearCopyTimer();
+              setCopiedPath(targetPath);
+              copyTimer.current = setTimeout(() => {
+                copyTimer.current = null;
+                setCopiedPath((cur) => (cur === targetPath ? null : cur));
+              }, 1500);
             });
           }}
         >
-          {copied ? "Copied" : "Copy"}
+          {copiedPath === path ? "Copied" : "Copy"}
         </button>
         {view && view.kind !== "dir" && (
           <a className="fp-btn" href={raw} target="_blank" rel="noopener noreferrer">

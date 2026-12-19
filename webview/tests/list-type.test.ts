@@ -1,7 +1,9 @@
 // The lists (sidebar, side panels, board) share one type scale, and a name
 // cut short in them shows an ellipsis.
 import { describe, it, expect } from "vitest";
-import css from "../src/styles.css?raw";
+import { loadStylesCss } from "./helpers/styles";
+
+const css = loadStylesCss();
 import main from "../src/main.tsx?raw";
 
 interface Rule {

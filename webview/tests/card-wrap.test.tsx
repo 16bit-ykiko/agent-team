@@ -2,7 +2,9 @@
 // steps, instead of one long bar to scroll.
 import { it, expect } from "vitest";
 import { render, fireEvent } from "@testing-library/react";
-import css from "../src/styles.css?raw";
+import { loadStylesCss } from "./helpers/styles";
+
+const css = loadStylesCss();
 import { SubAgentItem } from "../src/App";
 
 it("wraps a long command in a background task's card, as in the steps", () => {

@@ -1,0 +1,566 @@
+/* ---- Side panels -------------------------------------------------------- */
+
+.icon {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.side-rail {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  width: 44px;
+  padding: calc(10px + env(safe-area-inset-top, 0px)) 0 10px;
+  background: var(--bg-secondary);
+  border-left: 1px solid var(--border);
+}
+.header-rail {
+  display: none;
+}
+.rail-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  color: var(--text-muted);
+  background: none;
+  border: none;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.rail-btn:hover {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+}
+/* The board opens a page, the rest panels: a line between them. */
+.side-rail .rail-page {
+  margin-bottom: 9px;
+}
+.side-rail .rail-page::after {
+  content: "";
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  bottom: -6px;
+  border-bottom: 1px solid var(--border);
+}
+.rail-btn[aria-pressed="true"] {
+  color: var(--text-primary);
+  background: var(--bg-active);
+}
+.rail-badge {
+  position: absolute;
+  top: 1px;
+  right: 2px;
+  min-width: 13px;
+  padding: 0 3px;
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 13px;
+  color: var(--accent);
+  /* Solid, ringed in the rail's colour: the icon it sits on does not show
+     through. */
+  background: color-mix(in srgb, var(--accent) 22%, var(--bg-secondary));
+  box-shadow: 0 0 0 2px var(--bg-secondary);
+  border-radius: 7px;
+}
+.side-panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--bg-secondary);
+  border-left: 1px solid var(--border);
+}
+/* Focused on open so Escape reaches it; a ring round the whole panel says
+   nothing. */
+.side-panel:focus {
+  outline: none;
+}
+.side-panel.docked {
+  position: relative;
+  flex-shrink: 0;
+}
+.side-panel.floating,
+.side-panel.maximized {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 44px;
+  z-index: 40;
+  box-shadow: -12px 0 32px rgba(0, 0, 0, 0.35);
+}
+.side-panel-resize {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -3px;
+  width: 6px;
+  cursor: col-resize;
+  z-index: 1;
+  touch-action: none;
+}
+.side-panel-resize:hover {
+  background: var(--accent);
+  opacity: 0.5;
+}
+/* As tall as the chat header beside it, so their rules meet. */
+.side-panel-head {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  box-sizing: border-box;
+  min-height: var(--chat-header-height, 0px);
+  padding: calc(10px + env(safe-area-inset-top, 0px)) 8px 8px 16px;
+  border-bottom: 1px solid var(--border);
+}
+.side-panel-titles {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+}
+.side-panel-title,
+.side-panel-sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.side-panel-title {
+  font-size: var(--fs-name);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.side-panel-sub {
+  font-size: var(--fs-meta);
+  color: var(--text-muted);
+}
+.side-panel-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  color: var(--text-muted);
+  background: none;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.side-panel-btn:hover {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+}
+.side-panel-btn[aria-pressed="true"] {
+  color: var(--text-primary);
+}
+/* Quiet actions inside the panels; the border shows what is pointed at. */
+.panel-btn {
+  --panel-btn-pad: 8px;
+  flex-shrink: 0;
+  min-height: 24px;
+  padding: 0 var(--panel-btn-pad);
+  font: inherit;
+  font-size: var(--fs-meta);
+  color: var(--text-secondary);
+  background: none;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+/* Hover only where there is a pointer: a tap on a phone leaves it stuck. */
+@media (hover: hover) {
+  .panel-btn:hover {
+    color: var(--text-primary);
+    border-color: var(--text-muted);
+  }
+  .panel-btn.danger:hover {
+    color: var(--error);
+    border-color: var(--error);
+  }
+}
+.side-panel-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  padding: 10px 4px 24px 12px;
+}
+
+.side-panel-body.flush {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  scrollbar-gutter: auto;
+  padding: 0;
+}
+
+/* Files panel */
+.file-ref {
+  cursor: pointer;
+}
+.file-ref:hover,
+.file-ref:focus-visible {
+  color: var(--accent-hover);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.files-panel {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+/* Over the code, not in the bar: appearing mid-selection, it must not move
+   the lines being selected. */
+.files-panel .fp-ask {
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  z-index: 2;
+  background: var(--bg-elevated);
+  border-color: var(--border);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+  color: var(--accent);
+}
+.fp-roots {
+  flex: 0 1 auto;
+  min-width: 0;
+  /* As wide as the chosen folder, not the longest one listed; a long one
+     gives way to the path beside it. */
+  field-sizing: content;
+  text-overflow: ellipsis;
+  min-height: 26px;
+  padding: 0 4px;
+  font: inherit;
+  font-size: var(--fs-text);
+  color: var(--text-primary);
+  background: none;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.fp-roots:hover {
+  border-color: var(--border);
+}
+.fp-bar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 8px 6px 10px;
+  border-bottom: 1px solid var(--border);
+  min-width: 0;
+}
+.fp-path {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  /* Long paths keep their tail (the file name) in view. */
+  direction: rtl;
+  text-align: left;
+  font-family: var(--font-mono);
+  font-size: var(--fs-text);
+  color: var(--text-secondary);
+}
+.fp-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  min-height: 26px;
+  padding: 0 8px;
+  font: inherit;
+  font-size: var(--fs-meta);
+  color: var(--text-secondary);
+  text-decoration: none;
+  background: none;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.fp-btn:hover {
+  color: var(--text-primary);
+  border-color: var(--border);
+}
+.fp-up {
+  padding: 0 5px;
+}
+.fp-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+}
+.file-note {
+  padding: 12px 14px;
+  font-size: var(--fs-text);
+  color: var(--text-muted);
+}
+.file-error {
+  color: var(--error);
+}
+.code-view {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  background: var(--bg-tertiary);
+}
+.code-view-inner {
+  position: relative;
+  display: flex;
+  min-width: max-content;
+  padding: 8px 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 18px;
+}
+.code-gutter {
+  /* The numbers stay put over sideways scrolling, as the diff's do. */
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--bg-tertiary);
+  flex-shrink: 0;
+  padding: 0 10px 0 12px;
+  text-align: right;
+  white-space: pre;
+  color: var(--text-muted);
+  user-select: none;
+}
+/* Over highlight.js's theme, which paints .hljs its own darker colour: a
+   box as wide as the longest line in a file, the whole width in a diff. */
+.code-text.hljs,
+.diff-inner.hljs {
+  background: none;
+}
+.code-text {
+  margin: 0;
+  padding: 0 16px 0 4px;
+  font: inherit;
+  white-space: pre;
+}
+.code-text code {
+  font: inherit;
+  background: none;
+  padding: 0;
+}
+.code-mark {
+  position: absolute;
+  z-index: 2;
+  left: 0;
+  right: 0;
+  margin-top: 8px;
+  background: var(--accent-soft);
+  pointer-events: none;
+}
+.file-markdown {
+  padding: 12px 16px;
+}
+.file-image {
+  display: flex;
+  justify-content: center;
+  padding: 16px;
+}
+.file-image img {
+  max-width: 100%;
+  height: auto;
+}
+.dir-view {
+  display: flex;
+  flex-direction: column;
+  padding: 4px 0;
+}
+.dir-entry {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 16px;
+  border: none;
+  background: none;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--fs-text);
+  text-align: left;
+  cursor: pointer;
+}
+.dir-entry.is-dir {
+  color: var(--text-primary);
+}
+.dir-slash {
+  color: var(--text-muted);
+}
+.dir-entry:hover {
+  background: var(--bg-hover);
+}
+.dir-entry-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dir-entry-size {
+  flex-shrink: 0;
+  font-size: var(--fs-meta);
+  color: var(--text-muted);
+}
+/* Files and folders as VS Code shows them with vscode-icons. */
+.file-icon {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+}
+.fp-toggle.on {
+  color: var(--accent);
+}
+
+/* A branch's changes against its base: the files, then a file's diff. */
+.changes-head {
+  padding: 4px 16px 8px;
+  font-size: var(--fs-meta);
+  color: var(--text-muted);
+}
+.changes-base {
+  color: var(--text-secondary);
+}
+.change-status {
+  flex-shrink: 0;
+  width: 1ch;
+  font-size: var(--fs-meta);
+  font-weight: 600;
+}
+.cs-added,
+.cs-untracked {
+  color: var(--success);
+}
+.cs-modified,
+.cs-renamed {
+  color: var(--warning);
+}
+.cs-deleted {
+  color: var(--error);
+}
+/* A step in per folder; a file's status letter where a folder has its caret. */
+.changes .dir-entry {
+  padding-left: calc(16px + var(--depth, 0) * 14px);
+}
+.change-folder {
+  color: var(--text-primary);
+}
+.changes .change-status {
+  width: 10px;
+  text-align: center;
+}
+.change-count {
+  flex-shrink: 0;
+  font-size: var(--fs-meta);
+  color: var(--text-muted);
+}
+.fp-bar .change-count {
+  padding: 0 6px;
+}
+.diff-plus {
+  color: var(--success);
+}
+.diff-minus {
+  color: var(--error);
+}
+.diff-view {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  background: var(--bg-tertiary);
+}
+/* As wide as the widest line: lines scroll sideways, never wrap. */
+.diff-inner {
+  min-width: max-content;
+  padding: 6px 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 18px;
+}
+.diff-row {
+  display: flex;
+  white-space: pre;
+}
+.diff-gutter {
+  position: sticky;
+  left: 0;
+  display: flex;
+  flex-shrink: 0;
+  background: var(--bg-tertiary);
+  color: var(--text-muted);
+  user-select: none;
+}
+.diff-num {
+  box-sizing: content-box;
+  width: var(--diff-digits, 4ch);
+  padding: 0 4px 0 6px;
+  text-align: right;
+}
+/* Both numbers and the sign: a hunk's line starts where code does. */
+.diff-hunk .diff-gutter,
+.diff-note .diff-gutter {
+  width: calc(2 * var(--diff-digits, 4ch) + 20px + 2ch);
+}
+.diff-sign {
+  width: 2ch;
+  text-align: center;
+}
+.diff-code {
+  padding-right: 16px;
+}
+.diff-add {
+  background: rgba(152, 195, 121, 0.12);
+}
+.diff-add .diff-sign {
+  color: var(--success);
+}
+/* The numbers stay put over sideways scrolling, so they need a solid tint. */
+.diff-add .diff-gutter {
+  background: color-mix(in srgb, var(--success) 12%, var(--bg-tertiary));
+}
+.diff-del .diff-gutter {
+  background: color-mix(in srgb, var(--error) 12%, var(--bg-tertiary));
+}
+.diff-hunk .diff-gutter,
+.diff-note .diff-gutter {
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg-tertiary));
+}
+.diff-del {
+  background: rgba(224, 108, 117, 0.12);
+}
+.diff-del .diff-sign {
+  color: var(--error);
+}
+.diff-hunk,
+.diff-note {
+  color: var(--text-muted);
+  background: var(--accent-soft);
+}
+
+.inline-code {
+  padding: 0 4px;
+  font-size: 0.92em;
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
