@@ -225,6 +225,7 @@ export class ProjectManager {
     if (!w.messagesLoaded && !w.isArchived) {
       // The retry timer can be the first caller to read a repaired history.
       onHistoryRecovery(this.baseDir, w.id, (messages) => {
+        for (const message of messages) delete message.steering;
         w.setMessages(messages);
         this.reconcileRestored(w, deleted);
         if (deleted) this.host.workspaceChanged(w);
@@ -406,7 +407,10 @@ export class ProjectManager {
     if (!w || link?.role !== "worker")
       throw new Error("Only a project's sessions report to its lead");
     if (!reports === (link.unreported === true)) return;
-    if (!reports) this.requireWorkerHistory(w);
+    if (!reports) {
+      this.requireWorkerHistory(w);
+      if (w.projectLink !== link) return;
+    }
     const { unreported: _, ...rest } = link;
     w.projectLink = reports ? rest : { ...rest, unreported: true };
     // What a running turn already took stays: the switch stops nothing.

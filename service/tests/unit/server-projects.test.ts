@@ -384,7 +384,7 @@ describe("server restart with projects", () => {
     },
   );
 
-  it.each(["delayed history", "future retry"])(
+  it.each(["delayed history", "future retry", "reporting switch"])(
     "runs the orphan's queued user prompt without retrying obsolete work with a %s",
     async (scenario) => {
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
@@ -407,21 +407,37 @@ describe("server restart with projects", () => {
           status: "queued",
           queuedFor: "a-o",
           queuedPrompt: "user prompt",
+          steering: scenario === "delayed history",
         },
       ];
       saveWorkspace(base, state);
       closeHistory(base);
       const db = historyOf(base);
       const load = db.load.bind(db);
-      let unavailable = scenario === "delayed history";
+      let unavailable = scenario !== "future retry";
       const log = vi.spyOn(console, "error").mockImplementation(() => {});
       vi.spyOn(db, "load").mockImplementation((id) => {
         if (unavailable && id === state.id) throw new Error("temporarily offline");
         return load(id);
       });
-      const { stop } = await start(base, web);
+      const { stop, send, frames } = await start(base, web);
       try {
         unavailable = false;
+        if (scenario === "reporting switch") {
+          send({ type: "set_reporting", workspaceId: state.id, reports: false });
+          await until(
+            () =>
+              frames.some(
+                (f) =>
+                  f.type === "workspace_updated" && (f.workspace as WorkspaceState).id === state.id,
+              ),
+            "recovered workspace",
+          );
+          const file = path.join(base, ".agent-team/cache/workspaces/ws-orphan.json");
+          expect(
+            (JSON.parse(fs.readFileSync(file, "utf8")) as WorkspaceState).projectLink,
+          ).toBeUndefined();
+        }
         await vi.advanceTimersByTimeAsync(1000);
         expect(launches).toHaveLength(1);
         await until(() => launches[0].prompts.length > 0, "queued user prompt");
