@@ -21,7 +21,7 @@ function resolveWsUrl(): string {
 }
 
 export function useConnection(enabled: boolean, receive: (frame: Record<string, unknown>) => void) {
-  const [generation, setGeneration] = useState<object | null>(null);
+  const [generation, setGeneration] = useState<symbol | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectRef = useRef<ReturnType<typeof setTimeout>>(undefined);
   // Pending liveness probe; cleared by any frame from the server.
@@ -43,7 +43,7 @@ export function useConnection(enabled: boolean, receive: (frame: Record<string, 
     ws.onopen = () => {
       if (wsRef.current !== ws) return;
       settleProbe();
-      setGeneration({});
+      setGeneration(Symbol());
     };
     ws.onclose = () => {
       // A socket we already gave up on (failed probe) must not schedule a

@@ -11,7 +11,7 @@ import type {
   StreamEvent,
 } from "./types";
 import type { PendingEvent } from "./stream";
-import { workspaceReducer } from "./workspaceReducer";
+import { workspaceReducer, type DetailRequests } from "./workspaceReducer";
 import { projectReducer } from "./projectReducer";
 import { useServerActions } from "./serverActions";
 import { useStreamScheduler } from "./streamScheduler";
@@ -24,7 +24,7 @@ export type Server = ReturnType<typeof useServer>;
 export function useServer() {
   const [{ workspaces, refetch }, dispatch] = useReducer(workspaceReducer, {
     workspaces: [],
-    refetch: new Map<string, Set<string>>(),
+    refetch: new Map(),
   });
   const [{ projects, issues }, dispatchProject] = useReducer(projectReducer, {
     projects: [],
@@ -191,13 +191,17 @@ export function useServer() {
   const connected = connection.connected || demoConnected;
 
   const { generation } = connection;
-  const requested = useRef({ generation, ids: new Map<string, Set<string>>() });
+  const requested = useRef<{ generation: typeof generation; ids: DetailRequests }>({
+    generation,
+    ids: new Map(),
+  });
   useEffect(() => {
     if (!connected) return;
     const last = requested.current;
     for (const [wsId, ids] of refetch) {
       const sent = last.generation === generation ? last.ids.get(wsId) : undefined;
-      for (const id of ids) if (!sent?.has(id) && !loadMessageDetails(wsId, id)) return;
+      for (const [id, token] of ids)
+        if (sent?.get(id) !== token && !loadMessageDetails(wsId, id)) return;
     }
     requested.current = { generation, ids: refetch };
   }, [connected, generation, refetch, loadMessageDetails]);
@@ -246,6 +250,7 @@ export function useServer() {
     projects,
     issues,
     connected,
+    generation,
     presets,
     models,
     commands,

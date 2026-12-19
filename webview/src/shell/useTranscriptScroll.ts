@@ -9,7 +9,7 @@ const JUMP_PAGE = 200;
 const JUMP_MAX_PAGES = 10;
 export function useTranscriptScroll(
   activeWs: Workspace | undefined,
-  { connected, loadMessages }: Server,
+  { connected, generation, loadMessages }: Server,
   messagesContainerRef: React.RefObject<HTMLDivElement | null>,
   { pendingJump, setPendingJump }: ReturnType<typeof useHistorySearch>,
   setNotice: (msg: string) => void,
@@ -41,7 +41,7 @@ export function useTranscriptScroll(
   // touching the draft or the reader's scroll position.
   useEffect(() => {
     if (activeWsId && connected) loadMessages(activeWsId);
-  }, [activeWsId, connected, loadMessages]);
+  }, [activeWsId, connected, generation, loadMessages]);
 
   // The open workspace dropped its history (archived while in view, e.g. by
   // a project's lead): fetch it again rather than spin until a switch.

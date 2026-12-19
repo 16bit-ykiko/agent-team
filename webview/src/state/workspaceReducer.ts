@@ -18,9 +18,12 @@ import {
   type PendingEvent,
 } from "./stream";
 
+// A detail reply and a fresh downgrade of the same message can land in one React batch.
+export type DetailRequests = Map<string, Map<string, symbol>>;
+
 interface WorkspaceState {
   workspaces: Workspace[];
-  refetch: Map<string, Set<string>>;
+  refetch: DetailRequests;
 }
 type Action =
   | { type: "frame"; frame: Record<string, unknown> }
@@ -117,10 +120,14 @@ function reduceFrame(state: WorkspaceState, msg: Record<string, unknown>): Works
         msg.type === "message_removed" ||
         msg.type === "workspace_archived"))
   ) {
-    const ids = new Set(latest ? downgradedMessageIds(w.messages, updated.messages) : []);
+    const ids = new Map<string, symbol>();
+    if (latest) {
+      for (const id of downgradedMessageIds(w.messages, updated.messages)) ids.set(id, Symbol());
+    }
     if (owed) {
       for (const message of updated.messages) {
-        if (message.detail === "summary" && owed.has(message.id)) ids.add(message.id);
+        const token = owed.get(message.id);
+        if (message.detail === "summary" && token) ids.set(message.id, token);
       }
     }
     if (ids.size || owed) {

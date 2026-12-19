@@ -184,12 +184,18 @@ describe("connection liveness", () => {
     expect(third.frames().filter((f) => f.type === "load_message_details")).toEqual([
       { type: "load_message_details", workspaceId: "w", messageId: "m1" },
     ]);
-    third.receive({
+    const details = {
       type: "message_details",
       workspaceId: "w",
       messageId: "m1",
       events: page.messages[0].events,
+    };
+    act(() => {
+      third.receive(details);
+      third.receive(summary);
     });
+    expect(third.frames().filter((f) => f.type === "load_message_details")).toHaveLength(2);
+    third.receive(details);
     expect(
       reconnect(third)
         .frames()

@@ -212,3 +212,16 @@ it("waits for resync even when a cached workspace contains the hit", () => {
   socket.receive({ ...page, messages: [message(43)] });
   expect(document.querySelector(".info-toast")?.textContent).toContain("no longer in the history");
 });
+it("resyncs the current page when disconnect and reconnect are batched", () => {
+  const socket = boot();
+  act(() => {
+    socket.drop();
+    fireEvent(window, new Event("online"));
+    openWorkspaces();
+  });
+  const replacement = FakeSocket.instances.at(-1)!;
+  expect(replacement).not.toBe(socket);
+  expect(replacement.frames().filter((f) => f.type === "load_messages")).toMatchObject([
+    { workspaceId: "alpha" },
+  ]);
+});
