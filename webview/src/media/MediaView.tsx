@@ -30,7 +30,7 @@ export function ImagePreview({
 
   return (
     <>
-      <div className={className ? `media-image-wrap ${className}` : "media-image-wrap"}>
+      <span className={className ? `media-image-wrap ${className}` : "media-image-wrap"}>
         <button
           type="button"
           className="media-image-trigger"
@@ -40,7 +40,7 @@ export function ImagePreview({
           <img src={src} alt={alt} loading="lazy" decoding="async" />
         </button>
         {showToolbar && (
-          <div className="media-meta-bar">
+          <span className="media-meta-bar">
             {size !== undefined && <span className="media-meta-info">{formatSize(size)}</span>}
             {isPreview && (
               <button
@@ -54,9 +54,9 @@ export function ImagePreview({
             <button type="button" className="media-meta-btn" onClick={() => setLightboxOpen(true)}>
               Zoom
             </button>
-          </div>
+          </span>
         )}
-      </div>
+      </span>
       {lightboxOpen && (
         <MediaLightbox
           item={{
@@ -88,14 +88,14 @@ export function VideoPlayer({
   const poster = videoPosterUrl(src);
 
   return (
-    <div className={compact ? "file-video is-compact" : "file-video"}>
+    <span className={compact ? "file-video is-compact" : "file-video"}>
       {failed ? (
-        <div className="file-note">
+        <span className="file-note">
           This video format cannot be played in this browser ·{" "}
           <a href={src} target="_blank" rel="noopener noreferrer">
             open raw
           </a>
-        </div>
+        </span>
       ) : (
         <video
           src={src}
@@ -108,14 +108,14 @@ export function VideoPlayer({
         />
       )}
       {!compact && (
-        <div className="media-meta-bar">
+        <span className="media-meta-bar">
           <span className="media-meta-info">{size !== undefined ? formatSize(size) : name}</span>
           <a className="media-meta-btn" href={src} target="_blank" rel="noopener noreferrer">
             Open raw
           </a>
-        </div>
+        </span>
       )}
-    </div>
+    </span>
   );
 }
 
@@ -123,20 +123,20 @@ export function AudioPlayer({ src, name, size }: { src: string; name: string; si
   const [failed, setFailed] = useState(false);
 
   return (
-    <div className="file-audio">
-      <div className="file-audio-head">
+    <span className="file-audio">
+      <span className="file-audio-head">
         <span className="file-audio-name clip" title={name}>
           {name}
         </span>
         {size !== undefined && <span className="media-meta-info">{formatSize(size)}</span>}
-      </div>
+      </span>
       {failed ? (
-        <div className="file-note">
+        <span className="file-note">
           This audio format cannot be played in this browser ·{" "}
           <a href={src} target="_blank" rel="noopener noreferrer">
             open raw
           </a>
-        </div>
+        </span>
       ) : (
         <audio
           src={src}
@@ -146,6 +146,6 @@ export function AudioPlayer({ src, name, size }: { src: string; name: string; si
           onError={() => setFailed(true)}
         />
       )}
-    </div>
+    </span>
   );
 }
