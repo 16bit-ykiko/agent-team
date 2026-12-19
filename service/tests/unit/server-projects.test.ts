@@ -107,6 +107,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   ClaudeSession.sdk = null;
   for (const [k, v] of Object.entries(savedEnv)) {
     if (v === undefined) delete process.env[k];
@@ -114,8 +115,9 @@ afterEach(() => {
   }
 });
 
+const realSetTimeout = globalThis.setTimeout;
 const until = async (cond: () => boolean, what: string) => {
-  for (let i = 0; i < 200 && !cond(); i++) await new Promise((r) => setTimeout(r, 10));
+  for (let i = 0; i < 200 && !cond(); i++) await new Promise((r) => realSetTimeout(r, 10));
   if (!cond()) throw new Error(`timed out waiting for ${what}`);
 };
 
@@ -504,16 +506,18 @@ describe("server restart with projects", () => {
 
   it("retries the turns a rate limit paused before the restart, one at a time", async () => {
     // Both wait for the same reset, still to come.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     const { base, web, root } = seed({ livePaused: 7000 });
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
     const { stop } = await start(base, web);
     try {
-      for (let i = 0; i < 1000 && launches.length === 0; i++) {
-        await new Promise((r) => setTimeout(r, 10));
-      }
+      await vi.advanceTimersByTimeAsync(6999);
+      expect(launches).toHaveLength(0);
+      await vi.advanceTimersByTimeAsync(1);
+      await until(() => launches.length === 1, "the first retry");
       expect(launches[0].cwd).toBe(root);
       // The other one waits for its own slot.
-      await new Promise((r) => setTimeout(r, 2500));
+      await vi.advanceTimersByTimeAsync(14_999);
       expect(launches).toHaveLength(1);
     } finally {
       stop();
@@ -521,13 +525,15 @@ describe("server restart with projects", () => {
     }
     expect(readState(base, "ws-live").agents[0].pausedUntil).toBeUndefined();
     fs.rmSync(base, { recursive: true, force: true });
-  }, 20_000);
+  });
 
   it("retries a turn whose limit has reset without waiting behind another's retry hours away", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     const { base, web } = seed({ livePaused: 3600_000, orphanPaused: -1000 });
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
     const { stop } = await start(base, web);
     try {
+      await vi.advanceTimersByTimeAsync(1000);
       await until(() => launches.length === 1, "the due retry");
     } finally {
       stop();
@@ -537,12 +543,14 @@ describe("server restart with projects", () => {
   });
 
   it("starts a queued message and a due retry one slot apart", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     const { base, web } = seed({ liveQueued: true, orphanPaused: -1000 });
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
     const { stop } = await start(base, web);
     try {
+      await vi.advanceTimersByTimeAsync(1000);
       await until(() => launches.length === 1, "the first start");
-      await new Promise((r) => setTimeout(r, 2500));
+      await vi.advanceTimersByTimeAsync(14_999);
       expect(launches).toHaveLength(1);
     } finally {
       stop();
@@ -552,13 +560,18 @@ describe("server restart with projects", () => {
   });
 
   it("runs no retry for a worker archived while it waited for it", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     const { base, web } = seed({ livePaused: -1000 });
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
-    const { send, stop } = await start(base, web);
+    const { frames, send, stop } = await start(base, web);
     try {
       send({ type: "archive_workspace", workspaceId: "ws-live" });
       send({ type: "archive_workspace", workspaceId: "ws-orphan" });
-      await new Promise((r) => setTimeout(r, 2000));
+      await until(
+        () => frames.filter((f) => f.type === "workspace_archived").length === 2,
+        "archived workers",
+      );
+      await vi.advanceTimersByTimeAsync(20_000);
       expect(launches).toEqual([]);
     } finally {
       stop();
@@ -735,20 +748,23 @@ describe("rate limits on the server", () => {
       .filter((c) => c.includes("hit the 5-hour limit"));
 
   it("lets the retry the user's message started run through a weekly-limit failover", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     const { base, web } = seed();
     fs.writeFileSync(path.join(base, "config.toml"), '[accounts.other]\noauth_token = "t"\n');
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
-    const { send, stop } = await start(base, web);
+    const { frames, send, stop } = await start(base, web);
     try {
       send({ type: "send_message", workspaceId: "ws-live", content: "P" });
       await until(() => launches[0]?.prompts.length === 1, "the turn");
       launches[0].emit(limit("seven_day"));
       launches[0].emit(refused);
       launches[0].emit({ ...result("limit"), is_error: true });
-      await wait(100);
+      await until(() => frames.some((f) => f.type === "default_account"), "the failover");
       send({ type: "send_message", workspaceId: "ws-live", content: "U" });
-      await wait(1500);
+      await until(() => launches[1]?.prompts.length === 1, "the retried turn");
+      await vi.advanceTimersByTimeAsync(1500);
       expect(launches.map((l) => l.prompts)).toEqual([["P"], ["P"]]);
+      vi.useRealTimers();
       launches[1].emit(result("done"));
       await until(() => launches[1].prompts.length === 2, "the user's message");
       expect(launches[1].prompts).toEqual(["P", "U"]);
@@ -961,11 +977,14 @@ describe("rate limits on the server", () => {
   });
 
   it("saves the workspace once its retry has gone", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     const { base, web } = seed({ livePaused: -1000 });
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
     const { stop } = await start(base, web);
     try {
+      await vi.advanceTimersByTimeAsync(1000);
       await until(() => launches.length === 1, "the retry");
+      await vi.advanceTimersByTimeAsync(1000);
       await until(
         () => readState(base, "ws-live").agents[0].pausedUntil === undefined,
         "the saved state",

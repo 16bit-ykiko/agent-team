@@ -130,13 +130,18 @@ describe("the history index in its worker thread", () => {
 
   it("hears of changes once a second, however many there are", async () => {
     const { threaded, save } = setup();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     save("w1", history);
     await threaded.search({ terms: ["zebra"], limit: 1 });
+    vi.advanceTimersByTime(1000);
     const post = vi.spyOn(Worker.prototype, "postMessage");
     for (let i = 0; i < 5; i++) save("w1", [...history, msg(`n${i}`, `giraffe ${i}`, 10 + i)]);
     expect(post).not.toHaveBeenCalled();
-    await new Promise((r) => setTimeout(r, 1200));
+    vi.advanceTimersByTime(999);
+    expect(post).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
     expect(post.mock.calls.filter(([m]) => (m as { changed?: true }).changed)).toHaveLength(1);
+    vi.useRealTimers();
     const found = await threaded.search({ terms: ["giraffe"], limit: 10 });
     expect(found.hits.map((h) => h.message)).toEqual(["n4"]);
   });
