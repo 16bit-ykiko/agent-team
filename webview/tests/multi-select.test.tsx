@@ -583,6 +583,7 @@ describe("chat Multi-Select (Pick Mode)", () => {
     expect(content).toContain("![shot.png](shot.png)");
     expect(content).toContain("[Video: Demo](api/file/raw?ws=w1&path=clips%2Fdemo.mp4)");
     expect(textarea.value).toBe("Keep this WIP note");
+    expect(container.querySelector(".messages.is-pick-mode")).toBeNull();
     expect(container.querySelector(".attached-picks-bar")).toBeNull();
     expect(document.activeElement).not.toBe(textarea);
   });

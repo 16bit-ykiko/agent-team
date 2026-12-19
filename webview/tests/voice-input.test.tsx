@@ -376,6 +376,56 @@ describe("keyboard-less mobile voice input", () => {
     expect(document.querySelector(".voice-error-bar")?.textContent).toContain("too large");
   });
 
+  function switchWorkspace(sock: FakeSocket) {
+    sock.receive({
+      type: "workspace_created",
+      workspace: {
+        id: "w2",
+        name: "second",
+        project: "agent-team",
+        hostId: "local",
+        cwd: "/tmp",
+        agents: [AGENT],
+        messages: [],
+        createdAt: 2,
+      },
+    });
+    fireEvent.click(
+      [...document.querySelectorAll(".task-item")].find((el) =>
+        el.textContent?.includes("second"),
+      )!,
+    );
+    expect(document.querySelector(".panel-title")?.textContent).toContain("second");
+  }
+  it("returns a late transcript to its original workspace as a draft", async () => {
+    const sock = bootApp(true);
+    let complete!: () => void;
+    fetchMock.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          complete = () => resolve({ ok: true, json: () => Promise.resolve({ text: "late" }) });
+        }),
+    );
+    fireEvent.change(document.querySelector("textarea")!, { target: { value: "start" } });
+    await act(async () => {
+      fireEvent.click(document.querySelector(".btn-voice")!);
+      await Promise.resolve();
+    });
+    fireEvent.click(document.querySelector(".voice-btn-send")!);
+    switchWorkspace(sock);
+    await act(async () => {
+      complete();
+      await Promise.resolve();
+    });
+    expect(document.querySelector("textarea")!.value).toBe("");
+    fireEvent.click(
+      [...document.querySelectorAll(".task-item")].find((el) =>
+        el.textContent?.includes("voice-test"),
+      )!,
+    );
+    expect(document.querySelector("textarea")!.value).toBe("start late");
+    expect(sock.frames().some((f) => f.type === "send_message")).toBe(false);
+  });
   it.each(["workspace", "hidden", "pagehide"])(
     "discards a late permission grant on %s",
     async (reason) => {
@@ -389,25 +439,7 @@ describe("keyboard-less mobile voice input", () => {
       const sock = bootApp(true);
       fireEvent.click(document.querySelector(".btn-voice")!);
       if (reason === "workspace") {
-        sock.receive({
-          type: "workspace_created",
-          workspace: {
-            id: "w2",
-            name: "second",
-            project: "agent-team",
-            hostId: "local",
-            cwd: "/tmp",
-            agents: [AGENT],
-            messages: [],
-            createdAt: 2,
-          },
-        });
-        fireEvent.click(
-          [...document.querySelectorAll(".task-item")].find((el) =>
-            el.textContent?.includes("second"),
-          )!,
-        );
-        expect(document.querySelector(".panel-title")?.textContent).toContain("second");
+        switchWorkspace(sock);
       } else if (reason === "hidden") {
         Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
         fireEvent(document, new Event("visibilitychange"));

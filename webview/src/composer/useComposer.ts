@@ -1,4 +1,11 @@
-import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  useMemo,
+} from "react";
 import type { Message, Server } from "../state/useServer";
 import { formatPicksMessage, type PickItem } from "../chat/multiSelect";
 import { installMacCtrlClipboard } from "../chat/clipboard";
@@ -86,14 +93,17 @@ class Drafts {
   async send(id: string, sendMessage: Server["sendMessage"], selection?: PickItem[]) {
     if (this.sending.has(id)) return false;
     const { revision, text, context } = this.get(id);
-    const { pendingImages, attachedPicks, quotedMsg } = attachments(selection ? [] : context);
-    const picks = selection ?? attachedPicks;
+    const attached = attachments(context);
+    const pendingImages = selection ? [] : attached.pendingImages;
+    const quotedMsg = selection ? undefined : attached.quotedMsg;
+    const picks = selection ?? attached.attachedPicks;
     const content = picks.length
       ? formatPicksMessage(picks, selection ? "" : text.trim())
       : text.trim();
     if (!content && !pendingImages.length) return false;
     const sentImageIds = new Set(pendingImages.map((image) => image.id));
-    const sentPickKeys = new Map(picks.map((pick) => [pick.key, pick]));
+    const sentPickKeys = new Set(picks.map((pick) => pick.key));
+    const originalPicks = new Set(attached.attachedPicks);
     this.sending.add(id);
     try {
       let images;
@@ -127,7 +137,7 @@ class Drafts {
             case "image":
               return !sentImageIds.has(item.id);
             case "pick":
-              return sentPickKeys.get(item.item.key) !== item.item;
+              return !sentPickKeys.has(item.item.key) || !originalPicks.has(item.item);
             case "quote":
               return item.message !== quotedMsg;
           }
@@ -235,14 +245,16 @@ export function useComposer(
   const getText = useCallback((wsId: string) => drafts.get(wsId).text, [drafts]);
   return {
     draft,
-    ...attachments(draft.context),
+    ...useMemo(() => attachments(draft.context), [draft.context]),
     handleQuote,
     removePendingImage,
     addImages,
     setPicks,
     getText,
     insertText,
-    setText: (text: string) => drafts.update(id, { text }),
+    setText: (text: string, wsId = id) => {
+      if (live.current.has(wsId)) drafts.update(wsId, { text });
+    },
     send: (selection?: PickItem[]) => drafts.send(id, sendMessage, selection),
   };
 }

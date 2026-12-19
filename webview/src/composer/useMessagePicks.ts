@@ -54,6 +54,15 @@ export function useMessagePicks(
     setPickTrayOpen(false);
   }, []);
 
+  const attachedRef = useRef(attachedPicks);
+  useLayoutEffect(() => {
+    const previous = attachedRef.current;
+    attachedRef.current = attachedPicks;
+    if (!pickMode || !previous.length) return;
+    const removed = previous.filter((p) => !attachedPicks.includes(p));
+    if (removed.length) setDraftPicks((current) => current.filter((p) => !removed.includes(p)));
+  }, [pickMode, attachedPicks]);
+
   const selectionRef = useRef(draftPicks);
   selectionRef.current = draftPicks;
   useLayoutEffect(exitPickMode, [activeWsId, exitPickMode]);
@@ -126,7 +135,7 @@ export function useMessagePicks(
   const handleSendPicksNow = async () => {
     if (!draftPicks.length || !(await send(draftPicks))) return;
     if (activeWsRef.current?.id !== activeWsId) return;
-    if (selectionRef.current === draftPicks) exitPickMode();
+    if (selectionRef.current.every((p) => draftPicks.includes(p))) exitPickMode();
     else setDraftPicks((prev) => prev.filter((p) => !draftPicks.includes(p)));
   };
   return {

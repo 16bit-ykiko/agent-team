@@ -87,6 +87,12 @@ export function useSuggestions(
     apply,
     handleKeyDown,
     handleTextareaChange,
+    handleSelect: (event: React.SyntheticEvent<HTMLTextAreaElement>) => {
+      const { selectionStart, selectionEnd } = event.currentTarget;
+      if (selectionStart === caret && selectionStart === selectionEnd) return;
+      setIndex(0);
+      setCaret(selectionStart === selectionEnd ? selectionStart : null);
+    },
     composingRef,
     compositionEndTsRef,
   };

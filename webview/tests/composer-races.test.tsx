@@ -212,3 +212,37 @@ it("clamps the highlighted mention and command when choices disappear", () => {
   key("Tab");
   expect(input().value).toBe("/model ");
 });
+it("clears the original attached item after reselecting it for direct send", async () => {
+  attach("m20");
+  click(".btn-pick-toggle");
+  click("#msg-m20 .pick-msg-toggle");
+  click("#msg-m20 .pick-msg-toggle");
+  await act(async () => {
+    click(".pick-btn-send");
+    await Promise.resolve();
+  });
+  expect(socket.frames().find((f) => f.type === "send_message")?.content).toContain("text 20");
+  expect(document.querySelector(".attached-picks-bar")).toBeNull();
+});
+it("removes already sent picks from a selection opened during the probe", async () => {
+  attach("m20");
+  fireEvent(window, new Event("online"));
+  click(".btn-primary-slot");
+  click(".btn-pick-toggle");
+  click("#msg-m21 .pick-msg-toggle");
+  await act(async () => {
+    socket.receive({ type: "pong" });
+    await Promise.resolve();
+  });
+  click(".pick-btn-attach");
+  expect(document.querySelectorAll(".attached-pick-chip")).toHaveLength(1);
+  expect(document.querySelector(".attached-picks-list")?.textContent).toContain("text 21");
+});
+it("updates the completion token when the user moves the caret", () => {
+  edit("ask @Bo now @Al");
+  input().focus();
+  input().setSelectionRange(7, 7);
+  fireEvent.select(input());
+  key("Tab");
+  expect(input().value).toBe("ask @Bob now @Al");
+});

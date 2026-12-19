@@ -40,6 +40,7 @@ export function Composer({
   const {
     draft: { text, uploading },
     setText,
+    getText,
     handleQuote,
     send,
     addImages,
@@ -69,6 +70,7 @@ export function Composer({
     apply,
     handleKeyDown,
     handleTextareaChange,
+    handleSelect,
     composingRef,
     compositionEndTsRef,
   } = useSuggestions(activeWs, commands, composer, pickMode);
@@ -99,9 +101,9 @@ export function Composer({
     wsId: string | null,
     mode: VoiceFinishMode,
   ) => {
-    if (wsId !== activeWs.id) return;
-    setText(appendTranscriptToDraft(text, transcript));
-    if (mode === "send") void send();
+    if (!wsId) return;
+    setText(appendTranscriptToDraft(getText(wsId), transcript), wsId);
+    if (mode === "send" && wsId === activeWs.id) void send();
   };
   const voice = useVoiceRecorder({
     workspaceId: activeWs.id,
@@ -269,6 +271,7 @@ export function Composer({
           autoCapitalize="off"
           spellCheck={false}
           onChange={handleTextareaChange}
+          onSelect={handleSelect}
           onKeyDown={handleKeyDown}
           onCompositionStart={() => {
             composingRef.current = true;
