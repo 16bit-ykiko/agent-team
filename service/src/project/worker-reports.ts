@@ -14,11 +14,26 @@ export class WorkerReports {
     private objectives: Pick<ObjectiveService, "writeObjective" | "rewrite">,
   ) {}
 
-  markAnswered(w: Workspace): void {
-    for (const { input } of w.lastDelivered()) {
-      if (input.from?.role === "lead" || input.from?.role === "panel") w.markAnswered(input.id);
+  markAnswered(w: Workspace): boolean {
+    let changed = false;
+    for (const { input, answered } of w.lastDelivered()) {
+      if (!answered && (input.from?.role === "lead" || input.from?.role === "panel")) {
+        w.markAnswered(input.id);
+        changed = true;
+      }
     }
-    this.host.persistWorkspace(w);
+    if (changed) this.host.persistWorkspace(w);
+    return changed;
+  }
+
+  dropLeadWork(w: Workspace, evenSteered = true): boolean {
+    const count = w.messages.length;
+    const retries = [...w.agents.values()].filter((a) => a.retryPending);
+    this.dropQueuedFromLead(w, evenSteered);
+    w.dropLeadRetries();
+    return (
+      this.markAnswered(w) || count !== w.messages.length || retries.some((a) => !a.retryPending)
+    );
   }
 
   // What the lead said that has not run yet (a task still waiting for its

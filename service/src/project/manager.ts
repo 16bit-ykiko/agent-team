@@ -8,6 +8,7 @@ import {
 } from "../config/presets";
 import { resolveWorkspacePath } from "../repo/dirs";
 import { gitHead, repositoryRoot } from "../repo/git";
+import { checkWorkspaceMembership } from "../workspace/state";
 import type { Workspace } from "../workspace/workspace";
 import { ProjectStore, type Project } from "./store";
 import type { Stamp } from "./objectives";
@@ -58,7 +59,7 @@ export class ProjectManager {
   private objectives: ObjectiveService;
 
   constructor(
-    baseDir: string,
+    private baseDir: string,
     private host: ProjectHost,
   ) {
     this.store = new ProjectStore(baseDir);
@@ -190,7 +191,14 @@ export class ProjectManager {
     const byRoot = new Map<string, Workspace[]>();
     const roots = new Map<string, string>();
     for (const w of this.host.workspaces()) {
-      if (w.projectLink) continue;
+      const link = w.projectLink;
+      if (link) {
+        const deleted = this.store.isDeleted(link.projectId);
+        if (deleted || (link.role === "worker" && link.unreported)) {
+          this.reconcileRestored(w, deleted);
+        }
+        continue;
+      }
       let root = roots.get(w.cwd);
       if (root === undefined) roots.set(w.cwd, (root = repositoryRoot(w.cwd)));
       byRoot.set(root, [...(byRoot.get(root) ?? []), w]);
@@ -209,6 +217,12 @@ export class ProjectManager {
       }
       this.registry.changed(project.id);
     }
+  }
+
+  private reconcileRestored(w: Workspace, deleted: boolean): void {
+    if (!w.isArchived && !w.messagesLoaded && !this.host.loadWorkspace(w)) return;
+    if (deleted) w.projectLink = undefined;
+    if (this.reports.dropLeadWork(w) || deleted) this.host.saveWorkspaceNow(w);
   }
 
   // A project is archived with its sessions, none of which may be busy, and
@@ -279,6 +293,7 @@ export class ProjectManager {
   // Its worker sessions stay, as plain workspaces.
   delete(id: string): void {
     this.require(id);
+    checkWorkspaceMembership(this.baseDir, (wid) => this.host.workspace(wid));
     const members = this.sessions.members(id);
     for (const w of members) {
       if (w.projectLink?.role === "worker") this.requireWorkerHistory(w);
@@ -290,9 +305,7 @@ export class ProjectManager {
       }
       w.projectLink = undefined;
       for (const a of w.agents.values()) a.session.setPanelTools?.(null);
-      this.reports.dropQueuedFromLead(w);
-      w.dropLeadRetries();
-      this.reports.markAnswered(w);
+      this.reports.dropLeadWork(w);
       this.host.saveWorkspaceNow(w);
       this.host.workspaceChanged(w);
     }
@@ -376,9 +389,7 @@ export class ProjectManager {
     // What a running turn already took stays: the switch stops nothing.
     // The board no longer says it works on the lead's tasks.
     if (!reports) {
-      this.reports.dropQueuedFromLead(w, false);
-      w.dropLeadRetries();
-      this.reports.markAnswered(w);
+      this.reports.dropLeadWork(w, false);
       this.forget(w);
     }
     const tools = this.toolsFor(w);

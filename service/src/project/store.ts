@@ -34,6 +34,9 @@ export class ProjectStore {
       if (!fs.existsSync(file)) continue;
       try {
         const p = JSON.parse(fs.readFileSync(file, "utf-8")) as Project;
+        if (p.id !== id || typeof p.root !== "string" || typeof p.name !== "string") {
+          throw new Error("Invalid project metadata");
+        }
         this.projects.set(p.id, p);
       } catch (e) {
         console.error(`[projects] ${file} unreadable; the project is skipped`, e);
@@ -47,6 +50,16 @@ export class ProjectStore {
 
   get(id: string): Project | undefined {
     return this.projects.get(id);
+  }
+
+  isDeleted(id: string): boolean {
+    if (this.projects.has(id)) return false;
+    try {
+      fs.lstatSync(path.join(this.dir, id));
+      return false;
+    } catch (e) {
+      return (e as NodeJS.ErrnoException).code === "ENOENT";
+    }
   }
 
   notesDir(id: string): string {

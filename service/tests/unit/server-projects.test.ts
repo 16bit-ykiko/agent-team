@@ -314,6 +314,122 @@ const readState = (base: string, id: string): WorkspaceState => {
 };
 
 describe("server restart with projects", () => {
+  it("keeps links to projects whose metadata can be repaired", async () => {
+    const { base, web } = seed();
+    const dir = path.join(base, ".agent-team/projects/proj-gone");
+    fs.mkdirSync(dir);
+    fs.writeFileSync(path.join(dir, "project.json"), "{");
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const { stop } = await start(base, web);
+      stop();
+      expect(readState(base, "ws-orphan").projectLink).toEqual({
+        projectId: "proj-gone",
+        role: "worker",
+      });
+      expect(log).toHaveBeenCalled();
+    } finally {
+      log.mockRestore();
+      fs.rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  it.each(["index", "unrestored worker", "worker file"])(
+    "refuses deletion before touching the lead with a broken %s",
+    async (broken) => {
+      const { base, web } = seed();
+      const file = path.join(
+        base,
+        ".agent-team/cache",
+        broken === "index" ? "index.json" : "workspaces/ws-live.json",
+      );
+      const original = fs.readFileSync(file);
+      const log = vi.spyOn(console, "error").mockImplementation(() => {});
+      if (broken === "unrestored worker") fs.writeFileSync(file, "{");
+      const { send, frames, stop } = await start(base, web);
+      try {
+        if (broken !== "unrestored worker") fs.writeFileSync(file, "{");
+        send({ type: "delete_project", projectId: "proj-1" });
+        await until(
+          () => frames.some((f) => f.type === "error" || f.type === "project_deleted"),
+          "delete result",
+        );
+        expect(frames.some((f) => f.type === "error")).toBe(true);
+        expect(
+          frames.some((f) => f.type === "workspace_deleted" || f.type === "project_deleted"),
+        ).toBe(false);
+        expect(fs.existsSync(path.join(base, ".agent-team/projects/proj-1/project.json"))).toBe(
+          true,
+        );
+        expect(fs.existsSync(path.join(base, ".agent-team/cache/workspaces/ws-lead.json"))).toBe(
+          true,
+        );
+        expect(fs.readFileSync(file, "utf8")).toBe("{");
+        send({ type: "send_message", workspaceId: "ws-lead", content: "still here" });
+        await until(() => launches.length === 1, "intact lead");
+        expect(launches[0].panel).toBeDefined();
+      } finally {
+        fs.writeFileSync(file, original);
+        stop();
+        log.mockRestore();
+        fs.rmSync(base, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it("removes only lead and panel work across two restarts after deletion or reporting was switched off", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const { base, web } = seed({ livePaused: -1 });
+    const ids = ["ws-live", "ws-orphan"];
+    for (const id of ids) {
+      const state = readState(base, id);
+      if (id === "ws-live") state.projectLink!.unreported = true;
+      const agent = state.agents[0];
+      agent.delivered = { id: "sent", replies: [] };
+      const lead = { workspaceId: "ws-lead", name: "lead", role: "lead" as const };
+      const queued: Message = {
+        id: "user",
+        kind: "user",
+        agentId: null,
+        content: id,
+        timestamp: Date.now(),
+        status: "queued",
+        queuedFor: agent.id,
+        queuedPrompt: id,
+      };
+      state.messages = [
+        { ...HISTORY[0], id: "sent", from: lead },
+        { ...queued, id: "steered", from: lead, steering: true, queuedPrompt: "stale" },
+        { ...queued, id: "panel", from: { ...lead, role: "panel" }, queuedPrompt: "stale" },
+        queued,
+      ];
+      saveWorkspace(base, state);
+    }
+    closeHistory(base);
+    try {
+      const first = await start(base, web);
+      first.stop();
+      vi.clearAllTimers();
+      expect(readState(base, "ws-orphan").projectLink).toBeUndefined();
+      for (const id of ids) {
+        const saved = readState(base, id);
+        expect(saved.agents[0].pausedUntil).toBeUndefined();
+        expect(saved.agents[0].delivered?.answered).toBe(true);
+        expect(saved.messages!.map((m) => m.id)).toEqual(["sent", "user"]);
+      }
+      const second = await start(base, web);
+      try {
+        await vi.advanceTimersByTimeAsync(32000);
+        await until(() => launches.flatMap((l) => l.prompts).length >= 2, "both user prompts");
+        expect(launches.flatMap((l) => l.prompts).sort()).toEqual(ids);
+      } finally {
+        second.stop();
+      }
+    } finally {
+      fs.rmSync(base, { recursive: true, force: true });
+    }
+  });
+
   it("re-attaches the panel tools and delivers to an archived worker without losing its history", async () => {
     const { base, root, web } = seed();
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
@@ -330,9 +446,7 @@ describe("server restart with projects", () => {
         projectLink: { projectId: "proj-1", role: "lead" },
         archivedAt: null,
       });
-      // Its project is unreadable or gone: the link stays (a repaired
-      // project.json brings it back), it just gets no tools.
-      expect(infos.find((w) => w.id === "ws-orphan")!.projectLink).toBeDefined();
+      expect(infos.find((w) => w.id === "ws-orphan")!.projectLink).toBeUndefined();
       expect((init.projects as Project[]).map((p) => p.id)).toEqual(["proj-1"]);
 
       send({ type: "send_message", workspaceId: "ws-lead", content: "hello" });
@@ -519,6 +633,10 @@ describe("server restart with projects", () => {
       // The other one waits for its own slot.
       await vi.advanceTimersByTimeAsync(14_999);
       expect(launches).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(1);
+      await until(() => launches.length === 2, "the second start");
+      expect(launches[0].panel).toBeDefined();
+      expect(launches[1].panel).toBeUndefined();
     } finally {
       stop();
       log.mockRestore();
@@ -552,6 +670,10 @@ describe("server restart with projects", () => {
       await until(() => launches.length === 1, "the first start");
       await vi.advanceTimersByTimeAsync(14_999);
       expect(launches).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(1);
+      await until(() => launches.length === 2, "the second start");
+      expect(launches[0].panel).toBeDefined();
+      expect(launches[1].panel).toBeUndefined();
     } finally {
       stop();
       log.mockRestore();
