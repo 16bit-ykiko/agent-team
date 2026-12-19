@@ -4,7 +4,6 @@ dist/
 .pixi/
 .clice/
 python-src/
-*.vsix
 package-lock.json
 pixi.lock
 uv.lock

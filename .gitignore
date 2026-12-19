@@ -10,9 +10,6 @@ config.toml
 node_modules/
 dist/
 
-# VSCode extension
-*.vsix
-
 # Pixi
 .pixi/
 uploads/

@@ -5,6 +5,75 @@ import react from "@vitejs/plugin-react";
 
 const outDir = "../dist/webview";
 
+function packageName(id: string): string | null {
+  const idx = id.lastIndexOf("node_modules/");
+  if (idx === -1) return null;
+  const rest = id.slice(idx + "node_modules/".length);
+  const parts = rest.split("/");
+  return rest.startsWith("@") ? `${parts[0]}/${parts[1]}` : parts[0];
+}
+
+const REACT_PKGS = new Set(["react", "react-dom", "scheduler"]);
+const HIGHLIGHT_PKGS = new Set(["highlight.js", "lowlight"]);
+const MARKDOWN_PKGS = new Set([
+  "react-markdown",
+  "remark-gfm",
+  "remark-cjk-friendly",
+  "remark-parse",
+  "remark-rehype",
+  "unified",
+  "turndown",
+  "bail",
+  "ccount",
+  "character-entities",
+  "character-entities-html4",
+  "character-entities-legacy",
+  "character-reference-invalid",
+  "comma-separated-tokens",
+  "decode-named-character-reference",
+  "devlop",
+  "escape-string-regexp",
+  "estree-util-is-identifier-name",
+  "html-url-attributes",
+  "inline-style-parser",
+  "is-alphabetical",
+  "is-alphanumerical",
+  "is-decimal",
+  "is-hexadecimal",
+  "is-plain-obj",
+  "longest-streak",
+  "markdown-table",
+  "property-information",
+  "space-separated-tokens",
+  "stringify-entities",
+  "style-to-js",
+  "style-to-object",
+  "trim-lines",
+  "trough",
+  "zwitch",
+]);
+
+function manualChunks(id: string): string | undefined {
+  const pkg = packageName(id);
+  if (!pkg) return undefined;
+  if (REACT_PKGS.has(pkg)) return "react-vendor";
+  if (HIGHLIGHT_PKGS.has(pkg)) return "highlight-vendor";
+  // Keep lazy math (remark-math, rehype-katex, katex, *-math) and mermaid
+  // out of eager vendor chunks so they stay on-demand.
+  if (pkg.includes("math") || pkg.includes("katex")) return undefined;
+  if (
+    MARKDOWN_PKGS.has(pkg) ||
+    pkg.startsWith("micromark") ||
+    pkg.startsWith("mdast-") ||
+    pkg.startsWith("hast-") ||
+    pkg.startsWith("unist-") ||
+    pkg.startsWith("vfile")
+  ) {
+    return "markdown-vendor";
+  }
+  return undefined;
+}
+
 export default defineConfig({
   plugins: [
     react(),
@@ -34,5 +103,8 @@ export default defineConfig({
     // Inlined, the font's small slices would load with the stylesheet
     // whether a page shows their characters or not.
     assetsInlineLimit: (file) => (file.endsWith(".woff2") ? false : undefined),
+    rollupOptions: {
+      output: { manualChunks },
+    },
   },
 });
