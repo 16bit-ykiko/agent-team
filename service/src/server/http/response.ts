@@ -1,4 +1,5 @@
 import type * as http from "http";
+
 export const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
   ".js": "application/javascript; charset=utf-8",
@@ -36,15 +37,15 @@ export const MIME: Record<string, string> = {
 
 export function acceptsGzip(header: string | string[] | undefined): boolean {
   const accept = Array.isArray(header) ? header.join(",") : (header ?? "");
-  let wildcard = false;
+  const weights = new Map<string, number>();
   for (const item of accept.toLowerCase().split(",")) {
     const [coding, ...params] = item.split(";").map((s) => s.trim());
     const quality = /^q\s*=\s*(0(?:\.\d{0,3})?|1(?:\.0{0,3})?)$/.exec(params.join(";"));
-    const accepted = params.length === 0 || Number(quality?.[1]) > 0;
-    if (coding === "gzip") return accepted;
-    if (coding === "*") wildcard = accepted;
+    const weight = params.length === 0 ? 1 : Number(quality?.[1] ?? 0);
+    weights.set(coding, weight);
   }
-  return wildcard;
+  const gzip = weights.get("gzip") ?? weights.get("*") ?? 0;
+  return gzip > 0 && gzip >= (weights.get("identity") ?? 0);
 }
 
 export function json(res: http.ServerResponse, status: number, body: unknown): void {
@@ -52,4 +53,14 @@ export function json(res: http.ServerResponse, status: number, body: unknown): v
   res.setHeader("Content-Type", "application/json; charset=utf-8");
   res.setHeader("Cache-Control", "no-store");
   res.end(JSON.stringify(body));
+}
+
+export function writeError(
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  error: unknown,
+): void {
+  req.resume();
+  if (res.destroyed || res.writableEnded) return;
+  json(res, 500, { error: error instanceof Error ? error.message : String(error) });
 }

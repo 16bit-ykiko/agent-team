@@ -6,6 +6,7 @@ import { pipeline } from "stream";
 import { promisify } from "util";
 import * as zlib from "zlib";
 import { MIME, acceptsGzip } from "./response";
+
 const gzip = promisify(zlib.gzip);
 const GZIP_EXTS = new Set([".js", ".css", ".html", ".json", ".svg", ".webmanifest"]);
 
@@ -14,7 +15,9 @@ export class Assets {
   // roughly a quarter of that). Cached by path + mtime.
   private gzipCache = new Map<string, { mtimeMs: number; data: Promise<Buffer> }>();
   private cachedBuildId: string | null = null;
+
   constructor(private webDir: string) {}
+
   async serve(
     req: http.IncomingMessage,
     res: http.ServerResponse,

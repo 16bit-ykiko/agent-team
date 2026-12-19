@@ -9,6 +9,7 @@ import { boardRef, findBySuffix, resolveProjectPath } from "../../project/paths"
 import { json } from "./response";
 import { sendMediaFile } from "./media-response";
 import type { MediaPreviewCache } from "../media";
+
 // Where a project's board paths lead: its repository and its notes.
 export interface ProjectPaths {
   root: string;
@@ -27,6 +28,7 @@ export class Files {
     // The notes of the project a workspace belongs to.
     private notesOf: (workspaceId: string) => string | undefined,
   ) {}
+
   // File preview: a view (listing, text, or what kind of file it is) as JSON,
   // or the raw bytes for images and downloads. Relative paths are resolved
   // against the workspace directory.

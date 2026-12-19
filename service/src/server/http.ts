@@ -10,9 +10,10 @@ import { Files, type ProjectPaths } from "./http/files";
 import { handleSnapshot } from "./http/snapshots";
 import { handleTranscribe } from "./http/transcription";
 import { handleUpload, serveUpload } from "./http/uploads";
-import { json } from "./http/response";
+import { writeError } from "./http/response";
 
 export type { ProjectPaths } from "./http/files";
+
 // Everything that is not the WebSocket: login, the app bundle, uploads,
 // file previews and layout debug snapshots.
 export class HttpHandler {
@@ -51,7 +52,8 @@ export class HttpHandler {
       if (res.destroyed || res.writableEnded) return;
       if (res.headersSent) return res.destroy();
       req.resume();
-      json(res, 500, { error: e instanceof Error ? e.message : String(e) });
+      res.statusCode = 500;
+      res.end(String(e));
     });
   }
 
@@ -78,7 +80,7 @@ export class HttpHandler {
     }
 
     if (req.method === "POST" && pathname === "/debug/snapshot") {
-      await handleSnapshot(this.baseDir, req, res);
+      await handleSnapshot(this.baseDir, req, res).catch((e: unknown) => writeError(req, res, e));
       return;
     }
 
@@ -106,7 +108,7 @@ export class HttpHandler {
     }
 
     if (req.method === "POST" && pathname === "/upload") {
-      await handleUpload(this.uploadsDir, req, res);
+      await handleUpload(this.uploadsDir, req, res).catch((e: unknown) => writeError(req, res, e));
       return;
     }
 

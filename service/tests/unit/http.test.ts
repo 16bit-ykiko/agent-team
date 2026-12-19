@@ -161,6 +161,8 @@ describe("static files", () => {
     const cookie = await login();
     for (const encoding of [
       "gzip;q=0",
+      "gzip;q=0.01, identity;q=1",
+      "identity;q=1,*;q=0.1",
       "br, *;q=1, gzip; q=0.000",
       "gzip;q=bogus",
       "x-gzip-other",
@@ -234,6 +236,12 @@ describe("static files", () => {
       const res = await request(p, { headers: { Cookie: cookie } });
       expect(res.body.toString(), p).not.toContain("secret");
     }
+  });
+
+  it("keeps the plain error response for a malformed path", async () => {
+    const res = await request("/%");
+    expect(res.status).toBe(500);
+    expect(res.body.toString()).toBe("URIError: URI malformed");
   });
 
   it("identify the build by index.html", () => {
@@ -333,6 +341,26 @@ describe("uploads and snapshots", () => {
     expect(back.headers["content-security-policy"]).toBe("sandbox");
     expect((await request("/uploads/none.png", { headers: { Cookie: cookie } })).status).toBe(404);
     expect((await request(`/${a.url}`)).status).toBe(302);
+  });
+
+  it("keeps snapshots started in the same millisecond separate", async () => {
+    const headers = { Cookie: await login() };
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const paths = await Promise.all(
+        ["first", "second"].map(async (body) => {
+          const res = await request("/debug/snapshot", { method: "POST", headers, body });
+          expect(res.status).toBe(200);
+          return (JSON.parse(res.body.toString()) as { path: string }).path;
+        }),
+      );
+      expect(paths.map((rel) => fs.readFileSync(path.join(base, rel), "utf8"))).toEqual([
+        "first",
+        "second",
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("write a layout snapshot under .agent-team/debug", async () => {
