@@ -91,6 +91,39 @@ describe("connection liveness", () => {
     expect(result.current.connected).toBe(true);
   });
 
+  it("ignores stale opens and frames after replacing a socket", () => {
+    const { ws, result } = connected();
+    act(() => setVisibility("visible"));
+    act(() => {
+      vi.advanceTimersByTime(PROBE_TIMEOUT_MS);
+    });
+    const replacement = FakeSocket.instances.at(-1)!;
+    act(() => ws.onopen?.());
+    expect(result.current.connected).toBe(false);
+    act(() => replacement.open());
+    act(() => setVisibility("visible"));
+    ws.receive({ type: "workspace_deleted", workspaceId: "w" });
+    expect(result.current.workspaces).toHaveLength(1);
+    act(() => {
+      vi.advanceTimersByTime(PROBE_TIMEOUT_MS);
+    });
+    expect(replacement.readyState).toBe(FakeSocket.CLOSED);
+  });
+
+  it("loads mock data only in mock mode without opening a connection", async () => {
+    history.replaceState(null, "", "/?mock");
+    try {
+      const { result } = renderHook(() => useServer());
+      await act(async () => {
+        await vi.dynamicImportSettled();
+      });
+      expect(result.current.workspaces.some((w) => w.id === "ws-mock-1")).toBe(true);
+      expect(FakeSocket.instances).toHaveLength(0);
+    } finally {
+      history.replaceState(null, "", "/");
+    }
+  });
+
   it("keeps a healthy socket when the server answers the probe", () => {
     renderHook(() => useServer());
     const ws = FakeSocket.instances[0];
