@@ -1432,6 +1432,32 @@ describe("rate-limit retries", () => {
     h.endTurn(w);
     return { ...h, lead, w, agentId, s };
   };
+  it("continues reconciling workers after an orphan cannot be saved", () => {
+    const { manager, host, session, root } = setup();
+    const orphan = () => {
+      const w = host.createWorkspace("w", root, { projectId: "gone", role: "worker" });
+      host.addAgent(w, "A", "m", "", "");
+      w.pauseAgent(w.resolveAgent()!.info.id, Date.now() + 60000);
+      w.deliver("task", { workspaceId: "old", name: "old", role: "lead" }, "stale");
+      return w;
+    };
+    orphan();
+    const second = orphan();
+    vi.spyOn(host, "saveWorkspaceNow").mockImplementationOnce(() => {
+      throw new Error("disk full");
+    });
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      manager.adoptAll();
+      second.endPause(second.resolveAgent()!.info.id);
+      expect(session(second).sent).toEqual([]);
+      expect(second.projectLink).toBeUndefined();
+      expect(log).toHaveBeenCalled();
+    } finally {
+      log.mockRestore();
+    }
+  });
+
   it("loads active workers before deleting the lead and clearing retries", async () => {
     const { w, manager, agentId, store, host, lead, workspaces } = await limited();
     const id = w.projectLink!.projectId;

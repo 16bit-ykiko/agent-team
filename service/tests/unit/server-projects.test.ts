@@ -334,7 +334,7 @@ describe("server restart with projects", () => {
     }
   });
 
-  it.each(["index", "unrestored worker", "worker file"])(
+  it.each(["index", "unrestored worker", "worker file", "duplicate lead"])(
     "refuses deletion before touching the lead with a broken %s",
     async (broken) => {
       const { base, web } = seed();
@@ -346,9 +346,16 @@ describe("server restart with projects", () => {
       const original = fs.readFileSync(file);
       const log = vi.spyOn(console, "error").mockImplementation(() => {});
       if (broken === "unrestored worker") fs.writeFileSync(file, "{");
+      if (broken === "duplicate lead") {
+        const state = readState(base, "ws-live");
+        state.projectLink!.role = "lead";
+        saveWorkspace(base, state);
+        closeHistory(base);
+      }
       const { send, frames, stop } = await start(base, web);
       try {
-        if (broken !== "unrestored worker") fs.writeFileSync(file, "{");
+        if (broken === "index" || broken === "worker file") fs.writeFileSync(file, "{");
+        const damaged = fs.readFileSync(file, "utf8");
         send({ type: "delete_project", projectId: "proj-1" });
         await until(
           () => frames.some((f) => f.type === "error" || f.type === "project_deleted"),
@@ -364,12 +371,62 @@ describe("server restart with projects", () => {
         expect(fs.existsSync(path.join(base, ".agent-team/cache/workspaces/ws-lead.json"))).toBe(
           true,
         );
-        expect(fs.readFileSync(file, "utf8")).toBe("{");
+        expect(fs.readFileSync(file, "utf8")).toBe(damaged);
         send({ type: "send_message", workspaceId: "ws-lead", content: "still here" });
         await until(() => launches.length === 1, "intact lead");
         expect(launches[0].panel).toBeDefined();
       } finally {
         fs.writeFileSync(file, original);
+        stop();
+        log.mockRestore();
+        fs.rmSync(base, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it.each(["delayed history", "future retry"])(
+    "runs the orphan's queued user prompt without retrying obsolete work with a %s",
+    async (scenario) => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      const { base, web } = seed({ orphanPaused: scenario === "future retry" ? 3600_000 : -1 });
+      const state = readState(base, "ws-orphan");
+      state.agents[0].delivered = { id: "sent", replies: [] };
+      state.messages = [
+        { ...HISTORY[0], id: "sent", from: { workspaceId: "old", name: "old", role: "lead" } },
+        {
+          ...HISTORY[0],
+          id: "stale",
+          from: { workspaceId: "old", name: "old", role: "panel" },
+          status: "queued",
+          queuedFor: "a-o",
+          queuedPrompt: "stale",
+        },
+        {
+          ...HISTORY[0],
+          id: "user",
+          status: "queued",
+          queuedFor: "a-o",
+          queuedPrompt: "user prompt",
+        },
+      ];
+      saveWorkspace(base, state);
+      closeHistory(base);
+      const db = historyOf(base);
+      const load = db.load.bind(db);
+      let unavailable = scenario === "delayed history";
+      const log = vi.spyOn(console, "error").mockImplementation(() => {});
+      vi.spyOn(db, "load").mockImplementation((id) => {
+        if (unavailable && id === state.id) throw new Error("temporarily offline");
+        return load(id);
+      });
+      const { stop } = await start(base, web);
+      try {
+        unavailable = false;
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(launches).toHaveLength(1);
+        await until(() => launches[0].prompts.length > 0, "queued user prompt");
+        expect(launches[0].prompts).toEqual(["user prompt"]);
+      } finally {
         stop();
         log.mockRestore();
         fs.rmSync(base, { recursive: true, force: true });

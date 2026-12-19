@@ -8,7 +8,7 @@ import {
 } from "../config/presets";
 import { resolveWorkspacePath } from "../repo/dirs";
 import { gitHead, repositoryRoot } from "../repo/git";
-import { checkWorkspaceMembership } from "../workspace/state";
+import { checkWorkspaceMembership, onHistoryRecovery } from "../workspace/state";
 import type { Workspace } from "../workspace/workspace";
 import { ProjectStore, type Project } from "./store";
 import type { Stamp } from "./objectives";
@@ -222,9 +222,22 @@ export class ProjectManager {
   }
 
   private reconcileRestored(w: Workspace, deleted: boolean): void {
-    if (!w.isArchived && !w.messagesLoaded && !this.host.loadWorkspace(w)) return;
+    if (!w.messagesLoaded && !w.isArchived) {
+      // The retry timer can be the first caller to read a repaired history.
+      onHistoryRecovery(this.baseDir, w.id, (messages) => {
+        w.setMessages(messages);
+        this.reconcileRestored(w, deleted);
+        if (deleted) this.host.workspaceChanged(w);
+      });
+      return;
+    }
     if (deleted) w.projectLink = undefined;
-    if (this.reports.dropLeadWork(w) || deleted) this.host.saveWorkspaceNow(w);
+    if (!this.reports.dropLeadWork(w) && !deleted) return;
+    try {
+      this.host.saveWorkspaceNow(w);
+    } catch (e) {
+      console.error(`[projects] ${w.id}: could not save reconciled workspace`, e);
+    }
   }
 
   // A project is archived with its sessions, none of which may be busy, and
@@ -294,9 +307,13 @@ export class ProjectManager {
   // Deletes the project with its lead and its memory (objectives, notes).
   // Its worker sessions stay, as plain workspaces.
   delete(id: string): void {
-    this.require(id);
+    const project = this.require(id);
     checkWorkspaceMembership(this.baseDir, (wid) => this.host.workspace(wid));
     const members = this.sessions.members(id);
+    const leads = members.filter((w) => w.projectLink?.role === "lead");
+    if (leads.length !== 1 || leads[0].id !== project.leadWorkspaceId) {
+      throw new Error(`Cannot determine the lead of project ${id}`);
+    }
     for (const w of members) {
       if (w.projectLink?.role === "worker") this.requireWorkerHistory(w);
     }
@@ -364,6 +381,10 @@ export class ProjectManager {
   toolsFor(workspace: Workspace): PanelToolset | null {
     const link = workspace.projectLink;
     const project = link && this.store.get(link.projectId);
+    // On restore the server schedules retries after attaching tools, before adoptAll.
+    if (link && (link.unreported || (!project && this.store.isDeleted(link.projectId)))) {
+      workspace.dropLeadRetries();
+    }
     if (!link || !project) return null;
     return link.role === "lead"
       ? leadToolset(this.api, project, this.store.notesDir(project.id), this.workerModels())

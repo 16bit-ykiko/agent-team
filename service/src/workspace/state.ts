@@ -86,6 +86,21 @@ export function historyIndexFile(baseDir: string): string {
 }
 
 const histories = new Map<string, HistoryDb>();
+const recovery = new Map<string, Map<string, (messages: Message[]) => void>>();
+
+export function onHistoryRecovery(
+  baseDir: string,
+  id: string,
+  reconcile: (messages: Message[]) => void,
+): void {
+  const file = path.resolve(historyFile(baseDir));
+  let pending = recovery.get(file);
+  if (!pending) {
+    pending = new Map();
+    recovery.set(file, pending);
+  }
+  pending.set(id, reconcile);
+}
 
 export function historyOf(baseDir: string): HistoryDb {
   const file = path.resolve(historyFile(baseDir));
@@ -101,6 +116,7 @@ export function closeHistory(baseDir: string): void {
   const file = path.resolve(historyFile(baseDir));
   histories.get(file)?.close();
   histories.delete(file);
+  recovery.delete(file);
 }
 
 // A state without `messages` describes an unloaded (archived) workspace:
@@ -121,13 +137,18 @@ export function saveWorkspace(
 // Throws when the history cannot be read: an empty list would be saved
 // over it.
 export function loadWorkspaceMessages(baseDir: string, workspaceId: string): Message[] {
-  return historyOf(baseDir).load(workspaceId);
+  const messages = historyOf(baseDir).load(workspaceId);
+  const pending = recovery.get(path.resolve(historyFile(baseDir)));
+  pending?.get(workspaceId)?.(messages);
+  pending?.delete(workspaceId);
+  return messages;
 }
 
 // The history first: a stop in between leaves a workspace to delete again,
 // not rows nothing lists.
 export function deleteWorkspaceState(baseDir: string, workspaceId: string): void {
   historyOf(baseDir).delete(workspaceId);
+  recovery.get(path.resolve(historyFile(baseDir)))?.delete(workspaceId);
   fs.rmSync(metaPath(baseDir, workspaceId), { force: true });
   const logs = path.join(dataRoot(baseDir), LOGS_DIR, workspaceId);
   fs.rmSync(logs, { recursive: true, force: true });
