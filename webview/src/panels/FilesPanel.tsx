@@ -7,16 +7,8 @@ import { MediaUrlContext } from "../media/mediaUrl";
 import { formatSize, utf8Length } from "../format";
 import { CodeView, languageFor, type FileView } from "./CodeView";
 import { FileIcon } from "./FileIcon";
+import { FilesChangesPane } from "./FilesChangesPane";
 import { Icon } from "./Icon";
-import {
-  ChangeCount,
-  ChangesList,
-  changeTotals,
-  DiffView,
-  type ChangedFile,
-  type Changes,
-  type FileDiff,
-} from "./ChangesView";
 import type { PickedLines } from "./selection";
 
 export { CodeView, languageFor, type FileView };
@@ -28,23 +20,6 @@ export interface CodeQuote extends PickedLines {
 }
 
 type Load = { loading: true } | { error: string; path?: string } | { view: FileView };
-type Fetched<T> = { loading: true } | { error: string } | { value: T };
-
-function fetchJson<T>(url: string, done: (r: Fetched<T>) => void): () => void {
-  let cancelled = false;
-  done({ loading: true });
-  fetch(url)
-    .then(async (res) => {
-      const body = (await res.json()) as T & { error?: string };
-      if (!cancelled) done(res.ok ? { value: body } : { error: body.error ?? res.statusText });
-    })
-    .catch((e: unknown) => {
-      if (!cancelled) done({ error: e instanceof Error ? e.message : String(e) });
-    });
-  return () => {
-    cancelled = true;
-  };
-}
 
 function parentOf(path: string): string {
   const trimmed = path.replace(/\/+$/, "");
@@ -157,11 +132,8 @@ export function FilesPanel({
       clearCopyTimer();
     };
   }, [clearCopyTimer]);
-  // The branch's changes, and the one whose diff is shown.
+
   const [changesOn, setChangesOn] = useState(!!changesOnly);
-  const [changes, setChanges] = useState<Fetched<Changes>>({ loading: true });
-  const [changed, setChanged] = useState<ChangedFile | null>(null);
-  const [diff, setDiff] = useState<Fetched<FileDiff>>({ loading: true });
   const [folded, setFolded] = useState<ReadonlySet<string>>(new Set());
   const fold = (folder: string) =>
     setFolded((c) => {
@@ -171,7 +143,7 @@ export function FilesPanel({
     });
   const [picked, setPicked] = useState<PickedLines | null>(null);
   const pick = onAsk && setPicked;
-  const askButton = (path: string, lang: string | null) =>
+  const askButton = (filePath: string, lang: string | null) =>
     onAsk &&
     picked && (
       <button
@@ -180,7 +152,7 @@ export function FilesPanel({
         // Keeps the selection: the click reads it.
         onMouseDown={(e) => e.preventDefault()}
         onClick={() => {
-          onAsk({ ...picked, path, lang });
+          onAsk({ ...picked, path: filePath, lang });
           document.getSelection()?.removeAllRanges();
         }}
       >
@@ -215,6 +187,7 @@ export function FilesPanel({
     clearCopyTimer();
     setCopiedPath(null);
   }, [path, clearCopyTimer]);
+
   const raw = `api/file/raw?ws=${encodeURIComponent(wsId)}&path=${encodeURIComponent(path)}`;
   const isMarkdown = view?.kind === "text" && languageFor(path) === "markdown";
   const go = (next: FileRef) => {
@@ -254,88 +227,24 @@ export function FilesPanel({
       undefined,
     );
 
-  const dir = root?.path ?? ".";
-  const repo = `ws=${encodeURIComponent(wsId)}&dir=${encodeURIComponent(dir)}`;
-  useEffect(
-    () => (changesOn ? fetchJson<Changes>(`api/diff?${repo}`, setChanges) : undefined),
-    [changesOn, repo],
-  );
-  const against = "value" in changes ? changes.value.against : null;
-  useEffect(() => {
-    if (!changed || !against) return;
-    const q = new URLSearchParams({ path: changed.path, against });
-    if (changed.oldPath) q.set("old", changed.oldPath);
-    if (changed.status === "untracked") q.set("untracked", "1");
-    return fetchJson<FileDiff>(`api/diff/file?${repo}&${q}`, setDiff);
-  }, [changed, against, repo]);
-  const top = "value" in changes ? changes.value.top : dir;
-
   if (changesOn) {
-    const shown = changed ? `${top}/${changed.path}` : top;
     return (
-      <div className="files-panel">
-        <div className="fp-bar">
-          {(changed || !changesOnly) && (
-            <button
-              className="fp-btn fp-up"
-              title={changed ? "All changes" : "Files"}
-              onClick={() => (changed ? setChanged(null) : setChangesOn(false))}
-            >
-              <Icon name="up" />
-            </button>
-          )}
-          <span className="fp-path" title={shown}>
-            <bdi>{changed ? changed.path : changesOnly ? (root?.label ?? top) : "Changes"}</bdi>
-          </span>
-          {changed ? (
-            <ChangeCount added={changed.added} removed={changed.removed} />
-          ) : (
-            "value" in changes && <ChangeCount {...changeTotals(changes.value.files)} />
-          )}
-          {changed && changed.status !== "deleted" && (
-            <button
-              className="fp-btn"
-              title="Open the file"
-              onClick={() => {
-                if (changesOnly) return openFile?.(shown);
-                setChangesOn(false);
-                setChanged(null);
-                open(shown);
-              }}
-            >
-              Open
-            </button>
-          )}
-          {!changesOnly && (
-            <button
-              className="fp-btn fp-toggle on"
-              title="Back to the files"
-              aria-pressed="true"
-              onClick={() => {
-                setChangesOn(false);
-                setChanged(null);
-              }}
-            >
-              <Icon name="changes" />
-            </button>
-          )}
-        </div>
-        <div className="fp-body">
-          {!changed && "loading" in changes && <div className="file-note">Loading…</div>}
-          {!changed && "error" in changes && (
-            <div className="file-note file-error">{changes.error}</div>
-          )}
-          {!changed && "value" in changes && (
-            <ChangesList changes={changes.value} open={setChanged} closed={folded} toggle={fold} />
-          )}
-          {changed && "loading" in diff && <div className="file-note">Loading…</div>}
-          {changed && "error" in diff && <div className="file-note file-error">{diff.error}</div>}
-          {changed && "value" in diff && (
-            <DiffView diff={diff.value} lang={languageFor(changed.path)} onPick={pick} />
-          )}
-        </div>
-        {changed && askButton(shown, "diff")}
-      </div>
+      <FilesChangesPane
+        wsId={wsId}
+        dir={root?.path ?? "."}
+        rootLabel={root?.label}
+        changesOnly={!!changesOnly}
+        folded={folded}
+        onToggleFold={fold}
+        onExitChanges={() => setChangesOn(false)}
+        onOpenChangedFile={(filePath) => {
+          if (changesOnly) return openFile?.(filePath);
+          setChangesOn(false);
+          open(filePath);
+        }}
+        onPick={pick}
+        renderAskButton={askButton}
+      />
     );
   }
 
