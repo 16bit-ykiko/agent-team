@@ -166,16 +166,54 @@ describe("static files", () => {
       "br, *;q=1, gzip; q=0.000",
       "gzip;q=bogus",
       "x-gzip-other",
-      "*;q=0",
+      "*;q=0, identity;q=1",
     ]) {
       const res = await request("/", { headers: { Cookie: cookie, "Accept-Encoding": encoding } });
       expect(res.headers["content-encoding"], encoding).toBeUndefined();
       expect(res.headers.vary).toBe("Accept-Encoding");
       expect(res.body.toString()).toBe("<html>app</html>");
     }
-    for (const encoding of ["GZip;Q=0.25", "*;q=1"]) {
+    for (const encoding of ["GZip;Q=0.25", "*;q=1", "*;q=0,gzip;q=1"]) {
       const res = await request("/", { headers: { Cookie: cookie, "Accept-Encoding": encoding } });
       expect(res.headers["content-encoding"]).toBe("gzip");
+    }
+  });
+
+  it.each([
+    ["/", "gzip;q=0, identity;q=0"],
+    ["/assets/app.js", "*;q=0"],
+    ["/assets/app.js", "identity;q=0,br"],
+    ["/logo.png", "gzip,identity;q=0"],
+  ])("rejects %s when no available encoding matches %s", async (url, encoding) => {
+    const res = await request(url, {
+      headers: { Cookie: await login(), "Accept-Encoding": encoding },
+    });
+    expect(res.status).toBe(406);
+    expect(res.headers["content-encoding"]).toBeUndefined();
+    expect(res.headers.vary).toBe("Accept-Encoding");
+    expect(res.body).toHaveLength(0);
+  });
+
+  it.each(["gzip", "identity"])("does not cache a failed %s asset read", async (encoding) => {
+    const headers = { Cookie: await login(), "Accept-Encoding": encoding };
+    const url = "/assets/failure-" + encoding + ".js";
+    fs.writeFileSync(path.join(web, url), "fresh");
+    const read = vi.spyOn(fs.promises, "readFile").mockRejectedValueOnce(new Error("read failed"));
+    try {
+      const failed = await request(url, { headers });
+      expect(failed.status).toBe(500);
+      expect(failed.headers["cache-control"]).toBe("no-store");
+      expect(failed.headers["content-type"] ?? "").not.toContain("javascript");
+      expect(failed.headers["content-encoding"]).toBeUndefined();
+      const retry = await request(url, { headers });
+      expect(retry.status).toBe(200);
+      expect(retry.headers["cache-control"]).toContain("immutable");
+      expect(retry.headers["content-type"]).toContain("javascript");
+      expect((encoding === "gzip" ? zlib.gunzipSync(retry.body) : retry.body).toString()).toBe(
+        "fresh",
+      );
+    } finally {
+      read.mockRestore();
     }
   });
 
@@ -303,17 +341,42 @@ describe("uploads and snapshots", () => {
 
   it("cleans up an upload when the final rename fails", async () => {
     const before = fs.readdirSync(uploads);
-    const res = await request("/upload", {
-      method: "POST",
-      headers: { Cookie: await login(), "x-filename": "a." + "b".repeat(256) },
-      body: "content",
-    });
-    expect(res.status).toBe(500);
-    expect((JSON.parse(res.body.toString()) as { error: unknown }).error).toEqual(
-      expect.any(String),
-    );
-    expect(fs.readdirSync(uploads)).toEqual(before);
+    const rename = vi
+      .spyOn(fs.promises, "rename")
+      .mockRejectedValueOnce(new Error("rename failed"));
+    try {
+      const res = await request("/upload", {
+        method: "POST",
+        headers: { Cookie: await login(), "x-filename": "image.png" },
+        body: "content",
+      });
+      expect(rename).toHaveBeenCalledOnce();
+      expect(res.status).toBe(500);
+      expect((JSON.parse(res.body.toString()) as { error: unknown }).error).toBe("rename failed");
+      expect(fs.readdirSync(uploads)).toEqual(before);
+    } finally {
+      rename.mockRestore();
+    }
   });
+
+  it.each(["image.png%20copy", "a." + "b".repeat(256), "a.png#1"])(
+    "round trips an unsafe upload suffix in %s",
+    async (name) => {
+      const Cookie = await login();
+      const res = await request("/upload", {
+        method: "POST",
+        headers: { Cookie, "x-filename": name, "Content-Type": "image/png" },
+        body: "image data",
+      });
+      expect(res.status).toBe(200);
+      const saved = JSON.parse(res.body.toString()) as { url: string; name: string };
+      expect(saved.name).toBe(name);
+      expect(saved.url).toMatch(/^uploads\/\d+-[a-z0-9]+\.png$/);
+      const get = await request("/" + saved.url, { headers: { Cookie } });
+      expect(get.status).toBe(200);
+      expect(get.body.toString()).toBe("image data");
+    },
+  );
 
   it("store an upload under a fresh name inside uploads/ and serve it back", async () => {
     const cookie = await login();

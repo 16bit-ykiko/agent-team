@@ -4,6 +4,7 @@ import * as path from "path";
 import { NotRegularFile } from "../../repo/files";
 import type { MediaPreviewCache } from "../media";
 import { sendMediaFile } from "./media-response";
+import { MIME } from "./response";
 import { saveBody } from "./body";
 
 export function serveUpload(
@@ -48,7 +49,11 @@ export async function handleUpload(
   res: http.ServerResponse,
 ): Promise<void> {
   const rawName = (req.headers["x-filename"] as string) || "image.jpg";
-  const ext = path.extname(rawName) || ".jpg";
+  const suffix = path.extname(rawName).slice(1).toLowerCase();
+  const mime = req.headers["content-type"]?.split(";")[0].trim().toLowerCase();
+  const ext = /^[a-z0-9]{1,8}$/.test(suffix)
+    ? "." + suffix
+    : (Object.keys(MIME).find((ext) => MIME[ext] === mime) ?? ".jpg");
   const filename = `${Date.now()}-${crypto.randomBytes(8).toString("hex")}${ext}`;
   const file = path.join(uploadsDir, filename);
   const size = await saveBody(req, res, file, 50 * 1024 * 1024);
