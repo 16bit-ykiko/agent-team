@@ -5,7 +5,7 @@ import { render, fireEvent, waitFor } from "@testing-library/react";
 import css from "../src/styles.css?raw";
 import { FilesPanel } from "../src/panels/FilesPanel";
 import { ChangesList, changeTree, parseDiff } from "../src/panels/ChangesView";
-import { fileIconName } from "../src/panels/Icon";
+import { fileIconName } from "../src/panels/FileIcon";
 
 const listing = {
   kind: "dir",
@@ -98,6 +98,16 @@ describe("the Files panel's icons and changes", () => {
       "folder_type_node",
       "folder_type_git",
       "folder_type_test",
+      "default_folder",
+    ]);
+    expect(
+      ["constructor", "index.constructor", "toString", "a.valueOf", "__proto__"].map((n) =>
+        fileIconName(n),
+      ),
+    ).toEqual(["default_file", "default_file", "default_file", "default_file", "default_file"]);
+    expect(["constructor", "toString", "__proto__"].map((n) => fileIconName(n, true))).toEqual([
+      "default_folder",
+      "default_folder",
       "default_folder",
     ]);
   });

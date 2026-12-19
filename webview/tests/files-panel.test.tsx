@@ -71,6 +71,8 @@ describe("languageFor", () => {
     expect(languageFor("x/Makefile")).toBe("makefile");
     expect(languageFor("CMakeLists.txt")).toBeNull();
     expect(languageFor("notes.MD")).toBe("markdown");
+    expect(languageFor("index.constructor")).toBeNull();
+    expect(languageFor("index.toString")).toBeNull();
   });
 });
 
@@ -328,6 +330,47 @@ describe("FilesPanel", () => {
     fireEvent.click(getByTitle("Copy path"));
     await waitFor(() => expect(getByTitle("Copy path").textContent).toBe("Copied"));
     expect(copied).toBe("x");
+  });
+
+  it("clears Copied feedback when navigating to another file and cancels its timer on unmount", async () => {
+    views = {
+      "docs/a.md": {
+        kind: "text",
+        path: "/w/docs/a.md",
+        size: 20,
+        content: "See [b](b.md).\n",
+        truncated: false,
+      },
+      "/w/docs/b.md": {
+        kind: "text",
+        path: "/w/docs/b.md",
+        size: 10,
+        content: "# B\n",
+        truncated: false,
+      },
+    };
+    vi.stubGlobal("navigator", {
+      ...navigator,
+      clipboard: { writeText: vi.fn(() => Promise.resolve()) },
+    });
+    const clearSpy = vi.spyOn(globalThis, "clearTimeout");
+    const { container, getByTitle, unmount } = open("docs/a.md");
+    await waitFor(() => expect(container.querySelector(".file-markdown .file-ref")).not.toBeNull());
+    fireEvent.click(getByTitle("Copy path"));
+    await waitFor(() => expect(getByTitle("Copy path").textContent).toBe("Copied"));
+
+    fireEvent.click(container.querySelector(".file-markdown .file-ref")!);
+    await waitFor(() =>
+      expect(container.querySelector(".fp-path")!.textContent).toBe("/w/docs/b.md"),
+    );
+    expect(getByTitle("Copy path").textContent).toBe("Copy");
+
+    fireEvent.click(getByTitle("Copy path"));
+    await waitFor(() => expect(getByTitle("Copy path").textContent).toBe("Copied"));
+    const callsBeforeUnmount = clearSpy.mock.calls.length;
+    unmount();
+    expect(clearSpy.mock.calls.length).toBeGreaterThan(callsBeforeUnmount);
+    clearSpy.mockRestore();
   });
 
   it("shows paths from the folder's own name, the full path on hover", async () => {

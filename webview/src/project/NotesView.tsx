@@ -3,8 +3,9 @@ import { MdBlock, ProsePathContext } from "../chat/markdown";
 import { FileOpenContext, parseFileRef, type FileRef } from "../chat/fileRef";
 import { AudioPlayer, ImagePreview, VideoPlayer } from "../media/MediaView";
 import { MediaUrlContext } from "../media/mediaUrl";
-import { CodeView, languageFor, type FileView } from "../panels/FilesPanel";
-import { FileIcon, Icon } from "../panels/Icon";
+import { CodeView, languageFor, type FileView } from "../panels/CodeView";
+import { FileIcon } from "../panels/FileIcon";
+import { Icon } from "../panels/Icon";
 import { formatSize, utf8Length } from "../format";
 import { inVSCode } from "../vscode";
 
