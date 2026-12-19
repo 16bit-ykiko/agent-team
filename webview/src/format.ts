@@ -15,15 +15,6 @@ export function utf8Length(text: string): number {
   return new TextEncoder().encode(text).length;
 }
 
-export function formatUptime(seconds: number): string {
-  const d = Math.floor(seconds / 86400);
-  const h = Math.floor((seconds % 86400) / 3600);
-  const m = Math.floor((seconds % 3600) / 60);
-  if (d > 0) return `${d}d ${h}h`;
-  if (h > 0) return `${h}h ${m}m`;
-  return `${m}m`;
-}
-
 // Quota windows reset at a unix timestamp (seconds).
 export function formatResetTime(resetsAt: number, now = Date.now()): string {
   const delta = resetsAt * 1000 - now;
