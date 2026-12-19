@@ -15,7 +15,27 @@ export function useTranscriptScroll(
   setNotice: (msg: string) => void,
 ) {
   const activeWsId = activeWs?.id;
-  const [highlightMsgId, setHighlightMsgId] = useState<string | null>(null);
+  const [highlight, setHighlight] = useState<{ wsId: string; msgId: string } | null>(null);
+  const highlightMsgId = highlight?.wsId === activeWsId ? highlight?.msgId : null;
+  useEffect(() => {
+    if (!highlight) return;
+    if (highlight.wsId !== activeWsId) {
+      setHighlight(null);
+      return;
+    }
+    const scroll = setTimeout(
+      () =>
+        document
+          .getElementById("msg-" + highlight.msgId)
+          ?.scrollIntoView({ behavior: "smooth", block: "center" }),
+      100,
+    );
+    const clear = setTimeout(() => setHighlight(null), 2100);
+    return () => {
+      clearTimeout(scroll);
+      clearTimeout(clear);
+    };
+  }, [highlight, activeWsId]);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   // Also on every reconnect: the newest page resyncs in place, without
   // touching the draft or the reader's scroll position.
@@ -155,16 +175,10 @@ export function useTranscriptScroll(
     if (!connected || !activeWs || !activeWs.messagesLoaded) return;
     if (activeWs.messages.some((m) => m.id === jump.msgId)) {
       setPendingJump(null);
-      setHighlightMsgId(jump.msgId);
-      setTimeout(() => {
-        document
-          .getElementById(`msg-${jump.msgId}`)
-          ?.scrollIntoView({ behavior: "smooth", block: "center" });
-        setTimeout(() => setHighlightMsgId(null), 2000);
-      }, 100);
+      setHighlight(jump);
       return;
     }
-    if (activeWs.loadingOlder) return;
+    if (activeWs.loadingOlder || jump.waitForPage === (activeWs.latestPageTick ?? 0)) return;
     const oldest = activeWs.messages[0];
     if (activeWs.hasMore && oldest && jump.pages < JUMP_MAX_PAGES) {
       // Prepended pages must not pull the view back to the bottom.

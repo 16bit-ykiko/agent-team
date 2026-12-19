@@ -140,3 +140,59 @@ it("follows a workspace URL and its history without dropping other parameters", 
   fireEvent(window, new PopStateEvent("popstate"));
   expect(document.querySelector(".panel-title")?.textContent).toContain("beta");
 });
+it("updates the workspace URL after the selected workspace is deleted", () => {
+  history.replaceState(null, "", "/?ws=beta&tab=x");
+  const socket = boot();
+  socket.receive({ type: "workspace_deleted", workspaceId: "beta" });
+  expect(document.querySelector(".panel-title")?.textContent).toContain("alpha");
+  expect(location.search).toBe("?ws=alpha&tab=x");
+});
+it("waits for a cached workspace to resync before declaring a search miss", () => {
+  const socket = boot();
+  socket.receive({
+    type: "workspace_messages",
+    workspaceId: "beta",
+    messages: [message(41)],
+    hasMore: false,
+  });
+  query("latest");
+  socket.receive(hits("latest"));
+  click(".search-result-item");
+  socket.receive({
+    type: "workspace_messages",
+    workspaceId: "beta",
+    messages: [message(41), message(42)],
+    hasMore: false,
+  });
+  expect(document.querySelector(".info-toast")).toBeNull();
+  expect(document.querySelector("#msg-m42.message-highlight")).not.toBeNull();
+});
+it("does not count a latest page resync as a second older page", () => {
+  const socket = boot();
+  const page = {
+    type: "workspace_messages",
+    workspaceId: "beta",
+    messages: [message(41)],
+    hasMore: true,
+  };
+  socket.receive(page);
+  query("ancient");
+  socket.receive(hits("ancient", "beta", "ancient"));
+  click(".search-result-item");
+  socket.receive(page);
+  expect(socket.frames().filter((f) => f.type === "load_messages" && f.before === 41)).toHaveLength(
+    1,
+  );
+});
+it("keeps the most recent highlight for its full duration", () => {
+  const socket = boot();
+  query("first");
+  socket.receive(hits("first", "alpha", "m20"));
+  click(".search-result-item");
+  wait(1750);
+  query("second");
+  socket.receive(hits("second", "alpha", "m21"));
+  click(".search-result-item");
+  wait(200);
+  expect(document.querySelector("#msg-m21.message-highlight")).not.toBeNull();
+});

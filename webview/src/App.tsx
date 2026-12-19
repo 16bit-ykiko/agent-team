@@ -64,7 +64,7 @@ export function App() {
     onDeleteWorkspace,
     onReplayDemo,
   } = useWorkspaceNavigation(server, boardProjectId, closeAgentPopover, setNotice);
-  const search = useHistorySearch(server, onSelectWorkspace);
+  const search = useHistorySearch(server, activeWsId, onSelectWorkspace);
   const { searchQuery, setSearchQuery, searchHits, jumpToMessage } = search;
   const scroll = useTranscriptScroll(activeWs, server, messagesContainerRef, search, setNotice);
   const {

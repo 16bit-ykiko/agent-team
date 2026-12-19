@@ -215,11 +215,15 @@ export function useWorkspaceNavigation(
   }, [activeWsId]);
 
   useEffect(() => {
-    if (!activeWsId && sortedWorkspaces.length > 0) setActiveWsId(sortedWorkspaces[0].id);
-    if (activeWsId && workspaces.length > 0 && !workspaces.find((w) => w.id === activeWsId)) {
-      setActiveWsId(sortedWorkspaces[0]?.id ?? null);
+    if (activeWs || !sortedWorkspaces.length) return;
+    const fallback = sortedWorkspaces[0].id;
+    const url = new URL(window.location.href);
+    if (url.searchParams.has("ws")) {
+      url.searchParams.set("ws", fallback);
+      history.replaceState(history.state, "", url);
     }
-  }, [sortedWorkspaces, activeWsId, workspaces]);
+    select(fallback);
+  }, [sortedWorkspaces, activeWs, select]);
 
   return {
     activeWsId,

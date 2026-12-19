@@ -2,7 +2,8 @@ import { useState, useEffect, useCallback } from "react";
 import type { Server } from "../state/useServer";
 
 export function useHistorySearch(
-  { searchServer, searchResults, connected }: Server,
+  { searchServer, searchResults, connected, workspaces }: Server,
+  activeWsId: string | null,
   onSelectWorkspace: (id: string) => void,
 ) {
   const [searchQuery, setSearchQuery] = useState("");
@@ -23,14 +24,22 @@ export function useHistorySearch(
     wsId: string;
     msgId: string;
     pages: number;
+    waitForPage?: number;
   } | null>(null);
   const jumpToMessage = useCallback(
     (wsId: string, msgId: string) => {
       onSelectWorkspace(wsId);
       setSearchQuery("");
-      setPendingJump({ wsId, msgId, pages: 0 });
+      const cached = workspaces.find((w) => w.id === wsId);
+      setPendingJump({
+        wsId,
+        msgId,
+        pages: 0,
+        waitForPage:
+          wsId !== activeWsId && cached?.messagesLoaded ? (cached.latestPageTick ?? 0) : undefined,
+      });
     },
-    [onSelectWorkspace],
+    [activeWsId, workspaces, onSelectWorkspace],
   );
 
   return { searchQuery, setSearchQuery, searchHits, pendingJump, setPendingJump, jumpToMessage };
