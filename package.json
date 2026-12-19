@@ -10,7 +10,7 @@
   ],
   "scripts": {
     "build": "npm run build -w webview && npm run build -w service",
-    "test": "npm run test -w service && npm run test -w webview",
+    "test": "node scripts/test.mjs",
     "typecheck": "tsc -p tsconfig.json && npm run typecheck --workspaces",
     "lint": "eslint .",
     "lint:fast": "eslint . --cache --cache-location node_modules/.cache/eslint/.eslintcache",

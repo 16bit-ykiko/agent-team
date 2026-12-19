@@ -1,3 +1,4 @@
+// @vitest-environment node
 /// <reference types="vite/client" />
 import { describe, it, expect } from "vitest";
 import html from "../index.html?raw";
