@@ -73,6 +73,7 @@ export interface Workspace {
   unread?: number;
   // Client only: bumped each time a client marks the session seen.
   seenTick?: number;
+  latestPageTick?: number;
   hasMore?: boolean;
   messagesLoaded?: boolean;
   // An older page has been requested and not yet arrived.

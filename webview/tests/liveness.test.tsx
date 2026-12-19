@@ -1,8 +1,14 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { StrictMode, type ReactNode } from "react";
-import { renderHook, act } from "@testing-library/react";
+import { renderHook, act, waitFor } from "@testing-library/react";
 import { useServer, PROBE_TIMEOUT_MS, HEARTBEAT_MS, HIDDEN_FLUSH_MS } from "../src/state/useServer";
 import { FakeSocket } from "./fakeSocket";
+
+const mockLoaded = vi.hoisted(() => vi.fn());
+vi.mock("../src/dev/mockData", async (load) => {
+  mockLoaded();
+  return await load<typeof import("../src/dev/mockData")>();
+});
 
 const init = {
   type: "init",
@@ -111,19 +117,57 @@ describe("connection liveness", () => {
   });
 
   it("loads mock data only in mock mode without opening a connection", async () => {
+    vi.useRealTimers();
+    connected().unmount();
+    expect(mockLoaded).not.toHaveBeenCalled();
+    FakeSocket.instances = [];
     history.replaceState(null, "", "/?mock");
     try {
       const { result } = renderHook(() => useServer());
-      await act(async () => {
-        await vi.dynamicImportSettled();
-      });
-      expect(result.current.workspaces.some((w) => w.id === "ws-mock-1")).toBe(true);
+      await waitFor(() =>
+        expect(result.current.workspaces.some((w) => w.id === "ws-mock-1")).toBe(true),
+      );
+      expect(mockLoaded).toHaveBeenCalledTimes(1);
       expect(FakeSocket.instances).toHaveLength(0);
     } finally {
       history.replaceState(null, "", "/");
     }
   });
 
+  it("keeps detail requests owed across an immediate disconnect and init", () => {
+    const { ws } = connected(({ children }) => <StrictMode>{children}</StrictMode>);
+    const page = {
+      type: "workspace_messages",
+      workspaceId: "w",
+      messages: [liveMessage({ events: [{ kind: "thinking", content: "complete" }] })],
+    };
+    const summary = {
+      ...page,
+      messages: [
+        liveMessage({
+          detail: "summary",
+          events: [{ kind: "thinking", content: "", contentLength: 8 }],
+        }),
+      ],
+    };
+    ws.receive(page);
+    act(() => {
+      ws.receive(summary);
+      ws.drop();
+    });
+    act(() => {
+      vi.advanceTimersByTime(2001);
+    });
+    const next = FakeSocket.instances.at(-1)!;
+    act(() => {
+      next.open();
+      next.receive({ ...init, workspaces: [W] });
+    });
+    next.receive(summary);
+    expect(next.frames().filter((f) => f.type === "load_message_details")).toEqual([
+      { type: "load_message_details", workspaceId: "w", messageId: "m1" },
+    ]);
+  });
   it("keeps a healthy socket when the server answers the probe", () => {
     renderHook(() => useServer());
     const ws = FakeSocket.instances[0];

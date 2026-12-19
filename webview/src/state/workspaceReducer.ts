@@ -64,7 +64,12 @@ function reduceFrame(state: WorkspaceState, msg: Record<string, unknown>): Works
       const incoming = msg.workspaces as Workspace[];
       const prevMap = new Map(workspaces.map((w) => [w.id, w]));
       return {
-        refetch: new Map(),
+        refetch: new Map(
+          incoming.flatMap((w) => {
+            const ids = refetch.get(w.id);
+            return ids ? [[w.id, ids] as const] : [];
+          }),
+        ),
         workspaces: incoming.map((w) => {
           const existing = prevMap.get(w.id);
           const kept = existing?.seenTick ? { ...w, seenTick: existing.seenTick } : w;
@@ -72,6 +77,7 @@ function reduceFrame(state: WorkspaceState, msg: Record<string, unknown>): Works
             return {
               ...kept,
               messages: existing.messages,
+              latestPageTick: existing.latestPageTick,
               messagesLoaded: true,
               hasMore: existing.hasMore,
             };
@@ -96,6 +102,7 @@ function reduceFrame(state: WorkspaceState, msg: Record<string, unknown>): Works
             ? {
                 ...info,
                 messages: w.messages,
+                latestPageTick: w.latestPageTick,
                 messagesLoaded: w.messagesLoaded,
                 hasMore: w.hasMore,
                 loadingOlder: w.loadingOlder,
@@ -150,6 +157,7 @@ function updateWorkspace(w: Workspace, msg: Record<string, unknown>): Workspace 
         return {
           ...w,
           messages: incoming,
+          latestPageTick: (w.latestPageTick ?? 0) + 1,
           hasMore,
           messagesLoaded: true,
           loadingOlder: false,
@@ -175,6 +183,7 @@ function updateWorkspace(w: Workspace, msg: Record<string, unknown>): Workspace 
       return {
         ...w,
         messages,
+        latestPageTick: (w.latestPageTick ?? 0) + 1,
         hasMore: keptOlder ? w.hasMore : hasMore,
         loadingOlder: false,
       };
