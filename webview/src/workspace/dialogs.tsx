@@ -265,7 +265,7 @@ export function CreateWorkspaceDialog({
   const [projectName, setProjectName] = useState("");
   const [dirPath, setDirPath] = useState(initialPath ?? "~/");
   const [suggestOpen, setSuggestOpen] = useState(false);
-  const [suggestIdx, setSuggestIdx] = useState(0);
+  const [index, setSuggestIdx] = useState(0);
   const [hostId, setHostId] = useState(hosts[0]?.id ?? "local");
   const nameRef = useRef<HTMLInputElement>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -287,6 +287,7 @@ export function CreateWorkspaceDialog({
   // The server echoes the prefix, so stale replies for older input are ignored.
   const suggestions = dirSuggestions.prefix === dirPath ? dirSuggestions.dirs : [];
 
+  const suggestIdx = Math.min(index, Math.max(0, suggestions.length - 1));
   const handlePathChange = (value: string) => {
     setDirPath(value);
     setSuggestOpen(true);
@@ -305,13 +306,14 @@ export function CreateWorkspaceDialog({
     if (!suggestOpen || suggestions.length === 0) return;
     if (e.key === "ArrowDown") {
       e.preventDefault();
-      setSuggestIdx((i) => (i + 1) % suggestions.length);
+      setSuggestIdx((suggestIdx + 1) % suggestions.length);
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
-      setSuggestIdx((i) => (i - 1 + suggestions.length) % suggestions.length);
+      setSuggestIdx((suggestIdx - 1 + suggestions.length) % suggestions.length);
     } else if (e.key === "Tab" || e.key === "Enter") {
       e.preventDefault();
-      pickSuggestion(suggestions[suggestIdx]);
+      const dir = suggestions[suggestIdx];
+      if (dir) pickSuggestion(dir);
     } else if (e.key === "Escape") {
       setSuggestOpen(false);
     }

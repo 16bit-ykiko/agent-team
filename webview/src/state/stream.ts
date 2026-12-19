@@ -11,7 +11,7 @@ export interface PendingEvent {
 const DELTA_KINDS = new Set(["text_delta", "thinking_delta"]);
 
 // Fold a batch of stream events into a message. Mirrors the server-side
-// aggregation in task.ts so the client view converges with what gets
+// aggregation in workspace.ts so the client view converges with what gets
 // persisted: tool results attach to their tool_use, subagent lifecycles fold
 // onto the start event, retries update in place.
 export function applyEventsToMessage(m: Message, evts: StreamEvent[]): Message {
@@ -63,7 +63,7 @@ export function applyEventsToMessage(m: Message, evts: StreamEvent[]): Message {
         continue;
       }
     }
-    // Tokens of the latest thinking block (task.ts does the same).
+    // Tokens of the latest thinking block (workspace.ts does the same).
     if (ev.kind === "thinking_tokens") {
       let idx = events.length - 1;
       while (idx >= 0 && events[idx].kind !== "thinking") idx--;
@@ -204,7 +204,7 @@ function applyInnerEvent(sa: SubAgentInfo, innerEv: StreamEvent): void {
       StreamEvent | undefined;
     if (nested) {
       // A carrier for a nested task: apply it inside that task's own card
-      // (mirrors task.ts). Without a start to hold it, it is dropped.
+      // (mirrors workspace.ts). Without a start to hold it, it is dropped.
       const si = sa.events.findIndex(
         (e) => e.kind === "subagent_start" && e.subagent?.taskId === nid,
       );
@@ -222,7 +222,7 @@ function applyInnerEvent(sa: SubAgentInfo, innerEv: StreamEvent): void {
       return;
     }
     // Nested subagent progress replaces the previous progress entry for the
-    // same nested task (mirrors task.ts).
+    // same nested task (mirrors workspace.ts).
     const pi = sa.events.findIndex(
       (e) => e.kind === "subagent_progress" && e.subagent?.taskId === nid,
     );

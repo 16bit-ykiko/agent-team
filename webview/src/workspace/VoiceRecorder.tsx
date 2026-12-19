@@ -1,4 +1,4 @@
-import { useState, useRef, useCallback, useEffect } from "react";
+import { useState, useRef, useCallback, useLayoutEffect } from "react";
 import { Icon } from "../panels/Icon";
 
 export type VoicePhase = "idle" | "recording" | "transcribing";
@@ -40,12 +40,12 @@ function createMediaRecorder(stream: MediaStream, preferred?: string): MediaReco
   return new MediaRecorder(stream);
 }
 
-async function openVoiceStream(): Promise<MediaStream> {
+async function openVoiceStream(current: () => boolean): Promise<MediaStream> {
   try {
     return await navigator.mediaDevices.getUserMedia({ audio: VOICE_AUDIO_CONSTRAINTS });
   } catch (err) {
     const name = err instanceof Error ? err.name : "";
-    if (name === "OverconstrainedError" || name === "TypeError") {
+    if (current() && (name === "OverconstrainedError" || name === "TypeError")) {
       return await navigator.mediaDevices.getUserMedia({ audio: true });
     }
     throw err;
@@ -169,11 +169,8 @@ export function useVoiceRecorder({
   const runIdRef = useRef(0);
   const streamRef = useRef<MediaStream | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
-  const chunksRef = useRef<Blob[]>([]);
-  const mimeRef = useRef<string>("audio/webm");
-  const recordWsIdRef = useRef<string | null>(null);
-  const pendingModeRef = useRef<VoiceFinishMode>("draft");
-  const canceledRef = useRef(false);
+  const acquiringRef = useRef(false);
+  const finishRef = useRef<((mode: VoiceFinishMode) => void) | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const meterTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
@@ -287,7 +284,8 @@ export function useVoiceRecorder({
 
   const cancel = useCallback(() => {
     runIdRef.current += 1;
-    canceledRef.current = true;
+    acquiringRef.current = false;
+    finishRef.current = null;
     abortRef.current?.abort();
     abortRef.current = null;
 
@@ -298,43 +296,15 @@ export function useVoiceRecorder({
         recorder.stop();
       } catch {}
     }
-    chunksRef.current = [];
     stopCaptureResources();
     setElapsedSec(0);
     setPhase("idle");
   }, [stopCaptureResources]);
 
-  const finish = useCallback(
-    (mode: VoiceFinishMode) => {
-      const recorder = recorderRef.current;
-      if (!recorder) return;
-      pendingModeRef.current = mode;
-      setFinishMode(mode);
-      stopTimer();
-      stopMeter();
-      if (recorder.state !== "inactive") {
-        try {
-          recorder.stop();
-          return;
-        } catch {}
-      }
-      const myRun = runIdRef.current;
-      const blob = new Blob(chunksRef.current, { type: mimeRef.current });
-      chunksRef.current = [];
-      recorderRef.current = null;
-      stopTracks();
-      if (blob.size === 0) {
-        setPhase("idle");
-        onNoticeRef.current?.("No audio recorded.");
-        return;
-      }
-      void transcribeClip({ blob, workspaceId: recordWsIdRef.current, mode }, myRun);
-    },
-    [stopTimer, stopMeter, stopTracks, transcribeClip],
-  );
+  const finish = useCallback((mode: VoiceFinishMode) => finishRef.current?.(mode), []);
 
   const start = useCallback(() => {
-    if (disabled || phase !== "idle") return;
+    if (disabled || phase !== "idle" || acquiringRef.current) return;
     onBeforeStartRef.current?.();
     const unsupported = voiceSupportError();
     if (unsupported) {
@@ -343,14 +313,13 @@ export function useVoiceRecorder({
     }
 
     const myRun = ++runIdRef.current;
-    canceledRef.current = false;
+    acquiringRef.current = true;
     setError(null);
     setFailedClip(null);
     setElapsedSec(0);
     setFinishMode("draft");
-    recordWsIdRef.current = workspaceId;
 
-    void openVoiceStream()
+    void openVoiceStream(() => runIdRef.current === myRun)
       .then((stream) => {
         if (runIdRef.current !== myRun) {
           for (const track of stream.getTracks()) {
@@ -360,40 +329,51 @@ export function useVoiceRecorder({
           }
           return;
         }
+        acquiringRef.current = false;
         streamRef.current = stream;
         const preferred = pickAudioMimeType();
         const recorder = createMediaRecorder(stream, preferred);
         recorderRef.current = recorder;
-        chunksRef.current = [];
-        mimeRef.current = recorder.mimeType || preferred || "audio/webm";
-
+        const chunks: Blob[] = [];
+        let mode: VoiceFinishMode = "draft";
+        const current = () => runIdRef.current === myRun && recorderRef.current === recorder;
+        const release = () => {
+          recorderRef.current = null;
+          finishRef.current = null;
+          stopCaptureResources();
+        };
         recorder.ondataavailable = (ev: BlobEvent) => {
-          if (ev.data && ev.data.size > 0) chunksRef.current.push(ev.data);
+          if (current() && ev.data?.size) chunks.push(ev.data);
         };
         recorder.onerror = () => {
-          if (runIdRef.current !== myRun || canceledRef.current) return;
-          recorderRef.current = null;
-          chunksRef.current = [];
-          stopCaptureResources();
+          if (!current()) return;
+          release();
           setPhase("idle");
           setError("Recording stopped unexpectedly.");
         };
-        recorder.onstop = () => {
-          stopCaptureResources();
-          const chunks = chunksRef.current;
-          chunksRef.current = [];
-          recorderRef.current = null;
-          if (runIdRef.current !== myRun || canceledRef.current) return;
-          const blob = new Blob(chunks, { type: recorder.mimeType || mimeRef.current });
+        const stopped = () => {
+          if (!current()) return;
+          release();
+          const blob = new Blob(chunks, { type: recorder.mimeType || preferred || "audio/webm" });
           if (blob.size === 0) {
             setPhase("idle");
             onNoticeRef.current?.("No audio recorded.");
             return;
           }
-          void transcribeClip(
-            { blob, workspaceId: recordWsIdRef.current, mode: pendingModeRef.current },
-            myRun,
-          );
+          void transcribeClip({ blob, workspaceId, mode }, myRun);
+        };
+        recorder.onstop = stopped;
+        finishRef.current = (choice) => {
+          finishRef.current = null;
+          mode = choice;
+          setFinishMode(mode);
+          stopTimer();
+          stopMeter();
+          try {
+            recorder.stop();
+          } catch {
+            stopped();
+          }
         };
 
         try {
@@ -434,11 +414,14 @@ export function useVoiceRecorder({
       })
       .catch((err: unknown) => {
         if (runIdRef.current !== myRun) return;
+        acquiringRef.current = false;
+        recorderRef.current = null;
+        finishRef.current = null;
         stopCaptureResources();
         setPhase("idle");
         setError(describeMicError(err));
       });
-  }, [disabled, phase, workspaceId, stopCaptureResources, stopMeter, transcribeClip]);
+  }, [disabled, phase, workspaceId, stopCaptureResources, stopTimer, stopMeter, transcribeClip]);
 
   const retry = useCallback(() => {
     if (!failedClip || phase !== "idle") return;
@@ -454,23 +437,26 @@ export function useVoiceRecorder({
   // Release the microphone immediately when the user switches workspace,
   // locks the phone, switches apps, or unmounts the composer.
   const prevWsRef = useRef(workspaceId);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (prevWsRef.current !== workspaceId) {
       prevWsRef.current = workspaceId;
-      if (recorderRef.current || streamRef.current) cancel();
+      if (acquiringRef.current || recorderRef.current || streamRef.current) cancel();
       setError(null);
       setFailedClip(null);
     }
   }, [workspaceId, cancel]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const onHidden = () => {
-      if (document.visibilityState === "hidden" && (recorderRef.current || streamRef.current)) {
+      if (
+        document.visibilityState === "hidden" &&
+        (acquiringRef.current || recorderRef.current || streamRef.current)
+      ) {
         cancel();
       }
     };
     const onPageHide = () => {
-      if (recorderRef.current || streamRef.current) cancel();
+      if (acquiringRef.current || recorderRef.current || streamRef.current) cancel();
     };
     document.addEventListener("visibilitychange", onHidden);
     window.addEventListener("pagehide", onPageHide);

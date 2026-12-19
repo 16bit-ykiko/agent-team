@@ -1,3 +1,4 @@
+import { FakeSocket } from "./fakeSocket";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { render, act, fireEvent } from "@testing-library/react";
 import { App } from "../src/App";
@@ -20,39 +21,6 @@ vi.mock("../src/chat/mermaidRenderer", () => ({
     return svg;
   },
 }));
-
-class FakeSocket {
-  static instances: FakeSocket[] = [];
-  static CONNECTING = 0;
-  static OPEN = 1;
-  static CLOSING = 2;
-  static CLOSED = 3;
-  readyState = FakeSocket.CONNECTING;
-  sent: string[] = [];
-  onopen: (() => void) | null = null;
-  onclose: (() => void) | null = null;
-  onerror: (() => void) | null = null;
-  onmessage: ((e: { data: string }) => void) | null = null;
-  constructor(public url: string) {
-    FakeSocket.instances.push(this);
-  }
-  open() {
-    this.readyState = FakeSocket.OPEN;
-    this.onopen?.();
-  }
-  receive(frame: unknown) {
-    act(() => this.onmessage?.({ data: JSON.stringify(frame) }));
-  }
-  send(data: string) {
-    this.sent.push(data);
-  }
-  close() {
-    this.readyState = FakeSocket.CLOSED;
-  }
-  frames(): Array<Record<string, unknown>> {
-    return this.sent.map((s) => JSON.parse(s) as Record<string, unknown>);
-  }
-}
 
 const AGENT: AgentInfo = {
   id: "a1",
@@ -615,6 +583,7 @@ describe("chat Multi-Select (Pick Mode)", () => {
     expect(content).toContain("![shot.png](shot.png)");
     expect(content).toContain("[Video: Demo](api/file/raw?ws=w1&path=clips%2Fdemo.mp4)");
     expect(textarea.value).toBe("Keep this WIP note");
+    expect(container.querySelector(".messages.is-pick-mode")).toBeNull();
     expect(container.querySelector(".attached-picks-bar")).toBeNull();
     expect(document.activeElement).not.toBe(textarea);
   });

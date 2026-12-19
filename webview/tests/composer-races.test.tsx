@@ -1,0 +1,248 @@
+import { beforeEach, afterEach, it, expect, vi } from "vitest";
+import { StrictMode } from "react";
+import { act, fireEvent, render } from "@testing-library/react";
+import { App } from "../src/App";
+import { FakeSocket, openWorkspaces } from "./fakeSocket";
+
+const input = () => document.querySelector("textarea")!;
+const click = (selector: string) => fireEvent.click(document.querySelector(selector)!);
+const edit = (value: string, caret = value.length) =>
+  fireEvent.change(input(), { target: { value, selectionStart: caret, selectionEnd: caret } });
+const key = (key: string) => fireEvent.keyDown(input(), { key });
+const select = (id: string) =>
+  fireEvent.click(
+    [...document.querySelectorAll(".task-name-text")].find(
+      (el) => el.firstChild?.textContent === id,
+    )!,
+  );
+const image = (name: string) =>
+  fireEvent.change(document.querySelector("input[type=file]")!, {
+    target: { files: [new File(["image"], name, { type: "image/png" })] },
+  });
+const attach = (id: string) => {
+  click(".btn-pick-toggle");
+  click("#msg-" + id + " .pick-msg-toggle");
+  click(".pick-btn-attach");
+};
+const revoke = vi.fn();
+let socket: FakeSocket;
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.stubGlobal("WebSocket", FakeSocket);
+  FakeSocket.instances = [];
+  Element.prototype.scrollIntoView = vi.fn();
+  Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+  let seq = 0;
+  revoke.mockClear();
+  vi.stubGlobal(
+    "URL",
+    class extends URL {
+      static createObjectURL() {
+        return "blob:" + ++seq;
+      }
+      static revokeObjectURL = revoke;
+    },
+  );
+  render(
+    <StrictMode>
+      <App />
+    </StrictMode>,
+  );
+  socket = openWorkspaces();
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+it("retains each workspace's quote, picks and previews until removal or deletion", () => {
+  edit("note");
+  image("one.png");
+  image("two.png");
+  click("#msg-m20 .btn-quote");
+  attach("m20");
+  select("beta");
+  expect(input().value).toBe("");
+  expect(document.querySelector(".image-preview-strip,.quote-bar,.attached-picks-bar")).toBeNull();
+  expect(revoke).not.toHaveBeenCalled();
+  image("three.png");
+  select("alpha");
+  expect(input().value).toBe("note");
+  expect(document.querySelector(".quote-bar")?.textContent).toContain("text 20");
+  expect(document.querySelectorAll(".attached-pick-chip")).toHaveLength(1);
+  expect(
+    [...document.querySelectorAll(".image-preview-item img")].map((el) => el.getAttribute("alt")),
+  ).toEqual(["one.png", "two.png"]);
+  click(".image-preview-remove");
+  expect(revoke.mock.calls).toEqual([["blob:1"]]);
+  select("beta");
+  socket.receive({ type: "workspace_deleted", workspaceId: "alpha" });
+  expect(revoke.mock.calls).toEqual([["blob:1"], ["blob:2"]]);
+  expect(document.querySelector(".image-preview-item img")?.getAttribute("alt")).toBe("three.png");
+});
+it("preserves edits and added attachments after a delayed pong in another workspace", async () => {
+  edit("first");
+  attach("m20");
+  click("#msg-m20 .btn-quote");
+  fireEvent(window, new Event("online"));
+  expect(socket.frames().at(-1)).toEqual({ type: "ping" });
+  click(".btn-primary-slot");
+  edit("second");
+  attach("m21");
+  click("#msg-m21 .btn-quote");
+  image("extra.png");
+  select("beta");
+  edit("third");
+  await act(async () => {
+    socket.receive({ type: "pong" });
+    await Promise.resolve();
+  });
+  expect(socket.frames().filter((f) => f.type === "send_message")).toMatchObject([
+    {
+      workspaceId: "alpha",
+      quote: { messageId: "m20" },
+    },
+  ]);
+  expect(socket.frames().find((f) => f.type === "send_message")?.content).toContain("first");
+  expect(input().value).toBe("third");
+  select("alpha");
+  expect(input().value).toBe("second");
+  expect(document.querySelector(".quote-bar")?.textContent).toContain("text 21");
+  expect(document.querySelector(".attached-picks-list")?.textContent).toContain("text 21");
+  expect(document.querySelectorAll(".attached-pick-chip")).toHaveLength(1);
+  expect(document.querySelector(".image-preview-item img")?.getAttribute("alt")).toBe("extra.png");
+});
+it("treats retyping the same text during a pending send as a new revision", async () => {
+  edit("one");
+  fireEvent(window, new Event("online"));
+  key("Enter");
+  edit("");
+  edit("one");
+  await act(async () => {
+    socket.receive({ type: "pong" });
+    await Promise.resolve();
+  });
+  expect(input().value).toBe("one");
+});
+it("uploads JPEG bytes with an ASCII .jpg header and keeps the original display name", async () => {
+  vi.stubGlobal(
+    "Image",
+    class {
+      width = 2;
+      height = 2;
+      onload?: () => void;
+      set src(_value: string) {
+        this.onload?.();
+      }
+    },
+  );
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+    drawImage: vi.fn(),
+  } as unknown as CanvasRenderingContext2D);
+  vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((cb, type) =>
+    cb(new Blob(["jpeg"], { type })),
+  );
+  let finish!: () => void;
+  const fetch = vi.fn(
+    (_url: string, _options: RequestInit) =>
+      new Promise((resolve) => {
+        finish = () =>
+          resolve({
+            ok: true,
+            json: () => Promise.resolve({ name: "transport.jpg", url: "uploads/a.jpg" }),
+          });
+      }),
+  );
+  vi.stubGlobal("fetch", fetch);
+  image("分镜.png");
+  edit("first");
+  await act(async () => {
+    click(".btn-primary-slot");
+    await Promise.resolve();
+  });
+  const options = fetch.mock.calls[0][1];
+  const headers = new Headers(options.headers);
+  expect(headers.get("X-Filename")).toMatch(/^[!-~]+\.jpg$/);
+  expect(headers.get("Content-Type")).toBe("image/jpeg");
+  expect((options.body as Blob).type).toBe("image/jpeg");
+  image("more.png");
+  select("beta");
+  image("other.png");
+  await act(async () => {
+    finish();
+    await Promise.resolve();
+  });
+  expect(socket.frames().find((f) => f.type === "send_message")).toMatchObject({
+    workspaceId: "alpha",
+    images: [{ name: "分镜.png", url: "uploads/a.jpg" }],
+  });
+  expect(document.querySelector(".image-preview-item img")?.getAttribute("alt")).toBe("other.png");
+  select("alpha");
+  expect(input().value).toBe("");
+  expect(document.querySelectorAll(".image-preview-item")).toHaveLength(1);
+  expect(document.querySelector(".image-preview-item img")?.getAttribute("alt")).toBe("more.png");
+  expect(revoke.mock.calls).toEqual([["blob:2"], ["blob:1"]]);
+});
+it("replaces just the mention at the caret and targets the completed name until sent", async () => {
+  edit("ask @Bo please keep @Alice", 7);
+  key("Tab");
+  expect(input().value).toBe("ask @Bob please keep @Alice");
+  expect(input().selectionStart).toBe(9);
+  expect(input().selectionEnd).toBe(9);
+  expect(document.querySelector(".btn-primary-slot")?.getAttribute("title")).toBe("Send to Bob");
+  edit("@Bob hello");
+  await act(async () => {
+    key("Enter");
+    await Promise.resolve();
+  });
+  expect(input().value).toBe("");
+  expect(document.querySelector(".btn-primary-slot")?.getAttribute("title")).toBe("Send to Alice");
+});
+it("clamps the highlighted mention and command when choices disappear", () => {
+  edit("@");
+  key("ArrowDown");
+  socket.receive({ type: "agent_removed", workspaceId: "alpha", agentId: "Bob" });
+  expect(document.querySelector(".mention-item.active")?.textContent).toContain("Alice");
+  key("Enter");
+  expect(input().value).toBe("@Alice ");
+  edit("/");
+  key("ArrowDown");
+  socket.receive({ type: "commands_update", commands: [{ name: "model" }] });
+  expect(document.querySelector(".command-item.active")?.textContent).toContain("model");
+  key("Tab");
+  expect(input().value).toBe("/model ");
+});
+it("clears the original attached item after reselecting it for direct send", async () => {
+  attach("m20");
+  click(".btn-pick-toggle");
+  click("#msg-m20 .pick-msg-toggle");
+  click("#msg-m20 .pick-msg-toggle");
+  await act(async () => {
+    click(".pick-btn-send");
+    await Promise.resolve();
+  });
+  expect(socket.frames().find((f) => f.type === "send_message")?.content).toContain("text 20");
+  expect(document.querySelector(".attached-picks-bar")).toBeNull();
+});
+it("removes already sent picks from a selection opened during the probe", async () => {
+  attach("m20");
+  fireEvent(window, new Event("online"));
+  click(".btn-primary-slot");
+  click(".btn-pick-toggle");
+  click("#msg-m21 .pick-msg-toggle");
+  await act(async () => {
+    socket.receive({ type: "pong" });
+    await Promise.resolve();
+  });
+  click(".pick-btn-attach");
+  expect(document.querySelectorAll(".attached-pick-chip")).toHaveLength(1);
+  expect(document.querySelector(".attached-picks-list")?.textContent).toContain("text 21");
+});
+it("updates the completion token when the user moves the caret", () => {
+  edit("ask @Bo now @Al");
+  input().focus();
+  input().setSelectionRange(7, 7);
+  fireEvent.select(input());
+  key("Tab");
+  expect(input().value).toBe("ask @Bob now @Al");
+});

@@ -1,0 +1,260 @@
+import {
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  useMemo,
+} from "react";
+import type { Message, Server } from "../state/useServer";
+import { formatPicksMessage, type PickItem } from "../chat/multiSelect";
+import { installMacCtrlClipboard } from "../chat/clipboard";
+import { installMacTextKeys } from "../chat/textKeys";
+import { uploadImage } from "./imageUpload";
+
+type Quote = Pick<Message, "id" | "agentId" | "from" | "content">;
+type ContextItem =
+  | { kind: "image"; id: number; file: File; preview: string }
+  | { kind: "quote"; message: Quote }
+  | { kind: "pick"; item: PickItem };
+export interface WorkspaceDraft {
+  revision: number;
+  textRevision: number;
+  text: string;
+  context: ContextItem[];
+  uploading: boolean;
+}
+
+const empty: WorkspaceDraft = {
+  revision: 0,
+  textRevision: 0,
+  text: "",
+  context: [],
+  uploading: false,
+};
+
+class Drafts {
+  private entries = new Map<string, WorkspaceDraft>();
+  private listeners = new Set<() => void>();
+  private nextImageId = 0;
+  private sending = new Set<string>();
+
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
+
+  get(id: string) {
+    return this.entries.get(id) ?? empty;
+  }
+
+  update(id: string, patch: Partial<Pick<WorkspaceDraft, "text" | "context" | "uploading">>) {
+    const draft = this.get(id);
+    const revision = draft.revision + 1;
+    const next = {
+      ...draft,
+      ...patch,
+      revision,
+      textRevision: patch.text === undefined ? draft.textRevision : revision,
+    };
+    this.entries.set(id, next);
+    if (patch.context)
+      for (const item of draft.context) {
+        if (item.kind === "image" && !patch.context.includes(item))
+          URL.revokeObjectURL(item.preview);
+      }
+    for (const listener of this.listeners) listener();
+  }
+
+  addImages(id: string, files: File[]) {
+    if (!this.listeners.size) return;
+    const images = files
+      .filter((file) => file.type.startsWith("image/"))
+      .map((file) => ({
+        kind: "image" as const,
+        id: ++this.nextImageId,
+        file,
+        preview: URL.createObjectURL(file),
+      }));
+    if (images.length) this.update(id, { context: [...this.get(id).context, ...images] });
+  }
+
+  prune(ids: Set<string>) {
+    for (const [id, draft] of this.entries) {
+      if (ids.has(id)) continue;
+      for (const item of draft.context)
+        if (item.kind === "image") URL.revokeObjectURL(item.preview);
+      this.entries.delete(id);
+    }
+  }
+
+  async send(id: string, sendMessage: Server["sendMessage"], selection?: PickItem[]) {
+    if (this.sending.has(id)) return false;
+    const { revision, text, context } = this.get(id);
+    const attached = attachments(context);
+    const pendingImages = selection ? [] : attached.pendingImages;
+    const quotedMsg = selection ? undefined : attached.quotedMsg;
+    const picks = selection ?? attached.attachedPicks;
+    const content = picks.length
+      ? formatPicksMessage(picks, selection ? "" : text.trim())
+      : text.trim();
+    if (!content && !pendingImages.length) return false;
+    const sentImageIds = new Set(pendingImages.map((image) => image.id));
+    const sentPickKeys = new Set(picks.map((pick) => pick.key));
+    const originalPicks = new Set(attached.attachedPicks);
+    this.sending.add(id);
+    try {
+      let images;
+      if (pendingImages.length) {
+        this.update(id, { uploading: true });
+        try {
+          images = await Promise.all(pendingImages.map(({ file }) => uploadImage(file)));
+        } catch (e) {
+          alert("Image upload failed: " + (e instanceof Error ? e.message : String(e)));
+          return false;
+        } finally {
+          if (this.entries.has(id)) this.update(id, { uploading: false });
+        }
+        if (!this.entries.has(id)) return false;
+      }
+      const sent = await sendMessage(
+        id,
+        content,
+        undefined,
+        images,
+        quotedMsg
+          ? { messageId: quotedMsg.id, agentId: quotedMsg.agentId, content: quotedMsg.content }
+          : undefined,
+      );
+      if (!sent || !this.entries.has(id)) return sent;
+      const current = this.get(id);
+      this.update(id, {
+        ...(!selection && current.textRevision <= revision ? { text: "" } : {}),
+        context: current.context.filter((item) => {
+          switch (item.kind) {
+            case "image":
+              return !sentImageIds.has(item.id);
+            case "pick":
+              return !sentPickKeys.has(item.item.key) || !originalPicks.has(item.item);
+            case "quote":
+              return item.message !== quotedMsg;
+          }
+        }),
+      });
+      return true;
+    } finally {
+      this.sending.delete(id);
+    }
+  }
+}
+
+function attachments(context: ContextItem[]) {
+  return {
+    pendingImages: context.filter((item) => item.kind === "image"),
+    attachedPicks: context.filter((item) => item.kind === "pick").map((item) => item.item),
+    quotedMsg: context.find((item) => item.kind === "quote")?.message,
+  };
+}
+
+export type ComposerState = ReturnType<typeof useComposer>;
+export function useComposer(
+  activeWsId: string | null,
+  { workspaces, sendMessage }: Server,
+  textareaRef: React.RefObject<HTMLTextAreaElement | null>,
+) {
+  const [drafts] = useState(() => new Drafts());
+  const id = activeWsId ?? "";
+  const draft = useSyncExternalStore(drafts.subscribe, () => drafts.get(id));
+  const live = useRef(new Set<string>());
+  useLayoutEffect(() => {
+    live.current = new Set(workspaces.map((w) => w.id));
+    drafts.prune(live.current);
+  }, [drafts, workspaces]);
+  useLayoutEffect(() => () => drafts.prune(new Set()), [drafts]);
+
+  const addImages = useCallback(
+    (files: File[]) => {
+      if (live.current.has(id)) drafts.addImages(id, files);
+    },
+    [drafts, id],
+  );
+  useLayoutEffect(
+    () => installMacCtrlClipboard(() => textareaRef.current, addImages),
+    [textareaRef, addImages],
+  );
+  useLayoutEffect(() => installMacTextKeys(), []);
+
+  const handleQuote = useCallback(
+    (msg: Message | null) => {
+      const context = drafts.get(id).context.filter((item) => item.kind !== "quote");
+      drafts.update(id, {
+        context: msg
+          ? [
+              ...context,
+              {
+                kind: "quote",
+                message: { id: msg.id, agentId: msg.agentId, content: msg.content, from: msg.from },
+              },
+            ]
+          : context,
+      });
+    },
+    [drafts, id],
+  );
+  const setPicks = useCallback(
+    (picks: PickItem[]) => {
+      drafts.update(id, {
+        context: [
+          ...drafts.get(id).context.filter((item) => item.kind !== "pick"),
+          ...picks.map((item) => ({ kind: "pick" as const, item })),
+        ],
+      });
+    },
+    [drafts, id],
+  );
+  const removePendingImage = (imageId: number) =>
+    drafts.update(id, {
+      context: drafts
+        .get(id)
+        .context.filter((item) => item.kind !== "image" || item.id !== imageId),
+    });
+
+  const focus = useRef<{ id: string; caret: number } | null>(null);
+  const insertText = useCallback(
+    (wsId: string, text: string, caret = text.length) => {
+      focus.current = { id: wsId, caret };
+      drafts.update(wsId, { text });
+    },
+    [drafts],
+  );
+  useLayoutEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "36px";
+    if (draft.text) el.style.height = Math.min(el.scrollHeight, 120) + "px";
+    if (focus.current?.id === id) {
+      const { caret } = focus.current;
+      focus.current = null;
+      el.focus();
+      el.setSelectionRange(caret, caret);
+    }
+  }, [id, draft.textRevision, draft.text, textareaRef]);
+
+  const getText = useCallback((wsId: string) => drafts.get(wsId).text, [drafts]);
+  return {
+    draft,
+    ...useMemo(() => attachments(draft.context), [draft.context]),
+    handleQuote,
+    removePendingImage,
+    addImages,
+    setPicks,
+    getText,
+    insertText,
+    setText: (text: string, wsId = id) => {
+      if (live.current.has(wsId)) drafts.update(wsId, { text });
+    },
+    send: (selection?: PickItem[]) => drafts.send(id, sendMessage, selection),
+  };
+}

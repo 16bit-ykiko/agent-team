@@ -1,0 +1,362 @@
+import { useEffect, useLayoutEffect, useRef } from "react";
+import type { Server, Workspace } from "../state/useServer";
+import { agentQueues } from "../workspace/agents";
+import { Icon } from "../panels/Icon";
+import { extractImageFiles } from "../chat/clipboard";
+import { AgentAvatar } from "../workspace/avatar";
+import { shortModel } from "../format";
+import { originLabel } from "../chat/messages";
+import { SelectionBar, AttachedPicksBar } from "../chat/SelectionBar";
+import { isTextInput } from "../viewport/viewportHeal";
+import { PHONE } from "../viewport/useAppViewport";
+import type { ComposerState } from "./useComposer";
+import type { MessagePicks } from "./useMessagePicks";
+import { useSuggestions } from "./useSuggestions";
+import {
+  VoiceBar,
+  VoiceErrorBanner,
+  appendTranscriptToDraft,
+  useVoiceRecorder,
+  type VoiceFinishMode,
+} from "../workspace/VoiceRecorder";
+import { backendOfModel } from "../workspace/ModelPicker";
+
+export function Composer({
+  activeWs,
+  server,
+  composer,
+  picks,
+  textareaRef,
+  setNotice,
+}: {
+  activeWs: Workspace;
+  server: Server;
+  composer: ComposerState;
+  picks: MessagePicks;
+  textareaRef: React.RefObject<HTMLTextAreaElement | null>;
+  setNotice: (message: string) => void;
+}) {
+  const { models, commands, voiceEnabled, interrupt } = server;
+  const {
+    draft: { text, uploading },
+    setText,
+    getText,
+    handleQuote,
+    send,
+    addImages,
+    pendingImages,
+    removePendingImage,
+    attachedPicks,
+    setPicks,
+    quotedMsg,
+  } = composer;
+  const {
+    pickMode,
+    draftPicks,
+    pickTrayOpen,
+    setPickTrayOpen,
+    enterPickMode,
+    exitPickMode,
+    handleRemoveDraftPick,
+    handleMoveDraftPick,
+    handleClearDraftPicks,
+    handleAttachPicks,
+    handleSendPicksNow,
+  } = picks;
+  const {
+    mentionAgents,
+    filteredCmds,
+    selected,
+    apply,
+    handleKeyDown,
+    handleTextareaChange,
+    handleSelect,
+    composingRef,
+    compositionEndTsRef,
+  } = useSuggestions(activeWs, commands, composer, pickMode);
+  const hasInput = !!text.trim();
+  const hasAgents = activeWs.agents.length > 0;
+  const mentionTarget = text.match(/(?:^|\s)@(\S+)/)?.[1];
+  const targetAgent =
+    activeWs.agents.find((a) => a.name === mentionTarget) ??
+    activeWs.agents.find((a) => a.isDefault) ??
+    activeWs.agents[0];
+  const targetBusy = !!targetAgent && agentQueues(targetAgent);
+  const othersRunning = activeWs?.agents.some((a) => a.busy && a.id !== targetAgent?.id) ?? false;
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    addImages(Array.from(e.target.files ?? []));
+    e.target.value = "";
+  };
+  const dismissKeyboard = () => {
+    textareaRef.current?.blur();
+    if (document.activeElement instanceof HTMLElement && isTextInput(document.activeElement)) {
+      document.activeElement.blur();
+    }
+  };
+
+  const handleVoiceTranscript = (
+    transcript: string,
+    wsId: string | null,
+    mode: VoiceFinishMode,
+  ) => {
+    if (!wsId) return;
+    setText(appendTranscriptToDraft(getText(wsId), transcript), wsId);
+    if (mode === "send" && wsId === activeWs.id) void send();
+  };
+  const voice = useVoiceRecorder({
+    workspaceId: activeWs.id,
+    disabled: !hasAgents || uploading,
+    onBeforeStart: dismissKeyboard,
+    onTranscript: handleVoiceTranscript,
+    onNotice: setNotice,
+  });
+
+  const { phase: voicePhase, cancel: cancelVoice } = voice;
+  useEffect(() => {
+    if (pickMode && voicePhase !== "idle") cancelVoice();
+  }, [pickMode, voicePhase, cancelVoice]);
+
+  useLayoutEffect(() => {
+    if (voice.phase !== "idle") return;
+    const el = textareaRef.current;
+    if (!el || !el.value) return;
+    el.style.height = "36px";
+    el.style.height = Math.min(el.scrollHeight, 120) + "px";
+  }, [voice.phase, hasInput, textareaRef]);
+
+  return (
+    <div className="input-area">
+      {!pickMode &&
+        quotedMsg &&
+        (() => {
+          const qa = activeWs.agents.find((a) => a.id === quotedMsg.agentId);
+          return (
+            <div className="quote-bar">
+              <div className="quote-bar-content">
+                <span className="quote-bar-agent">
+                  {qa ? <AgentAvatar agent={qa} size={16} /> : quotedMsg.from ? "◆" : "👤"}{" "}
+                  {qa?.name ?? (quotedMsg.from ? originLabel(quotedMsg.from) : "User")}
+                </span>
+                <span className="quote-bar-preview">
+                  {quotedMsg.content.slice(0, 100)}
+                  {quotedMsg.content.length > 100 ? "..." : ""}
+                </span>
+              </div>
+              <button className="quote-bar-close" onClick={() => handleQuote(null)}>
+                ✕
+              </button>
+            </div>
+          );
+        })()}
+      {filteredCmds.length > 0 && (
+        <div className="command-popup">
+          {filteredCmds.map((cmd, i) => (
+            <div
+              key={cmd.name}
+              className={`command-item ${i === selected ? "active" : ""}`}
+              onMouseDown={(e) => {
+                e.preventDefault();
+                apply(cmd.name);
+              }}
+            >
+              <span className="command-name">/{cmd.name}</span>
+              {cmd.argumentHint && <span className="command-hint">{cmd.argumentHint}</span>}
+              <span className="command-desc">{cmd.description}</span>
+            </div>
+          ))}
+        </div>
+      )}
+      {mentionAgents.length > 0 && (
+        <div className="mention-popup">
+          {mentionAgents.map((a, i) => (
+            <div
+              key={a.id}
+              className={`mention-item ${i === selected ? "active" : ""}`}
+              onMouseDown={(e) => {
+                e.preventDefault();
+                apply(a.name);
+              }}
+            >
+              <AgentAvatar agent={a} size={20} />
+              <span className="mention-name">{a.name}</span>
+              <span
+                className={`mention-model mb-${backendOfModel(a.model, models)}`}
+                title={a.model}
+              >
+                {shortModel(a.model)}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+      {!pickMode && pendingImages.length > 0 && (
+        <div className="image-preview-strip">
+          {pendingImages.map((img) => (
+            <div key={img.id} className="image-preview-item">
+              <img src={img.preview} alt={img.file.name} />
+              <button className="image-preview-remove" onClick={() => removePendingImage(img.id)}>
+                &times;
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+      {!pickMode && attachedPicks.length > 0 && (
+        <AttachedPicksBar
+          picks={attachedPicks}
+          onRemove={(key) => setPicks(attachedPicks.filter((p) => p.key !== key))}
+          onClear={() => setPicks([])}
+          onPickMore={enterPickMode}
+        />
+      )}
+      {!pickMode && <VoiceErrorBanner voice={voice} />}
+      {!pickMode && <VoiceBar voice={voice} targetBusy={targetBusy} />}
+      {pickMode && (
+        <SelectionBar
+          picks={draftPicks}
+          trayOpen={pickTrayOpen}
+          onToggleTray={() => setPickTrayOpen((v) => !v)}
+          onRemove={handleRemoveDraftPick}
+          onMove={handleMoveDraftPick}
+          onClear={handleClearDraftPicks}
+          onExit={exitPickMode}
+          onAttach={handleAttachPicks}
+          onSendNow={() => {
+            void handleSendPicksNow();
+          }}
+          canSend={hasAgents && !uploading}
+          sendLabel={uploading ? "发送中…" : targetBusy ? "排队发送" : "直接发送"}
+        />
+      )}
+      <div
+        className={`input-row${pickMode ? " input-row-hidden" : ""}${voice.phase !== "idle" ? " voice-hidden" : ""}`}
+      >
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/*"
+          multiple
+          hidden
+          onChange={handleFileSelect}
+        />
+        <button
+          className="btn-attach"
+          onClick={() => fileInputRef.current?.click()}
+          disabled={!hasAgents}
+          title="Attach image"
+        >
+          +
+        </button>
+        <button
+          type="button"
+          className={`btn-attach btn-pick-toggle${attachedPicks.length > 0 ? " has-picks" : ""}`}
+          onClick={enterPickMode}
+          title="选择模式 — 多选消息内容 (不弹出键盘)"
+          aria-label="选择模式"
+        >
+          <Icon name="checklist" />
+          {attachedPicks.length > 0 && (
+            <span className="pick-toggle-badge">{attachedPicks.length}</span>
+          )}
+        </button>
+        <textarea
+          ref={textareaRef}
+          value={text}
+          className="chat-input"
+          name="chat-message"
+          autoComplete="off"
+          autoCorrect="off"
+          autoCapitalize="off"
+          spellCheck={false}
+          onChange={handleTextareaChange}
+          onSelect={handleSelect}
+          onKeyDown={handleKeyDown}
+          onCompositionStart={() => {
+            composingRef.current = true;
+          }}
+          onCompositionEnd={(e) => {
+            composingRef.current = false;
+            compositionEndTsRef.current = e.timeStamp;
+          }}
+          onPaste={(e) => {
+            const imgs = extractImageFiles(e.clipboardData);
+            if (imgs.length === 0) return;
+            e.preventDefault();
+            addImages(imgs);
+          }}
+          disabled={!hasAgents}
+          placeholder={
+            window.matchMedia?.(PHONE).matches
+              ? activeWs.agents.length > 1
+                ? "Message, or @ an agent"
+                : "Message, or / for commands"
+              : activeWs.agents.length > 1
+                ? "Type / for commands, @ to mention an agent..."
+                : "Type / for commands, or send a message..."
+          }
+          rows={1}
+        />
+        {voiceEnabled && (
+          <button
+            type="button"
+            className="btn-voice"
+            onClick={voice.start}
+            disabled={!hasAgents || uploading}
+            title="Voice input (scroll chat freely while speaking)"
+            aria-label="Voice input"
+          >
+            <Icon name="mic" />
+          </button>
+        )}
+        {othersRunning && (
+          <button
+            className="btn-abort btn-abort-others"
+            title="Stop what every agent is doing now; background tasks keep going"
+            onClick={() => interrupt(activeWs.id)}
+          >
+            <span className="btn-text">Stop all</span>
+            <span className="btn-icon" aria-hidden="true">
+              ⏹
+            </span>
+          </button>
+        )}
+        {targetBusy && (
+          <button
+            className="btn-abort"
+            title={`Stop ${targetAgent.name}'s turn; background tasks keep going`}
+            onClick={() => interrupt(activeWs.id, targetAgent.id)}
+          >
+            ◼
+          </button>
+        )}
+        <button
+          className="btn-primary-slot"
+          onClick={() => {
+            void send();
+          }}
+          disabled={
+            (!hasInput && pendingImages.length === 0 && attachedPicks.length === 0) ||
+            !hasAgents ||
+            uploading
+          }
+          title={
+            targetBusy
+              ? `${targetAgent.name} is busy — message will run next`
+              : targetAgent && activeWs.agents.length > 1
+                ? `Send to ${targetAgent.name}`
+                : "Send"
+          }
+        >
+          <span className="btn-text">
+            {uploading ? "Uploading..." : targetBusy ? "Queue" : "Send"}
+          </span>
+          <span className="btn-icon" aria-hidden="true">
+            {uploading ? "…" : targetBusy ? "⇥" : "↑"}
+          </span>
+        </button>
+      </div>
+    </div>
+  );
+}
