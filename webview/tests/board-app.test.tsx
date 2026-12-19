@@ -89,8 +89,13 @@ const frame = () =>
   });
 const textarea = () => document.querySelector("textarea") as HTMLTextAreaElement;
 const type = (text: string) => fireEvent.change(textarea(), { target: { value: text } });
-const openBoard = () =>
-  fireEvent.click(document.querySelector('.side-rail [aria-label^="Objectives of"]')!);
+const openBoard = () => {
+  const button = document.querySelector<HTMLButtonElement>(
+    '.side-rail [aria-label^="Objectives of"]',
+  )!;
+  button.focus();
+  fireEvent.click(button);
+};
 const ask = () => {
   fireEvent.click(document.querySelector(".bp-card")!);
   fireEvent.click(document.querySelector(".bp-ask")!);
@@ -291,4 +296,17 @@ describe("the board over a session", () => {
     });
     expect(marks()).toEqual([]);
   });
+});
+
+it("marks the uncovered session seen when its board project disappears", () => {
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  const { sock, recv } = boot([lead, worker], [project()], "w1");
+  openBoard();
+  expect(document.querySelector(".board-page")).not.toBeNull();
+  sock.sent = [];
+  recv({ type: "project_deleted", projectId: "p1" });
+  expect(document.querySelector(".board-page")).toBeNull();
+  expect(sock.frames()).toContainEqual({ type: "mark_seen", workspaceId: "w1" });
+  recv({ type: "project_updated", project: project() });
+  expect(document.querySelector(".board-page")).toBeNull();
 });

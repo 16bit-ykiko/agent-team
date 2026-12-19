@@ -62,7 +62,11 @@ export function useOverlays({ projects, lastError, clearError }: Server) {
     );
   }, []);
   // The project whose board page is open, whichever workspace is.
-  const [boardProjectId, setBoardProjectId] = useState<string | null>(null);
+  const [requestedBoard, setBoardProjectId] = useState<string | null>(null);
+  const boardProjectId = projects.find((p) => p.id === requestedBoard)?.id ?? null;
+  useEffect(() => {
+    if (requestedBoard && !boardProjectId) setBoardProjectId(null);
+  }, [requestedBoard, boardProjectId]);
   const closeBoard = useCallback(() => setBoardProjectId(null), []);
   const [deletingProjectId, setDeletingProjectId] = useState<string | null>(null);
   const closeDeleteProject = useCallback(() => setDeletingProjectId(null), []);

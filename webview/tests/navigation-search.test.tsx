@@ -196,3 +196,19 @@ it("keeps the most recent highlight for its full duration", () => {
   wait(200);
   expect(document.querySelector("#msg-m21.message-highlight")).not.toBeNull();
 });
+it("waits for resync even when a cached workspace contains the hit", () => {
+  const socket = boot();
+  const page = {
+    type: "workspace_messages",
+    workspaceId: "beta",
+    messages: [message(42)],
+    hasMore: false,
+  };
+  socket.receive(page);
+  query("latest");
+  socket.receive(hits("latest"));
+  click(".search-result-item");
+  expect(document.querySelector("#msg-m42.message-highlight")).toBeNull();
+  socket.receive({ ...page, messages: [message(43)] });
+  expect(document.querySelector(".info-toast")?.textContent).toContain("no longer in the history");
+});

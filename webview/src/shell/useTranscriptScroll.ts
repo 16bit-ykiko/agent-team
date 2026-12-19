@@ -173,12 +173,13 @@ export function useTranscriptScroll(
       return;
     }
     if (!connected || !activeWs || !activeWs.messagesLoaded) return;
+    if (jump.waitForPage === (activeWs.latestPageTick ?? 0)) return;
     if (activeWs.messages.some((m) => m.id === jump.msgId)) {
       setPendingJump(null);
       setHighlight(jump);
       return;
     }
-    if (activeWs.loadingOlder || jump.waitForPage === (activeWs.latestPageTick ?? 0)) return;
+    if (activeWs.loadingOlder) return;
     const oldest = activeWs.messages[0];
     if (activeWs.hasMore && oldest && jump.pages < JUMP_MAX_PAGES) {
       // Prepended pages must not pull the view back to the bottom.
