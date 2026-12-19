@@ -15,7 +15,8 @@ import {
   saveIndex,
   saveWorkspace,
 } from "../../src/workspace/state";
-import { Message, WorkspaceState } from "../../src/workspace/workspace";
+import { HostRegistry } from "../../src/session/host";
+import { Message, Workspace, WorkspaceState } from "../../src/workspace/workspace";
 
 const bases: string[] = [];
 function tmpBase(): string {
@@ -145,6 +146,58 @@ describe("loading", () => {
         expect(
           JSON.parse(fs.readFileSync(path.join(base, ".agent-team/cache/index.json"), "utf8")),
         ).toEqual({ workspaceIds: ["ok"] });
+      } finally {
+        log.mockRestore();
+      }
+    },
+  );
+
+  it.each([
+    { session: { config: { cwd: "/tmp" } } },
+    { model: 42, session: { config: { cwd: "/tmp" } } },
+    { model: "m", session: { config: [] } },
+    { model: "m", session: { config: { cwd: 5 } } },
+    { model: "m", session: { config: { cwd: "/tmp", model: {} } } },
+  ])("retains a workspace with an invalid agent %j for repair", (agent) => {
+    const base = tmpBase();
+    const file = path.join(base, ".agent-team/cache/workspaces/ws-1.json");
+    const ws = wsWithRaw();
+    saveWorkspace(base, ws);
+    saveIndex(base, [ws.id]);
+    fs.writeFileSync(
+      file,
+      JSON.stringify({ ...ws, messages: undefined, agents: [{ id: "a", ...agent }] }),
+    );
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(loadAll(base)).toEqual([]);
+      saveIndex(base, []);
+      saveWorkspace(base, { ...ws, messages: undefined });
+      expect(loadAll(base)[0].messages).toHaveLength(1);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it.each([null, false, 0, "bad"])(
+    "never saves an empty history after malformed metadata messages=%j and a corrupt row",
+    (messages) => {
+      const base = tmpBase();
+      const state = wsWithRaw();
+      state.messages!.push({ ...state.messages![0], id: "m2", content: "kept" });
+      saveWorkspace(base, state);
+      saveIndex(base, [state.id]);
+      const file = path.join(base, ".agent-team/cache/workspaces/ws-1.json");
+      fs.writeFileSync(file, JSON.stringify({ ...state, messages }));
+      setBody(base, "m1", "{");
+      const log = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        const ws = Workspace.fromState(loadAll(base)[0], new HostRegistry());
+        expect(ws.messagesLoaded).toBe(false);
+        expect(saveWorkspace(base, ws.getState(), "all")).toBe(false);
+        closeHistory(base);
+        setBody(base, "m1", JSON.stringify(state.messages![0]));
+        expect(loadAll(base)[0].messages).toEqual(state.messages);
       } finally {
         log.mockRestore();
       }
