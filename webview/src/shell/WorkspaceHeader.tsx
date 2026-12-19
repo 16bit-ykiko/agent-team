@@ -1,0 +1,133 @@
+import { type Workspace } from "../state/useServer";
+import { agentState, isAgentActive, pillLabel } from "../workspace/agents";
+import { Rail, type RailItem } from "../panels/Rail";
+import { workCount } from "../panels/SessionTasks";
+import { sessionState, stateSummary } from "../panels/scope";
+import { AgentAvatar } from "../workspace/avatar";
+import { formatRelative } from "../format";
+import { GitBar } from "../workspace/GitBar";
+import { ReportSwitch } from "../workspace/ReportSwitch";
+import type { Server } from "../state/useServer";
+import type { Overlays } from "./AppOverlays";
+
+export function WorkspaceHeader({
+  activeWs,
+  server,
+  headerRef,
+  setSidebarOpen,
+  overlays,
+  railItems,
+}: {
+  activeWs: Workspace;
+  server: Server;
+  headerRef: React.Ref<HTMLDivElement>;
+  setSidebarOpen: (open: boolean) => void;
+  overlays: Overlays;
+  railItems: RailItem[];
+}) {
+  const { connected, setReporting, archiveWorkspace, archiveAfterDays, unarchiveWorkspace } =
+    server;
+  const { agentsChipRef, agentPopover, toggleAgentsPopover } = overlays;
+  const activeWorkCount = workCount([activeWs]);
+  const isAnyRunning = activeWs.agents.some(isAgentActive);
+  return (
+    <div className="panel-header" ref={headerRef}>
+      <div className="panel-header-top">
+        <button className="mobile-menu-btn" onClick={() => setSidebarOpen(true)}>
+          &#9776;
+        </button>
+        <span className="panel-title" title={headerTitle(activeWs)}>
+          {headerTitle(activeWs)}
+        </span>
+        <button
+          ref={agentsChipRef}
+          className="agents-chip"
+          aria-expanded={!!agentPopover}
+          aria-pressed={!!agentPopover}
+          title="Session agents & background tasks"
+          onClick={toggleAgentsPopover}
+        >
+          <span className="agents-chip-avatars">
+            {activeWs.agents.slice(0, 3).map((a) => (
+              <AgentAvatar key={a.id} agent={a} size={20} />
+            ))}
+          </span>
+          <span className={`agent-status-dot agent-status-${chipDot(activeWs, connected)}`} />
+          <span className="agents-chip-label">{chipLabel(activeWs, connected)}</span>
+          {activeWorkCount > 0 && (
+            <span className="agents-chip-count" title={`${activeWorkCount} background item(s)`}>
+              {activeWorkCount}
+            </span>
+          )}
+        </button>
+      </div>
+      <div className="workspace-info-bar">
+        <span className="ws-info-item" title={activeWs.cwd}>
+          <span className="ws-info-icon">&#128193;</span>
+          <span className="ws-info-path">
+            <bdi>{activeWs.cwd}</bdi>
+          </span>
+        </span>
+        <GitBar git={activeWs.git ?? null} pr={activeWs.pr ?? null} />
+        <span className="ws-info-spacer" />
+        {/* Phones: the panels' rail shares the branch's line. */}
+        <Rail className="header-rail" items={railItems} />
+        <ReportSwitch
+          link={activeWs.projectLink}
+          onSet={(reports) => setReporting(activeWs.id, reports)}
+        />
+        {/* A lead goes with its project. */}
+        {activeWs.archivedAt == null && activeWs.projectLink?.role !== "lead" ? (
+          <button
+            className="btn-ghost ws-archive-btn"
+            title="Archive: unload history from memory and stop idle sessions"
+            disabled={isAnyRunning}
+            onClick={() => archiveWorkspace(activeWs.id)}
+          >
+            Archive
+          </button>
+        ) : null}
+      </div>
+      {activeWs.archivedAt != null && (
+        <div className="archived-banner">
+          <span>
+            Archived {formatRelative(activeWs.archivedAt)}
+            {archiveAfterDays > 0 ? ` · idle for over ${archiveAfterDays} days` : ""}. Sending a
+            message restores it.
+          </span>
+          <button className="btn-inline" onClick={() => unarchiveWorkspace(activeWs.id)}>
+            Restore
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+// "name — folder", unless the name already starts with the folder's
+// ("clice · lead" of the project clice).
+function headerTitle(ws: Workspace): string {
+  return ws.name === ws.project || ws.name.startsWith(`${ws.project} `)
+    ? ws.name
+    : `${ws.name} — ${ws.project}`;
+}
+// The header chip for the open workspace's agents: one agent's own state, or
+// the counts for several.
+function chipLabel(ws: Workspace, connected: boolean): string {
+  if (ws.agents.length === 0) return "No agents";
+  if (ws.agents.length === 1) return pillLabel(ws.agents[0], connected);
+  if (!connected) return `${ws.agents.length} agents · offline`;
+  const busy = stateSummary(
+    ws.agents.map((a) => {
+      const s = agentState(a);
+      return s === "working" || s === "waiting" || s === "sleeping" ? s : "idle";
+    }),
+  );
+  return `${ws.agents.length} agents · ${busy}`;
+}
+
+function chipDot(ws: Workspace, connected: boolean): string {
+  const s = sessionState(ws);
+  if (s === "working") return "busy";
+  if (s === "waiting" || s === "sleeping") return s;
+  return connected ? "online" : "offline";
+}
