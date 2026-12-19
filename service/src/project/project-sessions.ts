@@ -43,6 +43,22 @@ export class ProjectSessions {
     return w;
   }
 
+  checkReporting(w: Workspace | undefined, projectId = w?.projectLink?.projectId): void {
+    if (
+      !w ||
+      this.host.workspace(w.id) !== w ||
+      w.projectLink?.role !== "worker" ||
+      w.projectLink.projectId !== projectId
+    ) {
+      throw new Error("This session no longer belongs to the project");
+    }
+    if (w.projectLink.unreported) {
+      throw new Error(
+        "This session does not report to the lead: the user switched that off. Tell the user here instead.",
+      );
+    }
+  }
+
   // `text` is what the panel shows, `prompt` what the model reads. Throws
   // when the target cannot take it, so the tool reports the failure.
   deliver(

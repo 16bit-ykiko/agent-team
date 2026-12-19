@@ -9,7 +9,7 @@ import type { ObjectiveService } from "./objective-service";
 export class WorkerReports {
   constructor(
     private host: Pick<ProjectHost, "workspace" | "persistWorkspace" | "broadcast">,
-    private sessions: Pick<ProjectSessions, "leadOf" | "deliver">,
+    private sessions: Pick<ProjectSessions, "leadOf" | "deliver" | "checkReporting">,
     private registry: Pick<BoardRegistry, "objective" | "objectivesOf">,
     private objectives: Pick<ObjectiveService, "writeObjective" | "rewrite">,
   ) {}
@@ -50,14 +50,6 @@ export class WorkerReports {
     }
   }
 
-  checkReporting(w: Workspace | undefined): void {
-    if (w?.projectLink?.unreported) {
-      throw new Error(
-        "This session does not report to the lead: the user switched that off. Tell the user here instead.",
-      );
-    }
-  }
-
   // The objective a worker's finished context goes to: the one named, or
   // the one it works on.
   private contextTarget(projectId: string, sessionId: string, named?: string): Objective {
@@ -93,7 +85,7 @@ export class WorkerReports {
     const projectId = w?.projectLink?.role === "worker" ? w.projectLink.projectId : undefined;
     const lead = projectId ? this.sessions.leadOf(projectId) : undefined;
     if (!w || !projectId || !lead) throw new Error("This session has no project lead");
-    this.checkReporting(w);
+    this.sessions.checkReporting(w, projectId);
     // A context too long is refused before anything is sent, to be written
     // shorter; one with nowhere to go does not hold the report back.
     let unwritten = "";
@@ -115,7 +107,7 @@ export class WorkerReports {
           await this.objectives.writeObjective(
             projectId,
             { id: target.id, context: finish.context },
-            w.id,
+            w,
           );
         } catch (e) {
           unwritten = notWritten(e);
@@ -123,7 +115,9 @@ export class WorkerReports {
       }
     }
     // The user may switch it off while the context is written.
-    this.checkReporting(w);
+    this.sessions.checkReporting(w, projectId);
+    if (this.sessions.leadOf(projectId) !== lead)
+      throw new Error("This session has no project lead");
     const body = `${final ? "Finished" : "Progress"}:\n\n${text}`;
     this.sessions.deliver(
       lead,

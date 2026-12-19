@@ -69,7 +69,9 @@ export class ProjectManager {
     this.history = new HistoryTools(host, this.store, this.sessions);
     this.scheduler = new WorkerScheduler(host, this.store, this.sessions);
     this.format = new ObjectiveFormat(host, this.store, this.registry, this.sessions);
-    this.objectives = new ObjectiveService(this.registry, (pid, sid) => this.stamp(pid, sid));
+    this.objectives = new ObjectiveService(this.registry, this.sessions, (pid, sid) =>
+      this.stamp(pid, sid),
+    );
     this.reports = new WorkerReports(host, this.sessions, this.registry, this.objectives);
   }
 
@@ -560,7 +562,11 @@ export class ProjectManager {
     currentTask: (wid, oid) => this.format.currentTask(wid, oid),
     writeObjective: (pid, patch, sid) => {
       this.require(pid);
-      return this.objectives.writeObjective(pid, patch, sid);
+      return this.objectives.writeObjective(
+        pid,
+        patch,
+        sid === undefined ? undefined : this.sessions.managed(pid, sid),
+      );
     },
     addItems: (pid, oid, tasks, decisions) => {
       this.require(pid);
@@ -601,7 +607,9 @@ export class ProjectManager {
     },
     writeIssues: async (pid, patches, sid) => {
       this.require(pid);
+      const worker = sid === undefined ? undefined : this.sessions.managed(pid, sid);
       const stamp = await this.stamp(pid, sid);
+      if (worker) this.sessions.checkReporting(worker, pid);
       return this.registry.changingIssues(pid, (b) => b.write(patches, stamp));
     },
     writeIssueGroup: (pid, patch) => this.registry.changingIssues(pid, (b) => b.writeGroup(patch)),
@@ -614,7 +622,7 @@ export class ProjectManager {
     messageProject: (pid, target, text) => this.messageProject(pid, target, text),
     workerReport: (wsId, text, final, finish) =>
       this.reports.workerReport(wsId, text, final, finish),
-    checkReporting: (wsId) => this.reports.checkReporting(this.host.workspace(wsId)),
+    checkReporting: (wsId) => this.sessions.checkReporting(this.host.workspace(wsId)),
   };
 }
 
