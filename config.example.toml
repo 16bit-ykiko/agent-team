@@ -39,11 +39,13 @@ type = "local"
 # oauth_token = "sk-ant-oat01-..."
 
 # Projects (optional): the model a new project's lead runs on, and the
-# workers it starts without naming one; Claude Opus 5.5 when unset. Any
-# model from the picker; effort if the model has it.
+# workers it starts without naming one; agy/gemini-4-neon when unset. Any
+# enabled model from the picker; effort if the model has it. List unavailable
+# backends in disabled_backends to hide them from project leads' start_session.
 # [projects]
-# model = "cursor/gemini-4-argon"
+# model = "agy/gemini-4-neon"
 # effort = "high"
+# disabled_backends = ["claude"]
 
 # Cursor (optional): the key the cursor/ models run on, a user API key
 # (cursor.com/dashboard/api) or a service account key; runs bill to its plan.

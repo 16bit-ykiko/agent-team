@@ -1,7 +1,12 @@
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
-import { AGENT_PRESETS, MODEL_OPTIONS, effortLevelsForModel } from "../config/presets";
+import {
+  AGENT_PRESETS,
+  MODEL_OPTIONS,
+  effortLevelsForModel,
+  type Backend,
+} from "../config/presets";
 import { resolveWorkspacePath } from "../repo/dirs";
 import { gitCommitsSince, gitHead, gitStatus, gitWorktrees, repositoryRoot } from "../repo/git";
 import type { EntryInfo, EntryKind, SessionRow, SqlValue } from "../workspace/history-index";
@@ -59,7 +64,7 @@ const TASK_ISSUES_SHOWN = 10;
 const AGES_COUNTED = 40;
 
 // A long-lived lead has the whole project in its context.
-export const LEAD_MODEL = "claude-opus-5-5";
+export const LEAD_MODEL = "agy/gemini-4-neon";
 
 // A lead asked to start everything at once must not spawn a burst of CLI
 // sessions on the user's account: worker tasks go out this far apart.
@@ -89,8 +94,9 @@ export interface ProjectHost {
     color: string,
     effort?: string,
   ): void;
-  // config.toml's [projects]: the model and effort leads default to.
-  projectDefaults?(): { model?: string; effort?: string };
+  // config.toml's [projects]: the model and effort leads default to, and any
+  // disabled backends excluded from project leads / start_session.
+  projectDefaults?(): { model?: string; effort?: string; disabled_backends?: string[] };
   // Deletes a workspace without the project bookkeeping of a user delete.
   removeWorkspace(id: string): void;
   // False when the workspace is still busy.
@@ -175,18 +181,26 @@ export class ProjectManager {
     return out;
   }
 
+  private enabledModels(): string[] {
+    return panelModels(this.host.projectDefaults?.()?.disabled_backends);
+  }
+
   // The model leads, and workers started without one, run on: the
-  // configured one where a lead may run on it, its effort where it has it.
+  // configured one where enabled, else LEAD_MODEL if enabled, else the
+  // first enabled model; its effort where it has it.
   private defaultModel(): { model: string; effort?: string } {
     const { model, effort } = this.host.projectDefaults?.() ?? {};
-    if (!model || !panelModels().includes(model)) return { model: LEAD_MODEL };
-    return { model, ...(effort && effortLevelsForModel(model).includes(effort) && { effort }) };
+    const allowed = this.enabledModels();
+    if (model && allowed.includes(model)) {
+      return { model, ...(effort && effortLevelsForModel(model).includes(effort) && { effort }) };
+    }
+    return { model: allowed.includes(LEAD_MODEL) ? LEAD_MODEL : allowed[0] };
   }
 
   create(name: string, root: string, model?: string): Project {
     const defaults = this.defaultModel();
     model ??= defaults.model;
-    if (!panelModels().includes(model)) {
+    if (!this.enabledModels().includes(model)) {
       throw new Error(`Unknown model for a lead: ${model}`);
     }
     const taken = this.store.list().find((p) => p.root === root);
@@ -493,7 +507,7 @@ export class ProjectManager {
   // What a lead may start workers on, its default first.
   private workerModels(): string[] {
     const first = this.defaultModel().model;
-    return [first, ...panelModels().filter((m) => m !== first)];
+    return [first, ...this.enabledModels().filter((m) => m !== first)];
   }
 
   // The tools a project workspace's agents get: the lead's or a worker's.
@@ -1930,10 +1944,20 @@ function fromLead(m: { from?: MessageOrigin }, lead: Workspace | undefined): boo
   return m.from?.role === "lead" && !!lead && m.from.workspaceId === lead.id;
 }
 
+// Match the UI model picker's backend order so leads see active backends first.
+const BACKEND_ORDER: readonly Backend[] = ["agy", "codex", "claude", "cursor"];
+
 // The models a project's lead and the workers it starts may run on: every
-// backend's session takes the panel's tools.
-function panelModels(): string[] {
-  return MODEL_OPTIONS.map((m) => m.id);
+// backend's session takes the panel's tools. Ordered agy → codex → claude →
+// cursor, with any configured disabled_backends omitted (unless all would be
+// excluded).
+function panelModels(disabledBackends?: readonly string[]): string[] {
+  const disabled = new Set((disabledBackends ?? []).map((b) => b.toLowerCase()));
+  const ordered = [...MODEL_OPTIONS].sort(
+    (a, b) => BACKEND_ORDER.indexOf(a.backend) - BACKEND_ORDER.indexOf(b.backend),
+  );
+  const allowed = ordered.filter((m) => !disabled.has(m.backend));
+  return (allowed.length > 0 ? allowed : ordered).map((m) => m.id);
 }
 
 function taskLine(t: Task): string {

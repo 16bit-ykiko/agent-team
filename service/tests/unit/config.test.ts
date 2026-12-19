@@ -53,10 +53,16 @@ describe("loadConfig cursor", () => {
 });
 
 describe("loadConfig projects", () => {
-  it("reads the lead's default model and effort, nothing when unset", () => {
-    const d = writeConfig(`[projects]\nmodel = "cursor/gemini-4-argon"\neffort = "high"\n`);
+  it("reads the lead's default model, effort, and disabled_backends, nothing when unset", () => {
+    const d = writeConfig(
+      `[projects]\nmodel = "cursor/gemini-4-argon"\neffort = "high"\ndisabled_backends = ["Claude", " claude ", ""]\n`,
+    );
     try {
-      expect(loadConfig(d).projects).toEqual({ model: "cursor/gemini-4-argon", effort: "high" });
+      expect(loadConfig(d).projects).toEqual({
+        model: "cursor/gemini-4-argon",
+        effort: "high",
+        disabled_backends: ["claude"],
+      });
       expect(loadConfig(dir).projects).toEqual({});
     } finally {
       fs.rmSync(d, { recursive: true, force: true });

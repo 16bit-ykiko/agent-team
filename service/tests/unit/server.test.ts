@@ -475,7 +475,7 @@ describe("server websocket", () => {
       cwd: root,
       projectLink: { projectId: project.id, role: "lead" },
     });
-    expect(agent).toMatchObject({ name: "Lead", model: "claude-opus-5-5" });
+    expect(agent).toMatchObject({ name: "Lead", model: "agy/gemini-4-neon" });
     expect(project).toMatchObject({ name: "demo", root, leadWorkspaceId: created.id });
     expect(
       fs.existsSync(path.join(base, ".agent-team", "projects", String(project.id), "notes")),

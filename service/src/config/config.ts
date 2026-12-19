@@ -39,10 +39,12 @@ export interface ProviderConfig {
 }
 
 // The model, and its effort, a new project's lead runs on, and the workers
-// it starts without naming one.
+// it starts without naming one, plus any backends excluded from project
+// defaults and start_session.
 export interface ProjectsConfig {
   model?: string;
   effort?: string;
+  disabled_backends?: string[];
 }
 
 // The Cursor API key the cursor/ models run on (a user or service account
@@ -162,11 +164,23 @@ export function loadConfig(baseDir: string): AppConfig {
       : null;
 
   const rawProjects = parsed.projects as Record<string, unknown> | undefined;
+  const rawDisabled = rawProjects?.disabled_backends;
+  const disabled_backends = Array.isArray(rawDisabled)
+    ? [
+        ...new Set(
+          rawDisabled
+            .filter((v): v is string => typeof v === "string")
+            .map((v) => v.trim().toLowerCase())
+            .filter(Boolean),
+        ),
+      ]
+    : [];
   const projects: ProjectsConfig = {
     ...(typeof rawProjects?.model === "string" &&
       rawProjects.model && { model: rawProjects.model }),
     ...(typeof rawProjects?.effort === "string" &&
       rawProjects.effort && { effort: rawProjects.effort }),
+    ...(disabled_backends.length > 0 && { disabled_backends }),
   };
 
   let browser: BrowserConfig | null = null;

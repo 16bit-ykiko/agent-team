@@ -310,12 +310,12 @@ describe("panel tool arguments", () => {
 });
 
 describe("ProjectManager", () => {
-  it("creates a lead on Opus with the lead's tools", () => {
+  it("creates a lead on agy/gemini-4-neon with the lead's tools", () => {
     const { create, session } = setup();
     const { lead, project } = create("clice");
     expect(lead.projectLink).toEqual({ projectId: project.id, role: "lead" });
     expect(lead.name).toBe("clice · lead");
-    expect([...lead.agents.values()][0].info.model).toBe("claude-opus-5-5");
+    expect([...lead.agents.values()][0].info.model).toBe("agy/gemini-4-neon");
     const tools = session(lead).panelTools!.tools.map((t) => t.name);
     expect(tools).toEqual(
       expect.arrayContaining(["start_session", "archive_session", "message_project"]),
@@ -404,7 +404,9 @@ describe("ProjectManager", () => {
       panelTools: { tools: Array<{ name: string; description: string }> };
     };
     const tool = start.panelTools.tools.find((t) => t.name === "start_session")!;
-    expect(tool.description).toContain("Models: cursor/gemini-4-argon, claude-opus-5-5");
+    expect(tool.description).toContain(
+      "Models: cursor/gemini-4-argon, agy/gemini-4-carbon, agy/gemini-4-neon",
+    );
     await call(lead, "start_session", { title: "w", cwd: "wt", task: "t" });
     const worker = [...workspaces.values()].find((w) => w.projectLink?.role === "worker")!;
     expect([...worker.agents.values()][0].info.model).toBe("cursor/gemini-4-argon");
@@ -415,11 +417,44 @@ describe("ProjectManager", () => {
     const other = path.join(root, "..", "other");
     fs.mkdirSync(other, { recursive: true });
     const next = workspaces.get(manager.create("other", other).leadWorkspaceId!)!;
-    expect([...next.agents.values()][0].info.model).toBe("claude-opus-5-5");
+    expect([...next.agents.values()][0].info.model).toBe("agy/gemini-4-neon");
     host.projectDefaults = () => ({ model: "cursor/gemini-4-argon", effort: "max" });
     await call(lead, "start_session", { title: "w2", cwd: "wt", task: "t" });
     const second = [...workspaces.values()].filter((w) => w.projectLink?.role === "worker")[1];
     expect(session(second).getState().config.effort).toBeUndefined();
+  });
+
+  it("omits disabled_backends from start_session, rejects them, and falls back to an enabled model", async () => {
+    const { manager, root, workspaces, call, host } = setup();
+    fs.mkdirSync(path.join(root, "wt"), { recursive: true });
+    host.projectDefaults = () => ({
+      model: "claude-opus-5-5",
+      disabled_backends: ["claude"],
+    });
+    const project = manager.create("clice", root);
+    const lead = workspaces.get(project.leadWorkspaceId!)!;
+    // Configured model belongs to a disabled backend -> falls back to LEAD_MODEL.
+    expect([...lead.agents.values()][0].info.model).toBe("agy/gemini-4-neon");
+    const tool = manager.toolsFor(lead)!.tools.find((t) => t.name === "start_session")!;
+    expect(tool.description).toContain("Models: agy/gemini-4-neon, agy/gemini-4-carbon");
+    expect(tool.description).not.toContain("claude-opus-5-5");
+    expect(tool.description).not.toContain("deepseek-v4-pro");
+    expect(tool.description).toContain("cursor/deepseek-v41-flash-1017");
+    await expect(
+      call(lead, "start_session", {
+        title: "bad",
+        cwd: "wt",
+        task: "t",
+        model: "claude-opus-5-5",
+      }),
+    ).rejects.toThrow("Unknown model claude-opus-5-5");
+
+    // Disabling agy too falls back to the next enabled backend (codex).
+    host.projectDefaults = () => ({ disabled_backends: ["claude", "agy"] });
+    const other = path.join(root, "..", "codex-only");
+    fs.mkdirSync(other, { recursive: true });
+    const next = workspaces.get(manager.create("codex-only", other).leadWorkspaceId!)!;
+    expect([...next.agents.values()][0].info.model).toBe("gpt-6.3-astra");
   });
 
   it("takes a Cursor or Codex model for the lead and its workers, not an unknown one", async () => {
@@ -1088,33 +1123,33 @@ describe("project messages that must not be lost or looped", () => {
 });
 
 describe("project edge cases", () => {
-  it("default workers to a Claude model even when the lead workspace has a Codex agent first", async () => {
+  it("default workers to agy/gemini-4-neon even when the lead workspace has a Codex agent first", async () => {
     const { create, workers, manager } = setup();
     const { lead } = create("a");
-    const claudeLead = [...lead.agents.keys()][0];
-    lead.addAgent("Cx", "gpt-6-astra", "c", "c", { backend: "codex" });
-    lead.removeAgent(claudeLead);
+    const firstLead = [...lead.agents.keys()][0];
+    lead.addAgent("Cx", "gpt-6.3-astra", "c", "c", { backend: "codex" });
+    lead.removeAgent(firstLead);
     const start = manager.toolsFor(lead)!.tools.find((t) => t.name === "start_session")!;
     expect(await start.handler({ title: "w", cwd: "wt", task: "t" })).toContain(
-      "on claude-opus-5-5",
+      "on agy/gemini-4-neon",
     );
-    expect([...workers()[0].agents.values()][0].info.model).toBe("claude-opus-5-5");
+    expect([...workers()[0].agents.values()][0].info.model).toBe("agy/gemini-4-neon");
   });
 
-  it("default workers to Opus 5.5 whatever model the lead was switched to", async () => {
+  it("default workers to agy/gemini-4-neon whatever model the lead was switched to", async () => {
     const { create, workers, manager } = setup();
     const { lead } = create("a");
     const [agent] = lead.agents.values();
-    agent.info.model = "claude-fable-5-2";
+    agent.info.model = "gpt-6.3-astra";
     const start = manager.toolsFor(lead)!.tools.find((t) => t.name === "start_session")!;
-    expect((start.shape.model as z.ZodString).description).toContain("Default claude-opus-5-5");
+    expect((start.shape.model as z.ZodString).description).toContain("Default agy/gemini-4-neon");
     expect(await start.handler({ title: "w", cwd: "wt", task: "t" })).toContain(
-      "on claude-opus-5-5",
+      "on agy/gemini-4-neon",
     );
-    await start.handler({ title: "f", cwd: "wt", task: "t", model: "claude-fable-5-2" });
+    await start.handler({ title: "f", cwd: "wt", task: "t", model: "gpt-6.3-astra" });
     expect(workers().map((w) => [...w.agents.values()][0].info.model)).toEqual([
-      "claude-opus-5-5",
-      "claude-fable-5-2",
+      "agy/gemini-4-neon",
+      "gpt-6.3-astra",
     ]);
   });
 

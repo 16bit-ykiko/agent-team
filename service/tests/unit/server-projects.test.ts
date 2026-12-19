@@ -619,8 +619,9 @@ describe("server restart with projects", () => {
     fs.rmSync(base, { recursive: true, force: true });
   });
 
-  it("runs a new lead and the workers it starts on Opus 5.5 at xhigh unless asked otherwise", async () => {
+  it("runs a new lead and the workers it starts on the configured project model and effort", async () => {
     const { base, web } = seed();
+    fs.writeFileSync(path.join(base, "config.toml"), '[projects]\nmodel = "claude-opus-5-5"\n');
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
     const { frames, send, stop } = await start(base, web);
     try {
