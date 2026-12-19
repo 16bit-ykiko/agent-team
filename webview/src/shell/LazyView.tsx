@@ -12,10 +12,15 @@ function BoardFallback({ children, onClose }: { children: ReactNode; onClose: ()
   useLayoutEffect(() => {
     const opener = document.activeElement;
     close.current?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !e.isComposing && !e.defaultPrevented) onClose();
+    };
+    document.addEventListener("keydown", onKey);
     return () => {
+      document.removeEventListener("keydown", onKey);
       if (opener instanceof HTMLElement) opener.focus();
     };
-  }, []);
+  }, [onClose]);
   return (
     <div className="board-overlay" onClick={onClose}>
       <div
@@ -24,9 +29,6 @@ function BoardFallback({ children, onClose }: { children: ReactNode; onClose: ()
         aria-modal="true"
         aria-label="Objectives"
         onClick={(e) => e.stopPropagation()}
-        onKeyDown={(e) => {
-          if (e.key === "Escape") onClose();
-        }}
       >
         <header className="bp-head">
           {children}

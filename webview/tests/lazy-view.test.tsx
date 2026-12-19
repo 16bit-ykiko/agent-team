@@ -54,6 +54,10 @@ it("loads views on demand and keeps the chat usable when either chunk fails", as
   rail("Objectives of repo");
   expect(screen.getByRole("status").textContent).toContain("Loading objectives");
   expect(screen.getByRole("button", { name: "Close" })).toBe(document.activeElement);
+  screen.getByRole("button", { name: "Close" }).blur();
+  fireEvent.keyDown(document.body, { key: "Escape" });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  rail("Objectives of repo");
   await act(() => vi.dynamicImportSettled());
   expect(loads.board).toHaveBeenCalledOnce();
   expect(screen.getByRole("alert").textContent).toContain("Reload page");
