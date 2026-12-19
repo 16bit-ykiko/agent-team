@@ -109,6 +109,21 @@ export class WorkerScheduler {
     return at - now;
   }
 
+  // Schedules surviving user-queued messages after a delayed history recovery
+  // clears obsolete lead retries and queued tasks.
+  scheduleQueued(w: Workspace): void {
+    if (w.isArchived) return;
+    for (const [agentId, entry] of w.agents) {
+      if (entry.retryPending) continue;
+      if (!w.messages.some((m) => m.status === "queued" && m.queuedFor === agentId)) continue;
+      this.later(this.takeStartSlot(1000), () => {
+        if (this.host.workspace(w.id) === w && !w.isArchived) {
+          w.dequeueNext(agentId);
+        }
+      });
+    }
+  }
+
   private settleAfter(w: Workspace, ms: number): void {
     const pending = this.settling.get(w.id);
     if (pending) {

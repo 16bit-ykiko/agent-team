@@ -166,8 +166,22 @@ export function saveIndex(baseDir: string, workspaceIds: string[]): void {
   writeJson(file, { workspaceIds: [...ids] });
 }
 
+function validTaskNote(note: unknown): boolean {
+  if (!note || typeof note !== "object" || Array.isArray(note)) return false;
+  const n = note as { id?: unknown; command?: unknown; end?: unknown };
+  return (
+    typeof n.id === "string" &&
+    typeof n.command === "string" &&
+    !!n.end &&
+    typeof n.end === "object" &&
+    !Array.isArray(n.end)
+  );
+}
+
 function validAgent(agent: AgentState): boolean {
   const config = agent?.session?.config;
+  const notes = agent?.session?.pendingTaskNotes;
+  const media = agent?.session?.mediaContext;
   return (
     typeof agent?.id === "string" &&
     typeof agent.model === "string" &&
@@ -177,6 +191,13 @@ function validAgent(agent: AgentState): boolean {
     !Array.isArray(config) &&
     typeof config.cwd === "string" &&
     (config.model === undefined || typeof config.model === "string") &&
+    (notes === undefined || (Array.isArray(notes) && notes.every(validTaskNote))) &&
+    (media === undefined ||
+      (!!media &&
+        typeof media === "object" &&
+        !Array.isArray(media) &&
+        typeof media.bytes === "number" &&
+        typeof media.files === "number")) &&
     (agent.delivered === undefined || Array.isArray(agent.delivered?.replies))
   );
 }

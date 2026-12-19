@@ -158,6 +158,15 @@ describe("loading", () => {
     { model: "m", session: { config: [] } },
     { model: "m", session: { config: { cwd: 5 } } },
     { model: "m", session: { config: { cwd: "/tmp", model: {} } } },
+    { model: "m", session: { config: { cwd: "/tmp" }, pendingTaskNotes: [null] } },
+    {
+      model: "m",
+      session: {
+        config: { cwd: "/tmp" },
+        pendingTaskNotes: [{ id: "t1", command: "ls", end: null }],
+      },
+    },
+    { model: "m", session: { config: { cwd: "/tmp" }, mediaContext: { bytes: "1", files: 1 } } },
   ])("retains a workspace with an invalid agent %j for repair", (agent) => {
     const base = tmpBase();
     const file = path.join(base, ".agent-team/cache/workspaces/ws-1.json");

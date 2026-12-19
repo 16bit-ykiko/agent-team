@@ -222,13 +222,16 @@ export class ProjectManager {
   }
 
   private reconcileRestored(w: Workspace, deleted: boolean): void {
-    if (!w.messagesLoaded && !w.isArchived) {
-      // The retry timer can be the first caller to read a repaired history.
+    if (!w.messagesLoaded) {
+      // The retry timer or a later unarchive can be the first caller to read
+      // a repaired or lazily loaded history.
       onHistoryRecovery(this.baseDir, w.id, (messages) => {
         for (const message of messages) delete message.steering;
         w.setMessages(messages);
         this.reconcileRestored(w, deleted);
+        messages.splice(0, messages.length, ...w.messages);
         if (deleted) this.host.workspaceChanged(w);
+        if (!w.isArchived) this.scheduler.scheduleQueued(w);
       });
       return;
     }
@@ -315,26 +318,33 @@ export class ProjectManager {
     if (leads.length !== 1 || leads[0].id !== project.leadWorkspaceId) {
       throw new Error(`Cannot determine the lead of project ${id}`);
     }
-    for (const w of members) {
-      if (w.projectLink?.role === "worker") this.requireWorkerHistory(w);
+    const lead = leads[0];
+    const workers = members.filter((w) => w.projectLink?.role === "worker");
+    for (const w of workers) {
+      this.requireWorkerHistory(w);
     }
-    for (const w of members) {
-      if (w.projectLink?.role === "lead") {
-        this.host.removeWorkspace(w.id);
-        continue;
-      }
+    for (const w of workers) {
+      const prevLink = w.projectLink;
       w.projectLink = undefined;
       for (const a of w.agents.values()) a.session.setPanelTools?.(null);
-      this.reports.dropLeadWork(w);
-      this.host.saveWorkspaceNow(w);
+      try {
+        this.reports.dropLeadWork(w);
+        this.host.saveWorkspaceNow(w);
+      } catch (e) {
+        w.projectLink = prevLink;
+        const tools = this.toolsFor(w);
+        for (const a of w.agents.values()) a.session.setPanelTools?.(tools);
+        throw e;
+      }
       this.host.workspaceChanged(w);
     }
+    this.host.removeWorkspace(lead.id);
     this.removeProject(id);
     this.host.broadcast({ type: "project_deleted", projectId: id });
   }
 
   private requireWorkerHistory(w: Workspace): void {
-    if (!w.isArchived && !w.messagesLoaded && !this.host.loadWorkspace(w)) {
+    if (!w.messagesLoaded && !this.host.loadWorkspace(w)) {
       throw new Error(`"${w.name}" cannot be loaded`);
     }
   }

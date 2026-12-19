@@ -503,6 +503,150 @@ describe("server restart with projects", () => {
     }
   });
 
+  it("keeps the lead intact when a worker save fails during project deletion so retry succeeds", async () => {
+    const { base, web } = seed();
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { server, frames, send, stop } = await start(base, web);
+    try {
+      const projects = (server as unknown as { projects: ProjectManager }).projects;
+      const projId = projects.list()[0].id;
+      const host = (
+        projects as unknown as { host: { saveWorkspaceNow: (w: { id: string }) => void } }
+      ).host;
+      const realSave = host.saveWorkspaceNow.bind(host);
+      let failedOnce = false;
+      const spy = vi.spyOn(host, "saveWorkspaceNow").mockImplementation((w) => {
+        if (!failedOnce && w.id === "ws-live") {
+          failedOnce = true;
+          throw new Error("simulated worker save failure");
+        }
+        realSave(w);
+      });
+      try {
+        send({ type: "delete_project", projectId: projId });
+        await until(
+          () =>
+            frames.some(
+              (f) => f.type === "error" && String(f.message).includes("simulated worker save"),
+            ),
+          "deletion error",
+        );
+      } finally {
+        spy.mockRestore();
+      }
+      // Lead must still be alive so a subsequent delete_project succeeds cleanly.
+      expect(projects.list().map((p) => p.id)).toEqual([projId]);
+      expect(
+        (server as unknown as { workspaces: Map<string, unknown> }).workspaces.has("ws-lead"),
+      ).toBe(true);
+      send({ type: "delete_project", projectId: projId });
+      await until(
+        () => frames.some((f) => f.type === "project_deleted" && f.projectId === projId),
+        "retry project deletion",
+      );
+      expect(projects.list()).toEqual([]);
+    } finally {
+      stop();
+      log.mockRestore();
+      fs.rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  it("reconciles archived orphan workers on restore and schedules surviving user work after delayed recovery", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const { base, web } = seed({ livePaused: -1 });
+    const lead = { workspaceId: "ws-lead", name: "lead", role: "lead" as const };
+
+    // 1) Archived worker belonging to a deleted project with stale queued lead instruction.
+    const archivedState = readState(base, "ws-w");
+    archivedState.projectLink = { projectId: "proj-deleted", role: "worker" };
+    archivedState.messages = [
+      {
+        id: "arch-lead",
+        kind: "user",
+        agentId: null,
+        content: "RUN OLD ARCHIVED TASK",
+        timestamp: Date.now(),
+        status: "queued",
+        queuedFor: archivedState.agents[0].id,
+        queuedPrompt: "RUN OLD ARCHIVED TASK",
+        from: lead,
+      },
+    ];
+    saveWorkspace(base, archivedState);
+
+    // 2) Live orphan worker whose SQLite history starts unreadable, then recovers via
+    // load_messages while holding a far-future obsolete lead retry AND a surviving user prompt.
+    const liveState = readState(base, "ws-orphan");
+    liveState.agents[0].pausedUntil = Date.now() + 3_600_000;
+    liveState.agents[0].lastPrompt = "OLD LEAD RETRY";
+    liveState.agents[0].delivered = { id: "sent-lead", replies: [] };
+    liveState.messages = [
+      { ...HISTORY[0], id: "sent-lead", from: lead },
+      {
+        id: "user-kept",
+        kind: "user",
+        agentId: null,
+        content: "SURVIVING USER PROMPT",
+        timestamp: Date.now(),
+        status: "queued",
+        queuedFor: liveState.agents[0].id,
+        queuedPrompt: "SURVIVING USER PROMPT",
+      },
+    ];
+    saveWorkspace(base, liveState);
+
+    // Corrupt ws-orphan's first row so startup load fails and arms delayed recovery.
+    const db = historyOf(base);
+    const goodRow = JSON.stringify(liveState.messages[0]);
+    const sqlite = (
+      db as unknown as { db: { prepare: (sql: string) => { run: (...a: unknown[]) => void } } }
+    ).db;
+    sqlite
+      .prepare("update messages set body = ? where session = ? and id = ?")
+      .run("{", "ws-orphan", "sent-lead");
+    closeHistory(base);
+
+    const errLog = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { frames, send, stop } = await start(base, web);
+    try {
+      // Repair ws-orphan's history row and open it from the UI before the 1h retry timer.
+      const db2 = historyOf(base);
+      const sqlite2 = (
+        db2 as unknown as { db: { prepare: (sql: string) => { run: (...a: unknown[]) => void } } }
+      ).db;
+      sqlite2
+        .prepare("update messages set body = ? where session = ? and id = ?")
+        .run(goodRow, "ws-orphan", "sent-lead");
+
+      send({ type: "load_messages", workspaceId: "ws-orphan" });
+      await until(
+        () => frames.some((f) => f.type === "workspace_messages" && f.workspaceId === "ws-orphan"),
+        "ws-orphan history recovered",
+      );
+      await vi.advanceTimersByTimeAsync(20_000);
+      await until(
+        () => launches.flatMap((l) => l.prompts).includes("SURVIVING USER PROMPT"),
+        "surviving user prompt scheduled after delayed recovery",
+      );
+      expect(launches.flatMap((l) => l.prompts)).not.toContain("OLD LEAD RETRY");
+
+      // Unarchive the archived orphan worker and send a fresh user message:
+      // obsolete lead task must be stripped on load and never executed.
+      send({ type: "unarchive_workspace", workspaceId: "ws-w" });
+      send({ type: "send_message", workspaceId: "ws-w", content: "FRESH USER" });
+      await until(
+        () => launches.flatMap((l) => l.prompts).includes("FRESH USER"),
+        "fresh user turn on restored archived worker",
+      );
+      expect(launches.flatMap((l) => l.prompts)).not.toContain("RUN OLD ARCHIVED TASK");
+    } finally {
+      stop();
+      errLog.mockRestore();
+      fs.rmSync(base, { recursive: true, force: true });
+    }
+  });
+
   it("re-attaches the panel tools and delivers to an archived worker without losing its history", async () => {
     const { base, root, web } = seed();
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
