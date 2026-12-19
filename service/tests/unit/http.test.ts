@@ -253,7 +253,9 @@ describe("uploads and snapshots", () => {
     try {
       const res = await request(url, { method: "POST", headers: { Cookie: cookie }, body: "x" });
       expect(res.status).toBe(500);
-      expect(JSON.parse(res.body.toString())).toMatchObject({ error: expect.any(String) });
+      expect((JSON.parse(res.body.toString()) as { error: unknown }).error).toEqual(
+        expect.any(String),
+      );
       expect((await request("/", { headers: { Cookie: cookie } })).status).toBe(200);
     } finally {
       fs.unlinkSync(dir);
@@ -299,7 +301,9 @@ describe("uploads and snapshots", () => {
       body: "content",
     });
     expect(res.status).toBe(500);
-    expect(JSON.parse(res.body.toString())).toMatchObject({ error: expect.any(String) });
+    expect((JSON.parse(res.body.toString()) as { error: unknown }).error).toEqual(
+      expect.any(String),
+    );
     expect(fs.readdirSync(uploads)).toEqual(before);
   });
 
