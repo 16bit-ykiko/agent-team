@@ -154,10 +154,23 @@ export function MediaLightbox({ item, onClose }: { item: LightboxItem; onClose: 
     });
   }, []);
 
+  const dialogRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    dialogRef.current?.focus({ preventScroll: true });
+    return () => {
+      if (previous?.isConnected) previous.focus({ preventScroll: true });
+    };
+  }, []);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.isComposing) return;
       if (e.key === "Escape") {
         e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
         onClose();
       } else if (e.key === "+" || e.key === "=") {
         e.preventDefault();
@@ -170,8 +183,8 @@ export function MediaLightbox({ item, onClose }: { item: LightboxItem; onClose: 
         resetView();
       }
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
   }, [onClose, zoomBy, resetView]);
 
   const onWheel = (e: WheelEvent<HTMLDivElement>) => {
@@ -295,6 +308,8 @@ export function MediaLightbox({ item, onClose }: { item: LightboxItem; onClose: 
 
   return createPortal(
     <div
+      ref={dialogRef}
+      tabIndex={-1}
       className="media-lightbox"
       role="dialog"
       aria-modal="true"

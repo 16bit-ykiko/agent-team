@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, fireEvent, waitFor } from "@testing-library/react";
 import { FilesPanel, type FileView } from "../src/panels/FilesPanel";
+import { SidePanel } from "../src/panels/SidePanel";
 import { FilePreview } from "../src/project/NotesView";
 import { MdBlock, StreamingMdBlock, hasUnclosedFence } from "../src/chat/markdown";
 import { MessageItem } from "../src/chat/messages";
@@ -172,6 +173,45 @@ describe("FilesPanel video, audio, image preview & lightbox", () => {
     expect(container.querySelector("img")!.getAttribute("src")).toBe(
       "api/file/raw?ws=w1&path=%2Fw%2Fbig.png",
     );
+  });
+
+  it("closes only the lightbox on Escape when open over a SidePanel and restores focus", async () => {
+    views["big.png"] = { kind: "image", path: "/w/big.png", size: 4 * 1024 * 1024 };
+    const closePanel = vi.fn();
+    const { container } = render(
+      <SidePanel
+        title="Files"
+        pinned={false}
+        maximized={false}
+        inset={0}
+        width={500}
+        onPin={() => {}}
+        onMaximize={() => {}}
+        onClose={closePanel}
+        onWidth={() => {}}
+      >
+        <FilesPanel wsId="w1" target={{ path: "big.png" }} roots={[]} />
+      </SidePanel>,
+    );
+    await waitFor(() => expect(container.querySelector(".media-image-trigger")).not.toBeNull());
+    const trigger = container.querySelector<HTMLButtonElement>(".media-image-trigger")!;
+    trigger.focus();
+    expect(document.activeElement).toBe(trigger);
+
+    fireEvent.click(trigger);
+    const dialog = document.body.querySelector<HTMLElement>(".media-lightbox")!;
+    expect(dialog).not.toBeNull();
+    expect(document.activeElement).toBe(dialog);
+
+    // Pressing Escape on the SidePanel or lightbox must close only the lightbox.
+    fireEvent.keyDown(container.querySelector(".side-panel")!, { key: "Escape" });
+    expect(document.body.querySelector(".media-lightbox")).toBeNull();
+    expect(closePanel).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(trigger);
+
+    // A second Escape now closes the underlying SidePanel.
+    fireEvent.keyDown(trigger, { key: "Escape" });
+    expect(closePanel).toHaveBeenCalledTimes(1);
   });
 
   it("resolves relative markdown images and videos in FilesPanel markdown preview", async () => {

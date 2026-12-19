@@ -6157,6 +6157,9 @@ button.action-target:hover {
   background: rgba(16, 18, 22, 0.94);
   backdrop-filter: blur(6px);
 }
+.media-lightbox:focus {
+  outline: none;
+}
 .media-lightbox-bar {
   flex-shrink: 0;
   display: flex;
