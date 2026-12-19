@@ -278,18 +278,18 @@ it.each([true, false])(
     click(".pick-btn-attach");
     await act(async () => {
       socket.receive({ type: "pong" });
+      await Promise.resolve();
     });
     expect(socket.frames().find((f) => f.type === "send_message")?.content).toContain("text 20");
     expect(document.querySelectorAll(".attached-pick-chip")).toHaveLength(reselect ? 2 : 1);
     expect(document.querySelector(".attached-picks-list")?.textContent).toContain("text 21");
   },
 );
-it.each(["workspace", "focus"])(
+it.each(["workspace", "focus", "refocus"])(
   "discards a delayed Mac paste after a %s change",
   async (change) => {
     const readText = vi.fn(() => Promise.resolve("private"));
     vi.stubGlobal("navigator", { platform: "MacIntel", clipboard: { readText } });
-    const original = document.execCommand;
     document.execCommand = vi.fn(() => false);
     try {
       const target = input();
@@ -301,13 +301,14 @@ it.each(["workspace", "focus"])(
         expect(input()).toBe(target);
         target.focus();
       } else document.querySelector<HTMLInputElement>(".search-bar input")!.focus();
+      if (change === "refocus") target.focus();
       await act(async () => {
         await Promise.resolve();
       });
       expect((document.activeElement as HTMLInputElement).value).toBe("");
       expect(target.value).toBe("");
     } finally {
-      document.execCommand = original;
+      Reflect.deleteProperty(document, "execCommand");
     }
   },
 );

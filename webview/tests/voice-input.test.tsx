@@ -397,6 +397,29 @@ describe("keyboard-less mobile voice input", () => {
     );
     expect(document.querySelector(".panel-title")?.textContent).toContain("second");
   }
+  it("cancels pending transcription when its own workspace is deleted", async () => {
+    const sock = bootApp(true);
+    let resolve!: (response: Response) => void;
+    const request = new Promise<Response>((done) => {
+      resolve = done;
+    });
+    fetchMock.mockReturnValue(request);
+    await act(async () => {
+      fireEvent.click(document.querySelector(".btn-voice")!);
+      await Promise.resolve();
+    });
+    fireEvent.click(document.querySelector(".voice-btn-done")!);
+    const { signal } = fetchMock.mock.calls[0][1] as RequestInit;
+    switchWorkspace(sock);
+    sock.receive({ type: "workspace_deleted", workspaceId: "w1" });
+    expect(signal?.aborted).toBe(true);
+    expect(document.querySelector(".input-row.voice-hidden")).toBeNull();
+    await act(async () => {
+      resolve(Response.error());
+      await request;
+    });
+    expect(document.querySelector(".voice-error-retry")).toBeNull();
+  });
   it("keeps a pending transcription when the other workspace is deleted", async () => {
     const sock = bootApp(true);
     let complete!: () => void;
@@ -416,6 +439,7 @@ describe("keyboard-less mobile voice input", () => {
     sock.receive({ type: "workspace_deleted", workspaceId: "w2" });
     await act(async () => {
       complete();
+      await Promise.resolve();
     });
     expect(document.querySelector("textarea")!.value).toBe("start late");
   });

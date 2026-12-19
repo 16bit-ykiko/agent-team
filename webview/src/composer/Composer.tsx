@@ -57,6 +57,7 @@ export function Composer(props: ComposerProps) {
     if (mode === "send" && wsId === activeWs?.id) void send();
   };
   const voice = useVoiceRecorder({
+    workspaces: props.server.workspaces,
     workspaceId: activeWs?.id ?? null,
     disabled: !activeWs?.agents.length || draft.uploading,
     onBeforeStart: dismissKeyboard,

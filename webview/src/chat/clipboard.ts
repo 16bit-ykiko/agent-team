@@ -172,11 +172,16 @@ export function installMacCtrlClipboard(
       // shortcut when an API fallback is actually available.
       if (!navigator.clipboard?.readText) return;
       e.preventDefault();
+      let blurred = false;
+      const invalidate = () => {
+        blurred = true;
+      };
+      target?.addEventListener("blur", invalidate, { once: true });
       void pasteFromClipboard(
         target,
         addImages,
-        () => installed && (!target || document.activeElement === target),
-      );
+        () => installed && !blurred && (!target || document.activeElement === target),
+      ).finally(() => target?.removeEventListener("blur", invalidate));
     }
   };
 

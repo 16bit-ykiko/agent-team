@@ -108,6 +108,7 @@ interface FailedClip {
 }
 
 interface UseVoiceRecorderOptions {
+  workspaces: readonly { id: string }[];
   workspaceId: string | null;
   disabled?: boolean;
   onBeforeStart?: () => void;
@@ -143,6 +144,7 @@ function getAudioContextCtor(): AudioContextConstructor | null {
 }
 
 export function useVoiceRecorder({
+  workspaces,
   workspaceId,
   disabled = false,
   onBeforeStart,
@@ -164,7 +166,7 @@ export function useVoiceRecorder({
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const meterTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
-  const abortRef = useRef<AbortController | null>(null);
+  const pending = useRef<{ controller: AbortController; workspaceId: string | null } | null>(null);
 
   const onTranscriptRef = useRef(onTranscript);
   onTranscriptRef.current = onTranscript;
@@ -218,7 +220,7 @@ export function useVoiceRecorder({
     setFailedClip(null);
 
     const controller = new AbortController();
-    abortRef.current = controller;
+    pending.current = { controller, workspaceId: clip.workspaceId };
     try {
       const qs = clip.workspaceId ? `?ws=${encodeURIComponent(clip.workspaceId)}` : "";
       const res = await fetch(`api/transcribe${qs}`, {
@@ -268,7 +270,7 @@ export function useVoiceRecorder({
       );
       setPhase("idle");
     } finally {
-      if (abortRef.current === controller) abortRef.current = null;
+      if (pending.current?.controller === controller) pending.current = null;
     }
   }, []);
 
@@ -276,8 +278,8 @@ export function useVoiceRecorder({
     runIdRef.current += 1;
     acquiringRef.current = false;
     finishRef.current = null;
-    abortRef.current?.abort();
-    abortRef.current = null;
+    pending.current?.controller.abort();
+    pending.current = null;
 
     const recorder = recorderRef.current;
     recorderRef.current = null;
@@ -423,6 +425,14 @@ export function useVoiceRecorder({
     setError(null);
     setFailedClip(null);
   }, []);
+
+  useLayoutEffect(() => {
+    const owner = pending.current?.workspaceId ?? failedClip?.workspaceId;
+    if (owner && !workspaces.some((w) => w.id === owner)) {
+      cancel();
+      dismissError();
+    }
+  }, [workspaces, failedClip, cancel, dismissError]);
 
   // Release the microphone immediately when the user switches workspace,
   // locks the phone, switches apps, or unmounts the app.
