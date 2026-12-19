@@ -1,8 +1,10 @@
+import { MessageBoundary } from "../src/chat/messages";
+import { uploadImage } from "../src/composer/imageUpload";
 import { beforeEach, afterEach, it, expect, vi } from "vitest";
 import { StrictMode } from "react";
 import { act, fireEvent, render } from "@testing-library/react";
 import { App } from "../src/App";
-import { FakeSocket, openWorkspaces } from "./fakeSocket";
+import { FakeSocket, message, openWorkspaces } from "./fakeSocket";
 
 const input = () => document.querySelector("textarea")!;
 const click = (selector: string) => fireEvent.click(document.querySelector(selector)!);
@@ -28,6 +30,7 @@ const revoke = vi.fn();
 let socket: FakeSocket;
 beforeEach(() => {
   vi.useFakeTimers();
+  vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
   vi.stubGlobal("WebSocket", FakeSocket);
   FakeSocket.instances = [];
   Element.prototype.scrollIntoView = vi.fn();
@@ -245,4 +248,89 @@ it("updates the completion token when the user moves the caret", () => {
   fireEvent.select(input());
   key("Tab");
   expect(input().value).toBe("ask @Bob now @Al");
+});
+it("does not render settled message boundaries while typing", () => {
+  const renders = vi.spyOn(MessageBoundary.prototype, "render");
+  socket.receive({
+    type: "workspace_messages",
+    workspaceId: "alpha",
+    messages: Array.from({ length: 100 }, (_, i) => message(i)),
+    hasMore: false,
+  });
+  expect(renders.mock.calls.length).toBeGreaterThanOrEqual(100);
+  renders.mockClear();
+  for (let i = 1; i <= 10; i++) edit("a".repeat(i));
+  expect(input().value).toBe("a".repeat(10));
+  expect(renders.mock.calls.length).toBe(0);
+});
+it.each([true, false])(
+  "clears direct picks attached before pong unless newly reselected (%s)",
+  async (reselect) => {
+    click(".btn-pick-toggle");
+    click("#msg-m20 .pick-msg-toggle");
+    fireEvent(window, new Event("online"));
+    click(".pick-btn-send");
+    if (reselect) {
+      click("#msg-m20 .pick-msg-toggle");
+      click("#msg-m20 .pick-msg-toggle");
+    }
+    click("#msg-m21 .pick-msg-toggle");
+    click(".pick-btn-attach");
+    await act(async () => {
+      socket.receive({ type: "pong" });
+    });
+    expect(socket.frames().find((f) => f.type === "send_message")?.content).toContain("text 20");
+    expect(document.querySelectorAll(".attached-pick-chip")).toHaveLength(reselect ? 2 : 1);
+    expect(document.querySelector(".attached-picks-list")?.textContent).toContain("text 21");
+  },
+);
+it.each(["workspace", "focus"])(
+  "discards a delayed Mac paste after a %s change",
+  async (change) => {
+    const readText = vi.fn(() => Promise.resolve("private"));
+    vi.stubGlobal("navigator", { platform: "MacIntel", clipboard: { readText } });
+    const original = document.execCommand;
+    document.execCommand = vi.fn(() => false);
+    try {
+      const target = input();
+      target.focus();
+      fireEvent.keyDown(target, { key: "v", ctrlKey: true });
+      expect(readText).toHaveBeenCalledOnce();
+      if (change === "workspace") {
+        select("beta");
+        expect(input()).toBe(target);
+        target.focus();
+      } else document.querySelector<HTMLInputElement>(".search-bar input")!.focus();
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect((document.activeElement as HTMLInputElement).value).toBe("");
+      expect(target.value).toBe("");
+    } finally {
+      document.execCommand = original;
+    }
+  },
+);
+it("uses a clean PNG suffix after compression fails", async () => {
+  vi.stubGlobal(
+    "Image",
+    class {
+      onerror?: () => void;
+      set src(_value: string) {
+        this.onerror?.();
+      }
+    },
+  );
+  const fetch = vi.fn((_url: string, _options: RequestInit) =>
+    Promise.resolve({ ok: true, json: () => Promise.resolve({ url: "uploads/a.png" }) }),
+  );
+  vi.stubGlobal("fetch", fetch);
+  const name = "scan.png copy";
+  expect(await uploadImage(new File(["image"], name, { type: "image/png" }))).toEqual({
+    name,
+    url: "uploads/a.png",
+  });
+  expect(new Headers(fetch.mock.calls[0][1].headers).get("X-Filename")).toMatch(
+    /^[a-zA-Z0-9_-]+\.png$/,
+  );
 });

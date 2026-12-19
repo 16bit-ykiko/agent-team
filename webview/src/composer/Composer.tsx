@@ -9,38 +9,82 @@ import { originLabel } from "../chat/messages";
 import { SelectionBar, AttachedPicksBar } from "../chat/SelectionBar";
 import { isTextInput } from "../viewport/viewportHeal";
 import { PHONE } from "../viewport/useAppViewport";
-import type { ComposerState } from "./useComposer";
+import { useDraft, type ComposerState, type WorkspaceDraft } from "./useComposer";
 import type { MessagePicks } from "./useMessagePicks";
 import { useSuggestions } from "./useSuggestions";
+import { VoiceBar, VoiceErrorBanner } from "../workspace/VoiceRecorder";
 import {
-  VoiceBar,
-  VoiceErrorBanner,
+  type VoiceRecorderController,
   appendTranscriptToDraft,
   useVoiceRecorder,
   type VoiceFinishMode,
-} from "../workspace/VoiceRecorder";
+} from "../workspace/useVoiceRecorder";
 import { backendOfModel } from "../workspace/ModelPicker";
 
-export function Composer({
-  activeWs,
-  server,
-  composer,
-  picks,
-  textareaRef,
-  setNotice,
-}: {
-  activeWs: Workspace;
+interface ComposerProps {
+  activeWs: Workspace | undefined;
   server: Server;
   composer: ComposerState;
   picks: MessagePicks;
   textareaRef: React.RefObject<HTMLTextAreaElement | null>;
   setNotice: (message: string) => void;
-}) {
+}
+
+export function Composer(props: ComposerProps) {
+  const {
+    activeWs,
+    composer,
+    textareaRef,
+    setNotice,
+    picks: { pickMode },
+  } = props;
+  const draft = useDraft(composer, textareaRef);
+  const { setText, getText, send } = composer;
+  const dismissKeyboard = () => {
+    textareaRef.current?.blur();
+    if (document.activeElement instanceof HTMLElement && isTextInput(document.activeElement)) {
+      document.activeElement.blur();
+    }
+  };
+
+  const handleVoiceTranscript = (
+    transcript: string,
+    wsId: string | null,
+    mode: VoiceFinishMode,
+  ) => {
+    if (!wsId) return;
+    setText(appendTranscriptToDraft(getText(wsId), transcript), wsId);
+    if (mode === "send" && wsId === activeWs?.id) void send();
+  };
+  const voice = useVoiceRecorder({
+    workspaceId: activeWs?.id ?? null,
+    disabled: !activeWs?.agents.length || draft.uploading,
+    onBeforeStart: dismissKeyboard,
+    onTranscript: handleVoiceTranscript,
+    onNotice: setNotice,
+  });
+
+  const { phase: voicePhase, cancel: cancelVoice } = voice;
+  useEffect(() => {
+    if (pickMode && voicePhase !== "idle") cancelVoice();
+  }, [pickMode, voicePhase, cancelVoice]);
+
+  return activeWs ? (
+    <ComposerInput {...props} activeWs={activeWs} draft={draft} voice={voice} />
+  ) : null;
+}
+
+function ComposerInput({
+  activeWs,
+  server,
+  composer,
+  picks,
+  textareaRef,
+  draft: { text, uploading },
+  voice,
+}: ComposerProps & { activeWs: Workspace; draft: WorkspaceDraft; voice: VoiceRecorderController }) {
   const { models, commands, voiceEnabled, interrupt } = server;
   const {
-    draft: { text, uploading },
-    setText,
-    getText,
     handleQuote,
     send,
     addImages,
@@ -73,7 +117,7 @@ export function Composer({
     handleSelect,
     composingRef,
     compositionEndTsRef,
-  } = useSuggestions(activeWs, commands, composer, pickMode);
+  } = useSuggestions(activeWs, commands, composer, text, pickMode);
   const hasInput = !!text.trim();
   const hasAgents = activeWs.agents.length > 0;
   const mentionTarget = text.match(/(?:^|\s)@(\S+)/)?.[1];
@@ -89,35 +133,6 @@ export function Composer({
     addImages(Array.from(e.target.files ?? []));
     e.target.value = "";
   };
-  const dismissKeyboard = () => {
-    textareaRef.current?.blur();
-    if (document.activeElement instanceof HTMLElement && isTextInput(document.activeElement)) {
-      document.activeElement.blur();
-    }
-  };
-
-  const handleVoiceTranscript = (
-    transcript: string,
-    wsId: string | null,
-    mode: VoiceFinishMode,
-  ) => {
-    if (!wsId) return;
-    setText(appendTranscriptToDraft(getText(wsId), transcript), wsId);
-    if (mode === "send" && wsId === activeWs.id) void send();
-  };
-  const voice = useVoiceRecorder({
-    workspaceId: activeWs.id,
-    disabled: !hasAgents || uploading,
-    onBeforeStart: dismissKeyboard,
-    onTranscript: handleVoiceTranscript,
-    onNotice: setNotice,
-  });
-
-  const { phase: voicePhase, cancel: cancelVoice } = voice;
-  useEffect(() => {
-    if (pickMode && voicePhase !== "idle") cancelVoice();
-  }, [pickMode, voicePhase, cancelVoice]);
-
   useLayoutEffect(() => {
     if (voice.phase !== "idle") return;
     const el = textareaRef.current;

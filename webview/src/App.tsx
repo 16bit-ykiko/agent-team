@@ -202,14 +202,6 @@ export function App() {
                 scroll={scroll}
                 fileOpener={fileOpener}
               />
-              <Composer
-                activeWs={activeWs}
-                server={server}
-                composer={composer}
-                picks={picks}
-                textareaRef={textareaRef}
-                setNotice={setNotice}
-              />
             </>
           ) : (
             <>
@@ -226,6 +218,14 @@ export function App() {
               </div>
             </>
           )}
+          <Composer
+            activeWs={activeWs}
+            server={server}
+            composer={composer}
+            picks={picks}
+            textareaRef={textareaRef}
+            setNotice={setNotice}
+          />
         </div>
 
         {files && openPanel === "files" && (

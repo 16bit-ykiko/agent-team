@@ -5,9 +5,9 @@ import { App } from "../src/App";
 import {
   VOICE_AUDIO_BITS_PER_SECOND,
   appendTranscriptToDraft,
-  formatElapsed,
   pickAudioMimeType,
-} from "../src/workspace/VoiceRecorder";
+} from "../src/workspace/useVoiceRecorder";
+import { formatElapsed } from "../src/workspace/VoiceRecorder";
 import type { AgentInfo } from "../src/state/useServer";
 
 class FakeTrack {
@@ -397,6 +397,28 @@ describe("keyboard-less mobile voice input", () => {
     );
     expect(document.querySelector(".panel-title")?.textContent).toContain("second");
   }
+  it("keeps a pending transcription when the other workspace is deleted", async () => {
+    const sock = bootApp(true);
+    let complete!: () => void;
+    fetchMock.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          complete = () => resolve({ ok: true, json: () => Promise.resolve({ text: "late" }) });
+        }),
+    );
+    fireEvent.change(document.querySelector("textarea")!, { target: { value: "start" } });
+    await act(async () => {
+      fireEvent.click(document.querySelector(".btn-voice")!);
+      await Promise.resolve();
+    });
+    fireEvent.click(document.querySelector(".voice-btn-done")!);
+    switchWorkspace(sock);
+    sock.receive({ type: "workspace_deleted", workspaceId: "w2" });
+    await act(async () => {
+      complete();
+    });
+    expect(document.querySelector("textarea")!.value).toBe("start late");
+  });
   it("returns a late transcript to its original workspace as a draft", async () => {
     const sock = bootApp(true);
     let complete!: () => void;
