@@ -346,10 +346,11 @@ describe("the transcript's rules", () => {
   it("places the avatar inline in a full-width header above symmetric message bodies", () => {
     const phone = "@media (max-width: 768px), (max-height: 500px)";
     expect(rule(".message").body).toMatch(/flex-direction:\s*column/);
-    expect(rule(".message").body).toMatch(/padding:\s*10px 20px/);
-    expect(rule(".message", phone).body).toMatch(/padding:\s*8px 14px/);
+    expect(rule(".message").body).toMatch(/padding:\s*12px 28px/);
+    expect(rule(".message", phone).body).toMatch(/padding:\s*9px 18px/);
     expect(rule(".message-head").body).toMatch(/align-items:\s*center/);
-    expect(rule(".system-message", phone).body).toMatch(/padding:\s*4px 14px/);
+    expect(rule(".avatar-user").body).toMatch(/overflow:\s*hidden/);
+    expect(rule(".system-message", phone).body).toMatch(/padding:\s*4px 18px/);
 
     const agentWithStatus = render(
       <MessageItem
@@ -367,7 +368,7 @@ describe("the transcript's rules", () => {
       />,
     ).container;
     expect(agentWithStatus.querySelector(".message-gutter")).toBeNull();
-    expect(agentWithStatus.querySelector(".message-head.message-head-tall")).not.toBeNull();
+    expect(agentWithStatus.querySelector(".message-head")).not.toBeNull();
     expect(agentWithStatus.querySelector(".message-head .message-status")).not.toBeNull();
     expect(agentWithStatus.querySelector(".message-body .message-status")).toBeNull();
 
@@ -386,7 +387,6 @@ describe("the transcript's rules", () => {
       />,
     ).container;
     expect(leadMsg.querySelector(".message-head")).not.toBeNull();
-    expect(leadMsg.querySelector(".message-head-tall")).toBeNull();
     expect(leadMsg.querySelector(".message-head .avatar-from")).not.toBeNull();
 
     const userMsg = render(
@@ -403,7 +403,6 @@ describe("the transcript's rules", () => {
       />,
     ).container;
     expect(userMsg.querySelector(".message-head")).not.toBeNull();
-    expect(userMsg.querySelector(".message-head-tall")).toBeNull();
-    expect(userMsg.querySelector(".message-head .avatar-user")).not.toBeNull();
+    expect(userMsg.querySelector(".message-head .avatar-user-img img")).not.toBeNull();
   });
 });

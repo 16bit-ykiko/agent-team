@@ -1076,17 +1076,12 @@ export const MessageItem = memo(function MessageItem({
     ) : null;
 
   const hasStatus = !isUser && Boolean(msg.effort || msg.fast || msg.context);
-  const avatarSize = hasStatus ? 32 : 24;
 
   const avatarEl = from ? (
     <div className="avatar-user avatar-from">{ORIGIN_GLYPH[from.role]}</div>
   ) : isUser ? (
-    <div className="avatar-user">
-      <img
-        src="avatars/ykiko.jpg"
-        alt="You"
-        style={{ width: "100%", height: "100%", borderRadius: "50%", objectFit: "cover" }}
-      />
+    <div className="avatar-user avatar-user-img">
+      <img src="avatars/ykiko.jpg" alt="You" />
     </div>
   ) : agent ? (
     onOpenAgent ? (
@@ -1097,10 +1092,10 @@ export const MessageItem = memo(function MessageItem({
         aria-label={`Inspect ${agent.name}`}
         onClick={(e) => onOpenAgent(agent.id, e.currentTarget)}
       >
-        <AgentAvatar agent={agent} size={avatarSize} />
+        <AgentAvatar agent={agent} size={32} />
       </button>
     ) : (
-      <AgentAvatar agent={agent} size={avatarSize} />
+      <AgentAvatar agent={agent} size={32} />
     )
   ) : (
     <div className="avatar-user">?</div>
@@ -1114,7 +1109,7 @@ export const MessageItem = memo(function MessageItem({
           className={`message${isUser ? " message-user" : " message-agent"}${compact ? " message-compact" : ""}${highlight ? " message-highlight" : ""}${msg.status === "queued" ? " message-queued" : ""}${msg.status === "error" ? " message-error" : ""}`}
         >
           {!compact && (
-            <div className={`message-head${hasStatus ? " message-head-tall" : ""}`}>
+            <div className="message-head">
               <div className="message-avatar">{avatarEl}</div>
               <div className="message-meta">
                 <div className="message-header">

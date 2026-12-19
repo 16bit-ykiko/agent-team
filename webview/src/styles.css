@@ -1029,7 +1029,11 @@ button {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+  overflow: hidden;
   line-height: 1;
+}
+.agent-avatar img {
+  display: block;
 }
 .avatar-user {
   width: 32px;
@@ -1040,8 +1044,20 @@ button {
   display: flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
+  overflow: hidden;
   font-size: 14px;
   font-weight: 600;
+}
+.avatar-user-img {
+  background: transparent;
+}
+.avatar-user img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
 }
 
 /* ---- Messages ----------------------------------------------------------- */
@@ -1060,7 +1076,7 @@ button {
 .message {
   display: flex;
   flex-direction: column;
-  padding: 10px 20px;
+  padding: 12px 28px;
   line-height: 1.55;
 }
 .message-compact {
@@ -1083,12 +1099,9 @@ button {
 .message-head {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin-bottom: 6px;
-  min-width: 0;
-}
-.message-head-tall {
   gap: 10px;
+  margin-bottom: 7px;
+  min-width: 0;
 }
 .message-avatar {
   flex-shrink: 0;
@@ -1096,27 +1109,18 @@ button {
   align-items: center;
   justify-content: center;
 }
-.message-avatar .avatar-user {
-  width: 24px;
-  height: 24px;
-  font-size: 12px;
-}
 .message-avatar-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
+  width: 32px;
+  height: 32px;
   padding: 0;
   background: none;
   border: none;
   border-radius: 50%;
   cursor: pointer;
   transition: box-shadow 0.12s;
-}
-.message-head-tall .message-avatar-btn {
-  width: 32px;
-  height: 32px;
 }
 @media (hover: hover) {
   .message-avatar-btn:hover {
@@ -2127,7 +2131,7 @@ button.action-target:hover {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  padding: 4px 20px;
+  padding: 4px 28px;
   color: var(--text-muted);
   font-size: 12px;
   text-align: center;
@@ -3166,37 +3170,28 @@ button.action-target:hover {
     padding: 8px 0 12px;
   }
 
-  /* Messages: symmetric margins with avatar inline in the header row so body
-     text and nested lists use the full mobile width. */
+  /* Messages: symmetric margins with uniform avatar inline in the header
+     row so body text and nested lists breathe cleanly on mobile. */
   .message {
-    padding: 8px 14px;
+    padding: 9px 18px;
   }
   .message-compact {
     padding-top: 2px;
     padding-bottom: 6px;
   }
   .message-head {
-    gap: 8px;
-    margin-bottom: 5px;
-  }
-  .message-avatar .avatar-user {
-    font-size: 11px;
+    gap: 9px;
+    margin-bottom: 6px;
   }
   .message-avatar .avatar-user,
   .message-avatar-btn,
   .message-avatar .agent-avatar,
   .message-avatar .agent-avatar img {
-    width: 22px !important;
-    height: 22px !important;
-  }
-  .message-head-tall .message-avatar-btn,
-  .message-head-tall .message-avatar .agent-avatar,
-  .message-head-tall .message-avatar .agent-avatar img {
-    width: 30px !important;
-    height: 30px !important;
+    width: 28px !important;
+    height: 28px !important;
   }
   .system-message {
-    padding: 4px 14px;
+    padding: 4px 18px;
   }
   .message-content {
     font-size: 13px;
