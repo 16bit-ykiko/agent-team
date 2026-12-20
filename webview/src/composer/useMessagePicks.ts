@@ -278,21 +278,19 @@ export function useMessagePicks(
     index: TextIndex,
     anchorOffset: number,
     headOffset: number,
-    snapWords: boolean,
   ): { start: number; end: number } => {
-    if (snapWords) {
-      const aWord = wordRangeAt(index.text, anchorOffset);
-      const bWord = wordRangeAt(index.text, headOffset);
-      if (aWord && bWord) {
-        return {
-          start: Math.min(aWord.start, bWord.start),
-          end: Math.max(aWord.end, bWord.end),
-        };
-      }
-    }
-    const a = snapToGrapheme(index.text, anchorOffset);
-    const b = snapToGrapheme(index.text, headOffset);
-    return { start: Math.min(a, b), end: Math.max(a, b) };
+    const rawStart = snapToGrapheme(index.text, Math.min(anchorOffset, headOffset));
+    const rawEnd = snapToGrapheme(index.text, Math.max(anchorOffset, headOffset));
+    const aWord = wordRangeAt(index.text, anchorOffset);
+    const bWord = wordRangeAt(index.text, headOffset);
+    // Always expand outward to include touched word boundaries; never shrink inward mid-drag.
+    const start = Math.min(
+      rawStart,
+      aWord ? aWord.start : rawStart,
+      bWord ? bWord.start : rawStart,
+    );
+    const end = Math.max(rawEnd, aWord ? aWord.end : rawEnd, bWord ? bWord.end : rawEnd);
+    return { start, end };
   };
 
   const commitLiveStroke = useCallback(() => {
@@ -474,15 +472,21 @@ export function useMessagePicks(
     const updateStrokeAt = (x: number, y: number) => {
       const live = liveStrokeRef.current;
       if (!live) return;
-      const pt = resolveOffsetAtPoint(live.index, x, y);
-      if (!pt) return;
-      const movedChars = Math.abs(pt.offset - live.anchorOffset);
-      const snapWords = live.snapWords && movedChars < 24;
-      const { start, end } = computeRange(live.index, live.anchorOffset, pt.offset, snapWords);
-      live.headOffset = pt.offset;
+      const msgRect = live.msgEl.getBoundingClientRect();
+      let offset: number | null = null;
+      if (msgRect.height > 0 && y < msgRect.top) {
+        offset = 0;
+      } else if (msgRect.height > 0 && y > msgRect.bottom) {
+        offset = live.index.text.length;
+      } else {
+        offset = resolveOffsetAtPoint(live.index, x, y)?.offset ?? null;
+      }
+      if (offset == null) return;
+      const { start, end } = computeRange(live.index, live.anchorOffset, offset);
+      live.headOffset = offset;
       live.start = start;
       live.end = end;
-      const nextExcerpt = endpointExcerpt(live.index.text, pt.offset);
+      const nextExcerpt = endpointExcerpt(live.index.text, offset);
       setLiveExcerpt((prev) => (prev === nextExcerpt ? prev : nextExcerpt));
       schedulePaint();
     };

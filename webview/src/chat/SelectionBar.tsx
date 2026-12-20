@@ -178,12 +178,36 @@ export function SelectionBar({
     onSendNow();
   };
 
+  const pageRegions = picks.filter((p) => p.region?.viewportRect);
+
   return (
     <div
       className={`pick-shell${boxArmed ? " is-box-armed" : ""}`}
       role="region"
       aria-label="选择模式操作栏"
     >
+      {pageRegions.length > 0 &&
+        createPortal(
+          <div className="page-box-layer" aria-hidden="true">
+            {pageRegions.map((p) => {
+              const vr = p.region!.viewportRect!;
+              return (
+                <div
+                  key={p.key}
+                  className={`page-box-strip intent-${p.intent}${editingPick?.key === p.key ? " is-editing" : ""}`}
+                  style={{
+                    left: `${vr.left}px`,
+                    top: `${vr.top}px`,
+                    width: `${vr.width}px`,
+                    height: `${vr.height}px`,
+                  }}
+                />
+              );
+            })}
+          </div>,
+          document.body,
+        )}
+
       {boxArmed && onCaptureBox && onToggleBox && (
         <BoxCaptureOverlay intent={activeIntent} onCapture={onCaptureBox} onCancel={onToggleBox} />
       )}

@@ -182,33 +182,53 @@ describe("regionCapture unit tests", () => {
     expect(res!.markdown).toContain("```mermaid");
   });
 
-  it("captures arbitrary non-message page regions (header, step cards) while excluding sensitive inputs and Dock", async () => {
+  it("captures header, sidebar, and Send composer regions together while excluding Dock and password fields", async () => {
     document.body.innerHTML = `
       <div class="app">
+        <div class="sidebar">
+          <div class="sidebar-header">Workspaces</div>
+          <div class="task-item"><span class="task-name-text">ws-alpha</span></div>
+        </div>
         <div class="panel-header">
           <span class="panel-title">agent-team — main</span>
           <button class="agents-chip">Alice · idle</button>
         </div>
         <div class="input-area">
-          <textarea>Secret WIP draft</textarea>
+          <div class="input-row">
+            <textarea placeholder="Message, or / for commands"></textarea>
+            <button class="btn-primary-slot" aria-label="Send">Send</button>
+          </div>
           <div class="pick-shell"><button>提问</button></div>
         </div>
         <input type="password" value="s3cr3t" />
       </div>
     `;
     const app = document.querySelector(".app")!;
+    const sidebar = document.querySelector(".sidebar")!;
+    const wsItem = document.querySelector(".task-item")!;
+    const header = document.querySelector(".panel-header")!;
     const title = document.querySelector(".panel-title")!;
     const chip = document.querySelector(".agents-chip")!;
+    const inputRow = document.querySelector(".input-row")!;
     const draft = document.querySelector("textarea")!;
+    const sendBtn = document.querySelector(".btn-primary-slot")!;
     const dockBtn = document.querySelector(".pick-shell button")!;
-    vi.spyOn(app, "getBoundingClientRect").mockReturnValue(rect(0, 0, 390, 844));
-    vi.spyOn(title, "getBoundingClientRect").mockReturnValue(rect(10, 10, 150, 24));
-    vi.spyOn(chip, "getBoundingClientRect").mockReturnValue(rect(200, 10, 120, 24));
-    vi.spyOn(draft, "getBoundingClientRect").mockReturnValue(rect(10, 10, 150, 24));
-    vi.spyOn(dockBtn, "getBoundingClientRect").mockReturnValue(rect(10, 10, 150, 24));
+    const pw = document.querySelector('input[type="password"]')!;
+    vi.spyOn(app, "getBoundingClientRect").mockReturnValue(rect(0, 0, 800, 800));
+    vi.spyOn(sidebar, "getBoundingClientRect").mockReturnValue(rect(0, 0, 200, 800));
+    vi.spyOn(wsItem, "getBoundingClientRect").mockReturnValue(rect(10, 50, 160, 24));
+    vi.spyOn(header, "getBoundingClientRect").mockReturnValue(rect(200, 0, 600, 50));
+    vi.spyOn(title, "getBoundingClientRect").mockReturnValue(rect(210, 10, 150, 24));
+    vi.spyOn(chip, "getBoundingClientRect").mockReturnValue(rect(400, 10, 120, 24));
+    vi.spyOn(inputRow, "getBoundingClientRect").mockReturnValue(rect(200, 740, 600, 52));
+    vi.spyOn(draft, "getBoundingClientRect").mockReturnValue(rect(250, 748, 400, 36));
+    vi.spyOn(sendBtn, "getBoundingClientRect").mockReturnValue(rect(700, 748, 78, 34));
+    vi.spyOn(dockBtn, "getBoundingClientRect").mockReturnValue(rect(300, 680, 60, 44));
+    vi.spyOn(pw, "getBoundingClientRect").mockReturnValue(rect(10, 10, 100, 20));
 
+    // Box covering sidebar + header + bottom composer all at once!
     const res = await capturePageRegion(
-      { left: 0, top: 0, width: 350, height: 50 },
+      { left: 0, top: 0, width: 790, height: 795 },
       app,
       "ask",
       [AGENT],
@@ -216,12 +236,61 @@ describe("regionCapture unit tests", () => {
     );
     expect(res).not.toBeNull();
     expect(res!.messageId).toBe("__page__");
-    expect(res!.region?.surface).toBe("工作区顶栏");
-    expect(res!.region?.hasVisual).toBe(false);
+    expect(res!.region?.surface).toContain("会话栏");
+    expect(res!.region?.surface).toContain("工作区顶栏");
+    expect(res!.region?.surface).toContain("输入栏");
+    expect(res!.region?.viewportRect).toEqual({ left: 0, top: 0, width: 790, height: 795 });
+    expect(res!.markdown).toContain("ws-alpha");
     expect(res!.markdown).toContain("agent-team — main");
     expect(res!.markdown).toContain("Alice · idle");
-    expect(res!.markdown).not.toContain("Secret WIP draft");
+    expect(res!.markdown).toContain("Send");
+    expect(res!.markdown).toContain("Message, or / for commands");
     expect(res!.markdown).not.toContain("提问");
+    expect(res!.markdown).not.toContain("s3cr3t");
+  });
+
+  it("expands image box selections to keep surrounding text instead of shrinking to image-only", async () => {
+    document.body.innerHTML = `
+      <div class="app">
+        <div id="msg-m1" class="message">
+          <div class="ink-layer"></div>
+          <div class="message-content">
+            <p>Above caption text</p>
+            <span class="media-image-wrap" data-media-path="shots/ui.png">
+              <img id="pic" src="/uploads/ui.png" alt="UI shot" />
+            </span>
+          </div>
+        </div>
+      </div>
+    `;
+    const app = document.querySelector(".app")!;
+    const layer = document.querySelector(".ink-layer")!;
+    const p = document.querySelector("p")!;
+    const img = document.getElementById("pic") as HTMLImageElement;
+    Object.defineProperty(img, "complete", { value: true });
+    Object.defineProperty(img, "naturalWidth", { value: 200 });
+    Object.defineProperty(img, "naturalHeight", { value: 100 });
+    vi.spyOn(layer, "getBoundingClientRect").mockReturnValue(rect(0, 0, 400, 300));
+    vi.spyOn(p, "getBoundingClientRect").mockReturnValue(rect(10, 10, 180, 20));
+    vi.spyOn(img, "getBoundingClientRect").mockReturnValue(rect(10, 40, 200, 100));
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      drawImage: vi.fn(),
+    } as unknown as CanvasRenderingContext2D);
+    vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((cb, type) =>
+      cb(new Blob(["png"], { type: type ?? "image/png" })),
+    );
+
+    const res = await capturePageRegion(
+      { left: 0, top: 0, width: 220, height: 150 },
+      app,
+      "ask",
+      [AGENT],
+      [{ id: "m1", kind: "agent", agentId: "a1", content: "", timestamp: 1, status: "done" }],
+    );
+    expect(res).not.toBeNull();
+    expect(res!.region?.hasVisual).toBe(true);
+    expect(res!.markdown).toContain("选定图片区域");
+    expect(res!.markdown).toContain("Above caption text");
   });
 });
 
@@ -321,8 +390,9 @@ describe("one-shot Box tool integration in App", () => {
     expect(document.querySelector(".box-capture-overlay")).toBeNull();
     expect(utils.container.querySelector(".messages.is-pick-mode")).not.toBeNull();
 
-    // Arm Box via Dock button, switch to coral ("修改"), drag over the header!
+    // Arm Box via Dock button: Send composer stays VISIBLE for box-selecting!
     fireEvent.click(utils.getByLabelText("框选页面区域"));
+    expect(utils.container.querySelector(".input-row.input-row-hidden")).toBeNull();
     fireEvent.click(utils.getByRole("button", { name: "修改" }));
     const overlay1 = document.querySelector(".box-capture-overlay")!;
     fireEvent.pointerDown(overlay1, {
@@ -348,8 +418,9 @@ describe("one-shot Box tool integration in App", () => {
       });
       await Promise.resolve();
     });
-    // One-shot: Box automatically disarms after release!
+    // One-shot: Box automatically disarms AND leaves a visible .page-box-strip on the header!
     expect(document.querySelector(".box-capture-overlay")).toBeNull();
+    expect(document.querySelectorAll(".page-box-strip.intent-fix")).toHaveLength(1);
     expect(utils.getByLabelText("已选 1 处")).not.toBeNull();
 
     // Arm Box again and drag over the image -> creates visual crop attachment (not uploaded yet!).

@@ -185,7 +185,7 @@ function ComposerInput({
   }, [voice.phase, hasInput, textareaRef]);
 
   return (
-    <div className={pickMode ? "input-area is-pick-mode" : "input-area"}>
+    <div className={pickMode && !boxArmed ? "input-area is-pick-mode" : "input-area"}>
       {!pickMode &&
         quotedMsg &&
         (() => {
@@ -327,7 +327,7 @@ function ComposerInput({
         />
       )}
       <div
-        className={`input-row${pickMode ? " input-row-hidden" : ""}${voice.phase !== "idle" ? " voice-hidden" : ""}`}
+        className={`input-row${pickMode && !boxArmed ? " input-row-hidden" : ""}${voice.phase !== "idle" ? " voice-hidden" : ""}`}
       >
         <input
           ref={fileInputRef}

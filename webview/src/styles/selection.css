@@ -121,8 +121,44 @@
   width: 100%;
 }
 .pick-shell.is-box-armed {
-  position: relative;
+  position: fixed;
+  left: 10px;
+  right: 10px;
+  bottom: calc(68px + env(safe-area-inset-bottom, 0px));
+  width: auto;
   z-index: 145;
+}
+
+/* Committed translucent wash for full-page boxed regions (header, sidebar, composer, panels, board) */
+.page-box-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 135;
+}
+.page-box-strip {
+  position: fixed;
+  border-radius: 6px;
+  pointer-events: none;
+  transition: opacity 90ms ease-out;
+}
+.page-box-strip.intent-ask {
+  background: var(--ink-ask);
+}
+.page-box-strip.intent-adopt {
+  background: var(--ink-adopt);
+}
+.page-box-strip.intent-fix {
+  background: var(--ink-fix);
+}
+.page-box-strip.intent-ask.is-editing {
+  background: rgba(229, 192, 123, 0.24);
+}
+.page-box-strip.intent-adopt.is-editing {
+  background: rgba(152, 195, 121, 0.26);
+}
+.page-box-strip.intent-fix.is-editing {
+  background: rgba(224, 108, 117, 0.3);
 }
 
 /* Whole-page one-shot Box capture overlay (touch-action: none set before gesture) */
