@@ -129,7 +129,7 @@
   position: fixed;
   left: 0;
   right: 0;
-  bottom: calc(104px + env(safe-area-inset-bottom, 0px));
+  bottom: calc(96px + max(8px, calc(env(safe-area-inset-bottom, 0px) * 0.48)));
   margin: 0 auto;
   width: fit-content;
   max-width: calc(100vw - 16px);

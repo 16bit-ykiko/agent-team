@@ -265,7 +265,7 @@
   /* Composer: 2-row floating card, full-width input, symmetric 44px touch targets. */
   .input-area {
     flex-shrink: 0;
-    padding: 4px 12px calc(6px + env(safe-area-inset-bottom, 0px));
+    padding: 2px 12px max(8px, calc(env(safe-area-inset-bottom, 0px) * 0.48));
     background: transparent;
     border-top: none;
   }
