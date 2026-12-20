@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { formatSize } from "../format";
 import { MediaLightbox } from "./MediaLightbox";
 import { previewImageUrl, videoPosterUrl } from "./mediaUrl";
@@ -22,9 +22,15 @@ export function ImagePreview({
 }) {
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [forceOriginal, setForceOriginal] = useState(false);
+  const [previewFailed, setPreviewFailed] = useState(false);
+
+  useEffect(() => {
+    setForceOriginal(false);
+    setPreviewFailed(false);
+  }, [rawUrl]);
 
   const previewSrc = previewImageUrl(rawUrl, previewWidth, path, size);
-  const isPreview = previewSrc !== rawUrl && !forceOriginal;
+  const isPreview = previewSrc !== rawUrl && !forceOriginal && !previewFailed;
   const src = isPreview ? previewSrc : rawUrl;
   const lightboxSrc = isPreview ? previewImageUrl(rawUrl, 1600, path, size) : rawUrl;
 
@@ -40,7 +46,15 @@ export function ImagePreview({
           aria-label={alt ? `Preview ${alt}` : "Preview image"}
           onClick={() => setLightboxOpen(true)}
         >
-          <img src={src} alt={alt} loading="lazy" decoding="async" />
+          <img
+            src={src}
+            alt={alt}
+            loading="lazy"
+            decoding="async"
+            onError={() => {
+              if (isPreview) setPreviewFailed(true);
+            }}
+          />
         </button>
         {showToolbar && (
           <span className="media-meta-bar">

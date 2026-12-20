@@ -4,6 +4,8 @@
 # the delay lets its turn finish before the restart kills the session.
 # Usage: setsid nohup scripts/deploy-deferred.sh [delay-seconds] >/dev/null 2>&1 < /dev/null &
 sleep "${1:-10}"
+# Ensure systemd-run --user inherits node/npm/git on PATH.
+export PATH="$HOME/.pixi/envs/nodejs/bin:$HOME/.pixi/envs/default/bin:$HOME/.pixi/bin:$HOME/.local/bin:$HOME/.cargo/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
 cd "$(dirname "$0")/.." || exit 1
 LOG="$HOME/.cache/agent-team-deploy.log"
 mkdir -p "$(dirname "$LOG")"

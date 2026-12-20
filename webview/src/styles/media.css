@@ -50,19 +50,33 @@
 .media-meta-btn {
   display: inline-flex;
   align-items: center;
-  padding: 3px 9px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  background: var(--bg-elevated);
-  color: var(--text-primary);
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--control-edge);
+  border-radius: 8px;
+  background: var(--control-bg);
+  color: var(--control-fg);
   font-family: var(--font-ui);
   font-size: var(--fs-meta);
   text-decoration: none;
   cursor: pointer;
+  transition:
+    background 0.12s,
+    border-color 0.12s,
+    color 0.12s;
 }
-.media-meta-btn:hover {
-  border-color: var(--accent);
-  color: var(--text-strong);
+.media-meta-btn:active {
+  background: var(--control-pressed);
+}
+.media-meta-btn:focus-visible {
+  outline: 2px solid var(--control-focus);
+  outline-offset: 2px;
+}
+@media (hover: hover) {
+  .media-meta-btn:hover {
+    background: var(--control-hover);
+    color: var(--text-strong);
+  }
 }
 
 .file-video {
@@ -129,7 +143,7 @@
   display: flex;
   flex-direction: column;
   background: rgba(16, 18, 22, 0.94);
-  backdrop-filter: blur(6px);
+  backdrop-filter: blur(8px);
 }
 .media-lightbox:focus {
   outline: none;
@@ -140,50 +154,41 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: calc(8px + env(safe-area-inset-top, 0px)) 12px 8px;
-  background: rgba(33, 37, 43, 0.92);
-  border-bottom: 1px solid var(--border-strong);
+  padding: calc(8px + env(safe-area-inset-top, 0px)) 10px 8px 16px;
+  background: rgba(33, 37, 43, 0.84);
+  backdrop-filter: blur(12px);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
 }
 .media-lightbox-title {
   flex: 1 1 auto;
+  min-width: 0;
   font-size: var(--fs-text);
   color: var(--text-strong);
 }
-.media-lightbox-actions {
+.media-lb-close {
   flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.media-lb-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: 28px;
-  padding: 0 9px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  background: var(--bg-elevated);
-  color: var(--text-primary);
-  font-family: var(--font-ui);
-  font-size: var(--fs-meta);
-  text-decoration: none;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--control-icon);
   cursor: pointer;
+  transition:
+    background 0.12s,
+    color 0.12s;
 }
-.media-lb-btn:hover:not(:disabled) {
-  border-color: var(--accent);
+.media-lb-close .icon {
+  width: 17px;
+  height: 17px;
+}
+.media-lb-close:active {
+  background: rgba(255, 255, 255, 0.1);
   color: var(--text-strong);
-}
-.media-lb-btn:disabled,
-.media-lb-btn.active {
-  opacity: 0.7;
-  cursor: default;
-}
-.media-lb-pct {
-  min-width: 50px;
-}
-.media-lb-close {
-  padding: 0 7px;
 }
 .media-lightbox-stage {
   flex: 1 1 auto;
@@ -192,7 +197,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 16px 16px calc(16px + env(safe-area-inset-bottom, 0px));
+  padding: 16px;
   touch-action: none;
   user-select: none;
   cursor: zoom-out;
@@ -214,10 +219,137 @@
 }
 .media-lightbox-content img {
   max-width: calc(100vw - 32px);
-  max-height: calc(var(--app-height, 100dvh) - 96px);
+  max-height: calc(var(--app-height, 100dvh) - 140px);
   object-fit: contain;
   display: block;
   border-radius: var(--radius-sm);
+}
+.media-lightbox-dock-wrap {
+  flex-shrink: 0;
+  display: flex;
+  justify-content: center;
+  padding: 8px 12px calc(12px + env(safe-area-inset-bottom, 0px));
+  pointer-events: none;
+}
+.media-lightbox-dock {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  height: 44px;
+  padding: 4px 6px;
+  border-radius: 14px;
+  background: rgba(36, 41, 50, 0.88);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.42);
+}
+.media-lb-zoom {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+}
+.media-lb-icon-btn,
+.media-lb-pct,
+.media-lb-pill,
+.media-lb-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 34px;
+  border-radius: var(--radius-control);
+  font-family: var(--font-ui);
+  font-size: var(--fs-meta);
+  font-weight: 500;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background 0.12s,
+    color 0.12s,
+    border-color 0.12s;
+}
+.media-lb-icon-btn {
+  width: 34px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--control-icon);
+}
+.media-lb-icon-btn .icon {
+  width: 15px;
+  height: 15px;
+}
+.media-lb-pct {
+  min-width: 48px;
+  padding: 0 6px;
+  border: none;
+  background: transparent;
+  color: var(--text-strong);
+  font-variant-numeric: tabular-nums;
+}
+.media-lb-sep {
+  width: 1px;
+  height: 18px;
+  margin: 0 2px;
+  background: rgba(255, 255, 255, 0.1);
+  flex-shrink: 0;
+}
+.media-lb-pill {
+  padding: 0 11px;
+  border: 1px solid var(--control-edge);
+  background: var(--control-bg);
+  color: var(--control-fg);
+}
+.media-lb-pill.active,
+.media-lb-pill:disabled {
+  background: var(--control-selected);
+  border-color: rgba(156, 180, 237, 0.24);
+  color: var(--action-top);
+  cursor: default;
+}
+.media-lb-link {
+  gap: 5px;
+  padding: 0 10px;
+  border: none;
+  background: transparent;
+  color: var(--control-icon);
+}
+.media-lb-link .icon {
+  width: 14px;
+  height: 14px;
+}
+.media-lb-icon-btn:active,
+.media-lb-pct:active,
+.media-lb-link:active {
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--text-strong);
+}
+.media-lb-pill:active:not(:disabled) {
+  background: var(--control-pressed);
+}
+.media-lb-close:focus-visible,
+.media-lb-icon-btn:focus-visible,
+.media-lb-pct:focus-visible,
+.media-lb-pill:focus-visible,
+.media-lb-link:focus-visible {
+  outline: 2px solid var(--control-focus);
+  outline-offset: 2px;
+}
+@media (hover: hover) {
+  .media-lb-close:hover,
+  .media-lb-icon-btn:hover,
+  .media-lb-pct:hover,
+  .media-lb-link:hover {
+    background: rgba(255, 255, 255, 0.08);
+    color: var(--text-strong);
+  }
+  .media-lb-pill:hover:not(:disabled) {
+    background: var(--control-hover);
+    color: var(--text-strong);
+  }
 }
 .media-lightbox-svg {
   box-sizing: content-box;
@@ -272,18 +404,31 @@
   gap: 6px;
 }
 .mermaid-btn {
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  background: var(--bg-elevated);
-  color: var(--text-secondary);
+  height: 24px;
+  border: 1px solid var(--control-edge);
+  border-radius: 7px;
+  background: var(--control-bg);
+  color: var(--control-fg);
   font-family: var(--font-ui);
   font-size: var(--fs-meta);
-  padding: 2px 8px;
+  padding: 0 9px;
   cursor: pointer;
+  transition:
+    background 0.12s,
+    color 0.12s;
 }
-.mermaid-btn:hover {
-  color: var(--text-strong);
-  border-color: var(--accent);
+.mermaid-btn:active {
+  background: var(--control-pressed);
+}
+.mermaid-btn:focus-visible {
+  outline: 2px solid var(--control-focus);
+  outline-offset: 2px;
+}
+@media (hover: hover) {
+  .mermaid-btn:hover {
+    background: var(--control-hover);
+    color: var(--text-strong);
+  }
 }
 .mermaid-diagram {
   padding: 14px;
@@ -326,21 +471,35 @@
 
 @media (max-width: 768px), (max-height: 500px) {
   .media-lightbox-bar {
-    flex-wrap: wrap;
-    gap: 6px;
-    padding: calc(8px + env(safe-area-inset-top, 0px)) 10px 8px;
+    padding: calc(4px + env(safe-area-inset-top, 0px)) 6px 4px 14px;
   }
-  .media-lb-btn {
-    min-height: 36px;
-    padding: 0 10px;
+  .media-lb-close {
+    width: 44px;
+    height: 44px;
+  }
+  .media-lightbox-dock {
+    height: 48px;
+    padding: 4px 6px;
+  }
+  .media-lb-icon-btn,
+  .media-lb-pct,
+  .media-lb-pill,
+  .media-lb-link {
+    height: 38px;
+  }
+  .media-lb-icon-btn {
+    width: 38px;
+  }
+  .media-lb-size {
+    display: none;
   }
   .media-meta-btn {
-    min-height: 34px;
+    height: 32px;
     padding: 0 11px;
   }
   .mermaid-btn {
-    min-height: 30px;
-    padding: 2px 10px;
+    height: 28px;
+    padding: 0 10px;
   }
   .file-video {
     padding: 10px;

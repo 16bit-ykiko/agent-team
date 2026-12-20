@@ -319,61 +319,15 @@ export function MediaLightbox({ item, onClose }: { item: LightboxItem; onClose: 
         <span className="media-lightbox-title clip" title={title}>
           {title || "Preview"}
         </span>
-        <div className="media-lightbox-actions">
-          <button
-            type="button"
-            className="media-lb-btn"
-            aria-label="Zoom out"
-            onClick={() => zoomBy(0.8)}
-          >
-            −
-          </button>
-          <button
-            type="button"
-            className="media-lb-btn media-lb-pct"
-            aria-label="Reset zoom"
-            onClick={resetView}
-          >
-            {Math.round(scale * 100)}%
-          </button>
-          <button
-            type="button"
-            className="media-lb-btn"
-            aria-label="Zoom in"
-            onClick={() => zoomBy(1.25)}
-          >
-            +
-          </button>
-          {hasOriginal && (
-            <button
-              type="button"
-              className={`media-lb-btn${showOriginal ? " active" : ""}`}
-              disabled={showOriginal}
-              onClick={() => setShowOriginal(true)}
-            >
-              {showOriginal
-                ? originalLoaded
-                  ? "Original"
-                  : "Loading…"
-                : item.kind === "image" && item.size
-                  ? `Original · ${formatSize(item.size)}`
-                  : "Original"}
-            </button>
-          )}
-          {rawHref && (
-            <a className="media-lb-btn" href={rawHref} target="_blank" rel="noopener noreferrer">
-              Raw
-            </a>
-          )}
-          <button
-            type="button"
-            className="media-lb-btn media-lb-close"
-            aria-label="Close preview"
-            onClick={onClose}
-          >
-            <Icon name="close" />
-          </button>
-        </div>
+        <button
+          type="button"
+          className="media-lb-close"
+          aria-label="Close preview"
+          title="Close"
+          onClick={onClose}
+        >
+          <Icon name="close" />
+        </button>
       </div>
       <div
         className={`media-lightbox-stage${scale > 1 ? " zoomed" : ""}${dragging ? " dragging" : ""}`}
@@ -401,6 +355,11 @@ export function MediaLightbox({ item, onClose }: { item: LightboxItem; onClose: 
               onLoad={() => {
                 if (showOriginal) setOriginalLoaded(true);
               }}
+              onError={() => {
+                if (!showOriginal && item.originalSrc && item.originalSrc !== item.src) {
+                  setShowOriginal(true);
+                }
+              }}
               onDoubleClick={() => {
                 if (scale > 1.05) resetView();
                 else setScale(2.5);
@@ -416,6 +375,74 @@ export function MediaLightbox({ item, onClose }: { item: LightboxItem; onClose: 
               }}
               dangerouslySetInnerHTML={{ __html: preparedSvg?.svg ?? item.svg }}
             />
+          )}
+        </div>
+      </div>
+      <div className="media-lightbox-dock-wrap">
+        <div className="media-lightbox-dock" role="toolbar" aria-label="Preview controls">
+          <div className="media-lb-zoom">
+            <button
+              type="button"
+              className="media-lb-icon-btn"
+              aria-label="Zoom out"
+              title="Zoom out"
+              onClick={() => zoomBy(0.8)}
+            >
+              <Icon name="minus" />
+            </button>
+            <button
+              type="button"
+              className="media-lb-pct"
+              aria-label="Reset zoom"
+              title="Reset zoom"
+              onClick={resetView}
+            >
+              {Math.round(scale * 100)}%
+            </button>
+            <button
+              type="button"
+              className="media-lb-icon-btn"
+              aria-label="Zoom in"
+              title="Zoom in"
+              onClick={() => zoomBy(1.25)}
+            >
+              <Icon name="plus" />
+            </button>
+          </div>
+          {(hasOriginal || rawHref) && <span className="media-lb-sep" aria-hidden="true" />}
+          {hasOriginal && (
+            <button
+              type="button"
+              className={`media-lb-pill${showOriginal ? " active" : ""}`}
+              disabled={showOriginal}
+              onClick={() => setShowOriginal(true)}
+            >
+              {showOriginal ? (
+                originalLoaded ? (
+                  "Original"
+                ) : (
+                  "Loading…"
+                )
+              ) : item.kind === "image" && item.size ? (
+                <>
+                  Original<span className="media-lb-size"> · {formatSize(item.size)}</span>
+                </>
+              ) : (
+                "Original"
+              )}
+            </button>
+          )}
+          {rawHref && (
+            <a
+              className="media-lb-link"
+              href={rawHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              title="Open raw"
+            >
+              <Icon name="external" />
+              <span>Raw</span>
+            </a>
           )}
         </div>
       </div>

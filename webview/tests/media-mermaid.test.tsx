@@ -175,6 +175,29 @@ describe("FilesPanel video, audio, image preview & lightbox", () => {
     );
   });
 
+  it("falls back automatically to original image when a ?w= preview request errors in inline or lightbox view", async () => {
+    views["big.png"] = { kind: "image", path: "/w/big.png", size: 4 * 1024 * 1024 };
+    const { container } = render(<FilesPanel wsId="w1" target={{ path: "big.png" }} roots={[]} />);
+    await waitFor(() => expect(container.querySelector("img")).not.toBeNull());
+    const img = container.querySelector("img")!;
+    expect(img.getAttribute("src")).toBe("api/file/raw?ws=w1&path=%2Fw%2Fbig.png&w=1200");
+
+    // Open lightbox first while preview is active, then simulate lightbox ?w=1600 failure
+    fireEvent.click(container.querySelector(".media-image-trigger")!);
+    const dialog = document.body.querySelector(".media-lightbox")!;
+    const lbImg = dialog.querySelector("img")!;
+    expect(lbImg.getAttribute("src")).toBe("api/file/raw?ws=w1&path=%2Fw%2Fbig.png&w=1600");
+    fireEvent.error(lbImg);
+    expect(lbImg.getAttribute("src")).toBe("api/file/raw?ws=w1&path=%2Fw%2Fbig.png");
+    fireEvent.keyDown(window, { key: "Escape" });
+
+    // Simulate inline ?w=1200 thumbnail failure -> falls back to original URL immediately
+    fireEvent.error(img);
+    expect(container.querySelector("img")!.getAttribute("src")).toBe(
+      "api/file/raw?ws=w1&path=%2Fw%2Fbig.png",
+    );
+  });
+
   it("closes only the lightbox on Escape when open over a SidePanel and restores focus", async () => {
     views["big.png"] = { kind: "image", path: "/w/big.png", size: 4 * 1024 * 1024 };
     const closePanel = vi.fn();
