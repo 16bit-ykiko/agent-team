@@ -13,9 +13,11 @@ export function formatElapsed(seconds: number): string {
 export function VoiceBar({
   voice,
   targetBusy,
+  onEnterPickMode,
 }: {
   voice: VoiceRecorderController;
   targetBusy?: boolean;
+  onEnterPickMode?: () => void;
 }) {
   if (voice.phase === "idle") return null;
 
@@ -68,6 +70,17 @@ export function VoiceBar({
         </span>
       </div>
       <div className="voice-actions">
+        {onEnterPickMode && (
+          <button
+            type="button"
+            className="voice-btn voice-btn-pen"
+            onClick={onEnterPickMode}
+            title="边说边涂色标注"
+            aria-label="进入标注"
+          >
+            <Icon name="pen" />
+          </button>
+        )}
         <button
           type="button"
           className="voice-btn voice-btn-done"

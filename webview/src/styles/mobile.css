@@ -2,13 +2,19 @@
 
 .mobile-menu-btn {
   display: none;
-  background: none;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
   border: none;
-  color: var(--text-primary);
-  font-size: 20px;
+  border-radius: var(--radius-control);
+  color: var(--control-icon);
   cursor: pointer;
-  padding: 0 8px 0 0;
+  padding: 0;
   flex-shrink: 0;
+}
+.mobile-menu-btn .icon {
+  width: 18px;
+  height: 18px;
 }
 .sidebar-overlay {
   display: none;
@@ -21,14 +27,14 @@
     display: none;
   }
   .mobile-menu-btn {
-    display: inline-block;
-  }
-  /* Touch targets in the sidebar and the header: 32-40px. */
-  .mobile-menu-btn {
+    display: inline-flex;
     width: 40px;
     height: 40px;
-    padding: 0;
-    text-align: left;
+    margin-left: -8px;
+  }
+  .mobile-menu-btn:active {
+    background: rgba(255, 255, 255, 0.08);
+    color: var(--control-fg);
   }
   .sidebar-header button {
     width: 36px;
@@ -98,13 +104,14 @@
 
   /* Header: one row of title + agents, a slim info line under it. */
   .panel-header {
-    padding: calc(6px + env(safe-area-inset-top, 0px)) 12px 6px;
+    padding: calc(4px + env(safe-area-inset-top, 0px)) 12px 4px;
   }
   .panel-header-top {
     gap: 8px;
+    min-height: 44px;
   }
   .agents-chip {
-    max-width: 38vw;
+    max-width: 42vw;
   }
   /* "Alice · model · time · ● sleeping until 03:01": let the status drop to
      its own line rather than be cut to a few characters. */
@@ -116,12 +123,14 @@
     flex: 1 1 auto;
   }
   .panel-title {
-    font-size: var(--fs-text);
+    font-size: 14px;
+    font-weight: 600;
   }
   .workspace-info-bar {
-    gap: 10px;
-    margin-top: 4px;
-    padding-top: 4px;
+    gap: 8px;
+    min-height: 40px;
+    margin-top: 2px;
+    padding-top: 2px;
   }
   .ws-info-item:first-child {
     display: none;
@@ -253,88 +262,93 @@
     row-gap: 2px;
   }
 
-  /* Composer: one rounded pill, icon-only round buttons (Discord-style). */
+  /* Composer: 52px rounded pill, ghost icon targets, rounded-square Send. */
   .input-area {
     flex-shrink: 0;
-    /* The home indicator needs the inset; on top of it a few px is enough. */
-    padding: 6px 10px calc(4px + env(safe-area-inset-bottom, 0px));
+    padding: 6px 10px calc(6px + env(safe-area-inset-bottom, 0px));
     border-top: none;
   }
   .input-row {
     align-items: flex-end;
-    border-radius: 22px;
-    padding: 4px 4px 4px 4px;
-    gap: 4px;
-    background: var(--bg-tertiary);
-    border-color: var(--border-strong);
+    min-height: 52px;
+    border-radius: 18px;
+    padding: 3px 6px 3px 2px;
+    gap: 2px;
+    background: #20242b;
+    border-color: rgba(255, 255, 255, 0.08);
   }
   .input-row .chat-input {
     font-size: 16px;
-    padding: 7px 6px;
-    min-height: 34px;
+    padding: 10px 4px;
+    min-height: 44px;
     line-height: 1.35;
   }
   .input-row .chat-input::placeholder {
     font-size: 14px;
-    opacity: 0.6;
+    color: #929cad;
   }
-  .input-row button {
-    width: 34px;
-    min-width: 34px;
-    height: 34px;
-    padding: 0;
-    border-radius: 50%;
-    font-size: 16px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    line-height: 1;
+  .composer-icon-btn {
+    width: 44px;
+    min-width: 44px;
+    height: 44px;
+    border-radius: 12px;
+  }
+  .composer-icon-btn .icon {
+    width: 19px;
+    height: 19px;
   }
   .input-row .btn-text {
     display: none;
   }
   .input-row .btn-icon {
-    display: inline;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
   }
   .btn-primary-slot {
-    min-width: 34px;
+    width: 36px;
+    min-width: 36px;
+    height: 36px;
+    padding: 0;
+    margin: 4px 2px 4px 4px;
+    border-radius: 12px;
   }
-  .btn-attach {
-    background: transparent !important;
-    color: var(--text-secondary) !important;
-    font-size: 22px !important;
+  .btn-primary-slot .icon {
+    width: 19px;
+    height: 19px;
   }
-  .btn-voice {
-    background: transparent !important;
-    color: var(--text-secondary) !important;
-    border-radius: 50% !important;
+  .btn-abort {
+    width: 36px;
+    min-width: 36px;
+    height: 36px;
+    padding: 0;
+    margin: 4px 2px;
+    border-radius: 12px;
+  }
+  .btn-abort .icon {
+    width: 16px;
+    height: 16px;
   }
   .voice-bar {
-    min-height: 44px;
-    border-radius: 22px;
+    min-height: 52px;
+    border-radius: 18px;
     padding: 4px 6px;
     gap: 6px;
   }
   .voice-btn {
-    border-radius: 17px;
+    height: 36px;
+    border-radius: 12px;
     padding: 0 11px;
     font-size: 13px;
   }
   .voice-bar-recording .voice-btn-cancel {
-    width: 34px;
-    min-width: 34px;
+    width: 36px;
+    min-width: 36px;
     padding: 0;
-    border-radius: 50%;
+    border-radius: 12px;
   }
   .voice-bar-recording .voice-btn-cancel .voice-btn-label {
     display: none;
-  }
-  .btn-abort {
-    font-size: 12px;
-  }
-  .btn-abort-others {
-    opacity: 1;
-    font-size: 13px;
   }
   .command-popup,
   .mention-popup {

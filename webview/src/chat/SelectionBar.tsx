@@ -1,143 +1,461 @@
-import { PICK_KIND_LABEL, type PickItem } from "./multiSelect";
+import { useState } from "react";
+import { Icon } from "../panels/Icon";
+import { INTENT_META, PICK_KIND_LABEL, type Intent, type PickItem } from "./multiSelect";
+import { formatElapsed } from "../workspace/VoiceRecorder";
+import type { VoiceRecorderController } from "../workspace/useVoiceRecorder";
+
+const PEN_INTENTS: readonly Intent[] = ["ask", "adopt", "fix"];
 
 export function SelectionBar({
   picks,
+  activeIntent,
+  onSelectIntent,
+  editingPick,
+  onCancelEdit,
+  adjustEdge,
+  onSetAdjustEdge,
+  liveExcerpt,
+  canUndo,
+  onUndo,
   trayOpen,
   onToggleTray,
+  onRecolor,
   onRemove,
   onMove,
+  onExpandBlock,
+  onExpandWhole,
+  onJump,
   onClear,
   onExit,
   onAttach,
   onSendNow,
   canSend,
-  sendLabel = "直接发送",
+  targetBusy,
+  targetName,
+  voice,
+  voiceEnabled,
+  annotationNote,
+  onClearNote,
 }: {
   picks: PickItem[];
+  activeIntent: Intent;
+  onSelectIntent: (intent: Intent) => void;
+  editingPick: PickItem | null;
+  onCancelEdit: () => void;
+  adjustEdge: "start" | "end" | null;
+  onSetAdjustEdge: (edge: "start" | "end" | null) => void;
+  liveExcerpt: string | null;
+  canUndo: boolean;
+  onUndo: () => void;
   trayOpen: boolean;
   onToggleTray: () => void;
+  onRecolor: (key: string, intent: Intent) => void;
   onRemove: (key: string) => void;
   onMove: (index: number, delta: -1 | 1) => void;
+  onExpandBlock: (key: string) => void;
+  onExpandWhole: (key: string) => void;
+  onJump: (pick: PickItem) => void;
   onClear: () => void;
   onExit: () => void;
   onAttach: () => void;
   onSendNow: () => void;
   canSend: boolean;
-  sendLabel?: string;
+  targetBusy?: boolean;
+  targetName?: string;
+  voice?: VoiceRecorderController;
+  voiceEnabled?: boolean;
+  annotationNote?: string;
+  onClearNote?: () => void;
 }) {
   const count = picks.length;
+  const note = annotationNote?.trim() ?? "";
+  const isRecording = voice?.phase === "recording";
+  const isTranscribing = voice?.phase === "transcribing";
+  const sendEnabled = canSend && !isTranscribing && (count > 0 || note.length > 0 || isRecording);
+
+  const handleSendClick = () => {
+    if (isRecording && voice) {
+      voice.finish("send");
+      return;
+    }
+    onSendNow();
+  };
+
   return (
     <div className="pick-shell" role="region" aria-label="选择模式操作栏">
-      {trayOpen && count > 0 && (
+      {trayOpen && (count > 0 || note.length > 0 || isRecording || isTranscribing) && (
         <div className="pick-tray" role="region" aria-label="已选内容列表">
           <div className="pick-tray-head">
-            <span className="pick-tray-title">已选 {count} 项</span>
-            <button type="button" className="pick-tray-close" onClick={onToggleTray}>
-              收起
-            </button>
+            <span className="pick-tray-title">已选 {count} 处</span>
+            <div className="pick-tray-head-actions">
+              {canUndo && (
+                <button
+                  type="button"
+                  className="pick-tray-link"
+                  onClick={onUndo}
+                  title="撤销上一步"
+                >
+                  撤销
+                </button>
+              )}
+              {count > 0 && (
+                <button
+                  type="button"
+                  className="pick-tray-link pick-tray-link-danger"
+                  onClick={onClear}
+                >
+                  清空
+                </button>
+              )}
+              <button
+                type="button"
+                className="pick-tray-link"
+                onClick={onToggleTray}
+                aria-label="收起列表"
+              >
+                收起
+              </button>
+            </div>
           </div>
-          <div className="pick-tray-list">
-            {picks.map((pick, i) => (
-              <div key={pick.key} className="pick-tray-item">
-                <span className="pick-order-badge">{i + 1}</span>
-                <div className="pick-tray-body">
-                  <span className="pick-tray-meta">
-                    {pick.author} · {PICK_KIND_LABEL[pick.kind]}
-                  </span>
-                  <span className="pick-tray-preview" title={pick.preview}>
-                    {pick.preview}
-                  </span>
-                </div>
-                <div className="pick-tray-actions">
-                  <button
-                    type="button"
-                    className="pick-tray-btn"
-                    title="上移"
-                    aria-label={`上移第 ${i + 1} 项`}
-                    disabled={i === 0}
-                    onClick={() => onMove(i, -1)}
-                  >
-                    ↑
-                  </button>
-                  <button
-                    type="button"
-                    className="pick-tray-btn"
-                    title="下移"
-                    aria-label={`下移第 ${i + 1} 项`}
-                    disabled={i === count - 1}
-                    onClick={() => onMove(i, 1)}
-                  >
-                    ↓
-                  </button>
+          {count > 0 && (
+            <div className="pick-tray-list">
+              {picks.map((pick, i) => {
+                const intentMeta = INTENT_META[pick.intent ?? "ask"];
+                return (
+                  <div key={pick.key} className="pick-tray-item">
+                    <button
+                      type="button"
+                      className={`pick-intent-pill intent-${pick.intent ?? "ask"}`}
+                      title="切换标注意图"
+                      onClick={() => {
+                        const order: Intent[] = ["ask", "adopt", "fix"];
+                        const next =
+                          order[(order.indexOf(pick.intent ?? "ask") + 1) % order.length];
+                        onRecolor(pick.key, next);
+                      }}
+                    >
+                      <span className="pick-intent-num">{i + 1}</span>
+                      <span>{intentMeta.label}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="pick-tray-body"
+                      onClick={() => onJump(pick)}
+                      title="定位到消息"
+                    >
+                      <span className="pick-tray-preview">{pick.preview}</span>
+                      <span className="pick-tray-meta">
+                        {pick.author} · {PICK_KIND_LABEL[pick.kind]}
+                      </span>
+                    </button>
+                    <div className="pick-tray-actions">
+                      {pick.kind === "text" && pick.blockPath && (
+                        <button
+                          type="button"
+                          className="pick-tray-text-btn"
+                          title="扩展到所在块"
+                          onClick={() => onExpandBlock(pick.key)}
+                        >
+                          整块
+                        </button>
+                      )}
+                      {pick.kind !== "message" && (
+                        <button
+                          type="button"
+                          className="pick-tray-text-btn"
+                          title="扩展到整条消息"
+                          onClick={() => onExpandWhole(pick.key)}
+                        >
+                          整条
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="pick-tray-btn"
+                        title="上移"
+                        aria-label={`上移第 ${i + 1} 项`}
+                        disabled={i === 0}
+                        onClick={() => onMove(i, -1)}
+                      >
+                        <Icon name="chevronUp" />
+                      </button>
+                      <button
+                        type="button"
+                        className="pick-tray-btn"
+                        title="下移"
+                        aria-label={`下移第 ${i + 1} 项`}
+                        disabled={i === count - 1}
+                        onClick={() => onMove(i, 1)}
+                      >
+                        <Icon name="chevronDown" />
+                      </button>
+                      <button
+                        type="button"
+                        className="pick-tray-btn pick-tray-btn-remove"
+                        title="移除"
+                        aria-label={`移除第 ${i + 1} 项`}
+                        onClick={() => onRemove(pick.key)}
+                      >
+                        <Icon name="close" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+          {(note || isRecording || isTranscribing) && (
+            <div className="pick-tray-voice">
+              <span className="pick-tray-voice-tag">语音</span>
+              <span className="pick-tray-voice-text">
+                {isRecording
+                  ? `录音中 ${formatElapsed(voice?.elapsedSec ?? 0)}…`
+                  : isTranscribing
+                    ? "转写中…"
+                    : note}
+              </span>
+              {isRecording || isTranscribing ? (
+                <button
+                  type="button"
+                  className="pick-tray-link pick-tray-link-danger"
+                  onClick={() => voice?.cancel()}
+                >
+                  取消录音
+                </button>
+              ) : (
+                onClearNote && (
                   <button
                     type="button"
                     className="pick-tray-btn pick-tray-btn-remove"
-                    title="移除"
-                    aria-label={`移除第 ${i + 1} 项`}
-                    onClick={() => onRemove(pick.key)}
+                    aria-label="清除语音说明"
+                    onClick={onClearNote}
                   >
-                    ×
+                    <Icon name="close" />
                   </button>
-                </div>
-              </div>
-            ))}
+                )
+              )}
+            </div>
+          )}
+          <div className="pick-tray-foot">
+            <span className="pick-tray-recipient">
+              {targetName ? `发给 ${targetName}` : "标注草稿"}
+            </span>
+            <button
+              type="button"
+              className="pick-btn-attach"
+              disabled={count === 0 && !note}
+              onClick={onAttach}
+            >
+              加到草稿
+            </button>
           </div>
         </div>
       )}
 
-      <div className="pick-bar">
-        <div className="pick-bar-top">
-          <button
-            type="button"
-            className={`pick-count-btn${count > 0 ? " has-picks" : ""}`}
-            aria-expanded={count > 0 ? trayOpen : false}
-            disabled={count === 0}
-            onClick={onToggleTray}
-          >
-            {count > 0 ? (
-              <>
-                <span className="pick-count-num">已选 {count} 项</span>
-                <span className="pick-count-caret" aria-hidden="true">
-                  {trayOpen ? "▾" : "▴"}
-                </span>
-              </>
-            ) : (
-              <span className="pick-count-hint">轻触消息内容选择</span>
-            )}
-          </button>
-          <div className="pick-bar-secondary">
+      <div
+        className={`pick-bar${editingPick ? " is-editing" : ""}${liveExcerpt ? " is-painting" : ""}`}
+      >
+        {liveExcerpt ? (
+          <>
             <button
               type="button"
-              className="pick-btn pick-btn-ghost"
-              disabled={count === 0}
-              onClick={onClear}
+              className="pick-dock-icon"
+              aria-label="退出"
+              title="退出标注"
+              onClick={onExit}
             >
-              清空
+              <Icon name="close" />
             </button>
-            <button type="button" className="pick-btn pick-btn-ghost" onClick={onExit}>
-              退出
+            <div className="pick-live-preview" aria-live="polite">
+              <span className="pick-live-text">{liveExcerpt}</span>
+              <span className={`pick-live-caret intent-${activeIntent}`} aria-hidden="true" />
+            </div>
+            <span className={`pick-live-badge intent-${activeIntent}`}>
+              {INTENT_META[activeIntent].label}
+            </span>
+            <button
+              type="button"
+              className="pick-btn-send"
+              disabled={!sendEnabled}
+              aria-label={targetBusy ? "排队发送" : "直接发送"}
+              onClick={handleSendClick}
+            >
+              <Icon name={targetBusy ? "queue" : "send"} />
             </button>
-          </div>
-        </div>
-
-        <div className="pick-bar-primary">
-          <button
-            type="button"
-            className="pick-btn pick-btn-attach"
-            disabled={count === 0}
-            onClick={onAttach}
-          >
-            挂到草稿
-          </button>
-          <button
-            type="button"
-            className="pick-btn pick-btn-send"
-            disabled={count === 0 || !canSend}
-            onClick={onSendNow}
-          >
-            {sendLabel}
-          </button>
-        </div>
+          </>
+        ) : editingPick ? (
+          adjustEdge ? (
+            <>
+              <button
+                type="button"
+                className="pick-dock-icon"
+                aria-label="返回"
+                onClick={() => onSetAdjustEdge(null)}
+              >
+                <Icon name="chevronLeft" />
+              </button>
+              <div className="pick-pens">
+                <button
+                  type="button"
+                  className={`pick-adjust-btn${adjustEdge === "start" ? " is-active" : ""}`}
+                  aria-pressed={adjustEdge === "start"}
+                  onClick={() => onSetAdjustEdge("start")}
+                >
+                  设为起点
+                </button>
+                <button
+                  type="button"
+                  className={`pick-adjust-btn${adjustEdge === "end" ? " is-active" : ""}`}
+                  aria-pressed={adjustEdge === "end"}
+                  onClick={() => onSetAdjustEdge("end")}
+                >
+                  设为终点
+                </button>
+              </div>
+              <button
+                type="button"
+                className="pick-dock-done"
+                aria-label="完成调整"
+                onClick={() => onSetAdjustEdge(null)}
+              >
+                <Icon name="check" />
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="pick-dock-icon"
+                aria-label="返回涂色"
+                title="返回涂色"
+                onClick={onCancelEdit}
+              >
+                <Icon name="chevronLeft" />
+              </button>
+              <div className="pick-pens">
+                {PEN_INTENTS.map((intent) => (
+                  <button
+                    key={intent}
+                    type="button"
+                    className={`pick-pen-btn intent-${intent}${editingPick.intent === intent ? " is-active" : ""}`}
+                    aria-pressed={editingPick.intent === intent}
+                    onClick={() => onRecolor(editingPick.key, intent)}
+                  >
+                    <span>{INTENT_META[intent].label}</span>
+                    <span className="pick-pen-nib" aria-hidden="true" />
+                  </button>
+                ))}
+              </div>
+              {editingPick.anchor && (
+                <button
+                  type="button"
+                  className="pick-dock-text"
+                  onClick={() => onSetAdjustEdge("end")}
+                >
+                  调整
+                </button>
+              )}
+              <button
+                type="button"
+                className="pick-dock-icon pick-dock-danger"
+                aria-label="删除标注"
+                title="删除标注"
+                onClick={() => onRemove(editingPick.key)}
+              >
+                <Icon name="trash" />
+              </button>
+              <button
+                type="button"
+                className="pick-dock-done"
+                aria-label="完成编辑"
+                title="完成编辑"
+                onClick={onCancelEdit}
+              >
+                <Icon name="check" />
+              </button>
+            </>
+          )
+        ) : (
+          <>
+            <button
+              type="button"
+              className="pick-dock-icon"
+              aria-label="退出"
+              title="退出标注 (Esc)"
+              onClick={onExit}
+            >
+              <Icon name="close" />
+            </button>
+            <div className="pick-pens" role="group" aria-label="选择荧光笔">
+              {PEN_INTENTS.map((intent) => (
+                <button
+                  key={intent}
+                  type="button"
+                  className={`pick-pen-btn intent-${intent}${activeIntent === intent ? " is-active" : ""}`}
+                  aria-pressed={activeIntent === intent}
+                  onClick={() => onSelectIntent(intent)}
+                >
+                  <span>{INTENT_META[intent].label}</span>
+                  <span className="pick-pen-nib" aria-hidden="true" />
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              className={`pick-count-btn${count > 0 || note.length > 0 ? " has-picks" : ""}`}
+              aria-expanded={count > 0 || note.length > 0 ? trayOpen : false}
+              aria-label={`已选 ${count} 处`}
+              disabled={count === 0 && !note && !isRecording && !isTranscribing}
+              onClick={onToggleTray}
+            >
+              <span className="pick-count-num">{count}</span>
+              <Icon name={trayOpen ? "chevronDown" : "chevronUp"} className="pick-count-caret" />
+            </button>
+            {(voiceEnabled || isRecording || isTranscribing) && voice && (
+              <button
+                type="button"
+                className={`pick-dock-mic${isRecording ? " is-recording" : ""}${isTranscribing ? " is-transcribing" : ""}${note ? " has-note" : ""}`}
+                onClick={() => {
+                  if (isRecording) voice.finish("draft");
+                  else if (isTranscribing) voice.cancel();
+                  else voice.start();
+                }}
+                disabled={!canSend && !isRecording && !isTranscribing}
+                aria-label={
+                  isRecording ? "停止录音并保留转写" : isTranscribing ? "取消转写" : "边涂边说"
+                }
+                title={
+                  isRecording
+                    ? "点击结束录音并查看转写，或直接点发送"
+                    : isTranscribing
+                      ? "正在转写语音，点击取消"
+                      : "边涂边说"
+                }
+              >
+                {isRecording ? (
+                  <>
+                    <span className="voice-dot" aria-hidden="true" />
+                    <span className="pick-mic-timer">{formatElapsed(voice.elapsedSec)}</span>
+                  </>
+                ) : isTranscribing ? (
+                  <span className="voice-spinner" aria-hidden="true" />
+                ) : (
+                  <Icon name="mic" />
+                )}
+              </button>
+            )}
+            <button
+              type="button"
+              className="pick-btn-send"
+              disabled={!sendEnabled}
+              aria-label={targetBusy ? "排队发送" : "直接发送"}
+              title={targetBusy ? "排队发送" : "直接发送"}
+              onClick={handleSendClick}
+            >
+              <Icon name={targetBusy ? "queue" : "send"} />
+            </button>
+          </>
+        )}
       </div>
     </div>
   );
@@ -154,39 +472,56 @@ export function AttachedPicksBar({
   onClear: () => void;
   onPickMore: () => void;
 }) {
+  const [expanded, setExpanded] = useState(false);
   if (picks.length === 0) return null;
+
   return (
     <div className="attached-picks-bar" role="region" aria-label="已挂到草稿的选择项">
-      <div className="attached-picks-head">
-        <span className="attached-picks-title">已选 {picks.length} 项</span>
+      <div className="attached-picks-row">
+        <button
+          type="button"
+          className="attached-picks-summary"
+          aria-expanded={expanded}
+          onClick={() => setExpanded((v) => !v)}
+        >
+          <span className="attached-picks-nibs" aria-hidden="true">
+            {picks.slice(0, 6).map((p) => (
+              <span key={p.key} className={`attached-nib intent-${p.intent ?? "ask"}`} />
+            ))}
+          </span>
+          <span className="attached-picks-title">{picks.length} 处标注</span>
+          <Icon name={expanded ? "chevronDown" : "chevron"} className="attached-picks-chevron" />
+        </button>
         <div className="attached-picks-head-actions">
           <button type="button" className="attached-picks-action" onClick={onPickMore}>
-            + 继续选择
+            继续标注
           </button>
           <button type="button" className="attached-picks-action" onClick={onClear}>
             清空
           </button>
         </div>
       </div>
-      <div className="attached-picks-list">
-        {picks.map((pick, i) => (
-          <div key={pick.key} className="attached-pick-chip">
-            <span className="pick-order-badge">{i + 1}</span>
-            <span className="attached-pick-text" title={`${pick.author}: ${pick.preview}`}>
-              {pick.preview}
-            </span>
-            <button
-              type="button"
-              className="attached-pick-remove"
-              title="移除"
-              aria-label={`移除第 ${i + 1} 项`}
-              onClick={() => onRemove(pick.key)}
-            >
-              ×
-            </button>
-          </div>
-        ))}
-      </div>
+      {expanded && (
+        <div className="attached-picks-list">
+          {picks.map((pick, i) => (
+            <div key={pick.key} className="attached-pick-chip">
+              <span className={`attached-chip-dot intent-${pick.intent ?? "ask"}`} />
+              <span className="attached-pick-text" title={`${pick.author}: ${pick.preview}`}>
+                {pick.preview}
+              </span>
+              <button
+                type="button"
+                className="attached-pick-remove"
+                title="移除"
+                aria-label={`移除第 ${i + 1} 项`}
+                onClick={() => onRemove(pick.key)}
+              >
+                <Icon name="close" />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

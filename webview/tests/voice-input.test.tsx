@@ -560,4 +560,134 @@ describe("keyboard-less mobile voice input", () => {
     expect((fetchMock.mock.calls[0][1] as { body: Blob }).body.size).toBe("recorded-audio".length);
     expect(document.querySelector("textarea")!.value).toBe("new");
   });
+
+  it("supports simultaneous highlighting and voice recording inside the Pen Dock without losing unrelated draft", async () => {
+    fetchMock.mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: () => Promise.resolve({ text: "第二个先做" }),
+    });
+
+    const sock = bootApp(true);
+    sock.receive({
+      type: "workspace_messages",
+      workspaceId: "w1",
+      messages: [
+        {
+          id: "m1",
+          kind: "agent",
+          agentId: "a1",
+          content: "First paragraph\n\nSecond paragraph",
+          timestamp: 1000,
+          status: "done",
+          events: [],
+        },
+      ],
+      hasMore: false,
+    });
+
+    const textarea = document.querySelector("textarea")!;
+    fireEvent.change(textarea, { target: { value: "Keep unrelated draft" } });
+
+    // Enter highlighter mode, highlight first paragraph, then start voice right inside the Dock!
+    fireEvent.click(document.querySelector(".btn-pick-toggle")!);
+    fireEvent.click(document.querySelectorAll("#msg-m1 p")[0]);
+    await act(async () => {
+      fireEvent.click(document.querySelector(".pick-dock-mic")!);
+      await Promise.resolve();
+    });
+    expect(document.querySelector(".pick-dock-mic.is-recording")).not.toBeNull();
+    act(() => {
+      vi.advanceTimersByTime(2100);
+    });
+    expect(document.querySelector(".pick-mic-timer")?.textContent).toBe("0:02");
+
+    // Continue painting while recording!
+    fireEvent.click(document.querySelector('button[aria-pressed="false"].intent-adopt')!);
+    fireEvent.click(document.querySelectorAll("#msg-m1 p")[1]);
+    expect(document.querySelector(".pick-dock-mic.is-recording")).not.toBeNull();
+
+    // Tap Send in Dock -> finishes recording, transcribes, and sends highlights + spoken note together!
+    await act(async () => {
+      fireEvent.click(document.querySelector(".pick-btn-send")!);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const sent = [...sock.frames()].reverse().find((f) => f.type === "send_message");
+    expect(String(sent?.content)).toContain("### 采纳");
+    expect(String(sent?.content)).toContain("### 提问");
+    expect(String(sent?.content)).toContain("### 补充说明\n第二个先做");
+    // Unrelated composer draft is untouched!
+    expect(textarea.value).toBe("Keep unrelated draft");
+    expect(document.querySelector(".messages.is-pick-mode")).toBeNull();
+  });
+
+  it("allows jumping from the normal voice recording bar into the highlighter pen without cancelling recording, and preserves highlights on retry", async () => {
+    fetchMock
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 502,
+        json: () => Promise.resolve({ error: "Transcribe timeout" }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: () => Promise.resolve({ text: "保留标注后的语音" }),
+      });
+
+    const sock = bootApp(true);
+    sock.receive({
+      type: "workspace_messages",
+      workspaceId: "w1",
+      messages: [
+        {
+          id: "m1",
+          kind: "agent",
+          agentId: "a1",
+          content: "Highlight me while talking",
+          timestamp: 1000,
+          status: "done",
+          events: [],
+        },
+      ],
+      hasMore: false,
+    });
+
+    // Start talking first from normal composer.
+    await act(async () => {
+      fireEvent.click(document.querySelector(".btn-voice")!);
+      await Promise.resolve();
+    });
+    expect(document.querySelector(".voice-bar-recording")).not.toBeNull();
+
+    // Jump straight into highlighter pen while still recording!
+    fireEvent.click(document.querySelector(".voice-btn-pen")!);
+    expect(document.querySelector(".messages.is-pick-mode")).not.toBeNull();
+    expect(document.querySelector(".pick-dock-mic.is-recording")).not.toBeNull();
+    expect(streams[0].tracks[0].stopped).toBe(false);
+
+    // Highlight text and finish recording to annotation note -> first transcribe fails.
+    fireEvent.click(document.querySelector("#msg-m1 p")!);
+    await act(async () => {
+      fireEvent.click(document.querySelector(".pick-dock-mic")!);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Error banner appears inside pick mode while keeping the highlight intact!
+    expect(document.querySelector(".voice-error-bar")?.textContent).toContain("Transcribe timeout");
+    expect(document.querySelector(".pick-count-btn")?.getAttribute("aria-label")).toBe("已选 1 处");
+
+    // Retry succeeds and populates the annotation note in the review drawer (and guards reload!).
+    await act(async () => {
+      fireEvent.click(document.querySelector(".voice-error-retry")!);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    fireEvent.click(document.querySelector(".pick-count-btn")!);
+    expect(document.querySelector(".pick-tray-voice-text")?.textContent).toContain(
+      "保留标注后的语音",
+    );
+  });
 });

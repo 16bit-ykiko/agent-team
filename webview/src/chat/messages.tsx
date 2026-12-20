@@ -79,8 +79,6 @@ export const MessageItem = memo(function MessageItem({
   compact,
   highlight,
   pickMode,
-  wholePickOrder,
-  onToggleWholePick,
   onQuote,
   onLoadSubagentEvents,
   onCancelSubagent,
@@ -94,8 +92,6 @@ export const MessageItem = memo(function MessageItem({
   compact?: boolean;
   highlight?: boolean;
   pickMode?: boolean;
-  wholePickOrder?: number;
-  onToggleWholePick?: (msg: Message) => void;
   onOpenWorkspace?: (workspaceId: string) => void;
   onOpenAgent?: (agentId: string, anchor: HTMLElement) => void;
   onQuote?: (msg: Message) => void;
@@ -216,32 +212,12 @@ export const MessageItem = memo(function MessageItem({
     <div className="avatar-user">?</div>
   );
 
-  const canPickWhole = !!body.trim() || (msg.images?.length ?? 0) > 0;
-  const wholePickButton =
-    pickMode && onToggleWholePick && canPickWhole ? (
-      <button
-        type="button"
-        className={`pick-msg-toggle${wholePickOrder != null ? " is-picked" : ""}`}
-        aria-pressed={wholePickOrder != null}
-        title={wholePickOrder != null ? "取消选择整条消息" : "选择整条消息"}
-        onClick={() => onToggleWholePick(msg)}
-      >
-        {wholePickOrder != null ? (
-          <span className="pick-order-badge">{wholePickOrder}</span>
-        ) : (
-          <span className="pick-msg-dot" aria-hidden="true" />
-        )}
-        <span>整条</span>
-      </button>
-    ) : null;
-
   return (
     <SessionLinkContext.Provider value={sessionLinks}>
       <TurnRunningContext.Provider value={streaming}>
         <div
           id={`msg-${msg.id}`}
-          data-pick-whole-order={wholePickOrder != null ? String(wholePickOrder) : undefined}
-          className={`message${isUser ? " message-user" : " message-agent"}${compact ? " message-compact" : ""}${highlight ? " message-highlight" : ""}${msg.status === "queued" ? " message-queued" : ""}${msg.status === "error" ? " message-error" : ""}${wholePickOrder != null ? " message-picked" : ""}`}
+          className={`message${isUser ? " message-user" : " message-agent"}${compact ? " message-compact" : ""}${highlight ? " message-highlight" : ""}${msg.status === "queued" ? " message-queued" : ""}${msg.status === "error" ? " message-error" : ""}`}
         >
           {!compact && (
             <div className="message-head">
@@ -300,7 +276,6 @@ export const MessageItem = memo(function MessageItem({
                   <span className="message-time">{time}</span>
                   {streaming && <span className="streaming-dot" />}
                   {activity && <span className="activity-label">{activity}</span>}
-                  {wholePickButton}
                   {!streaming && quoteButton}
                 </div>
                 {hasStatus && <MessageStatus msg={msg} />}
@@ -314,7 +289,6 @@ export const MessageItem = memo(function MessageItem({
                   <span className="message-time">{time}</span>
                   {streaming && <span className="streaming-dot" />}
                   {activity && <span className="activity-label">{activity}</span>}
-                  {wholePickButton}
                   {!streaming && quoteButton}
                 </div>
                 {hasStatus && <MessageStatus msg={msg} />}
@@ -400,6 +374,7 @@ export const MessageItem = memo(function MessageItem({
               (msg.content || detailEvents.length > 0) &&
               !workInFlight(detailEvents) && <WaitingIndicator progress={progressOf(msg)} />}
           </div>
+          {pickMode && <div className="ink-layer" aria-hidden="true" />}
         </div>
       </TurnRunningContext.Provider>
     </SessionLinkContext.Provider>

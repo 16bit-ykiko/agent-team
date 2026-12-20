@@ -31,7 +31,7 @@ export function Transcript({
 }) {
   const { workspaces, loadSubagentEvents, cancelSubagent, cancelQueued, loadMessageDetails } =
     server;
-  const { pickMode, handleMessagesPickClick, wholePickOrders, handleToggleWholePick } = picks;
+  const { pickMode } = picks;
   const { onMessagesScrollTrack, highlightMsgId, messagesEndRef } = scroll;
   const mediaUrlOf = useMemo(() => {
     const byWs = new Map<string, (src: string) => string | null>();
@@ -95,7 +95,6 @@ export function Transcript({
       className={pickMode ? "messages is-pick-mode" : "messages"}
       ref={messagesContainerRef}
       onScroll={onMessagesScrollTrack}
-      onClickCapture={pickMode ? handleMessagesPickClick : undefined}
     >
       <FileOpenContext.Provider value={fileOpener(activeWs.id)}>
         <MediaUrlContext.Provider value={mediaUrlOf(activeWs.id)}>
@@ -137,8 +136,6 @@ export function Transcript({
                       compact={compact}
                       highlight={msg.id === highlightMsgId}
                       pickMode={pickMode}
-                      wholePickOrder={wholePickOrders.get(msg.id)}
-                      onToggleWholePick={handleToggleWholePick}
                       onQuote={handleQuote}
                       onLoadSubagentEvents={onLoadSubagentEvents}
                       onCancelSubagent={onCancelSubagent}

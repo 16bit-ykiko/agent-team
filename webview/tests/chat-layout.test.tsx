@@ -407,4 +407,26 @@ describe("the transcript's rules", () => {
     expect(userMsg.querySelector(".message-head")).not.toBeNull();
     expect(userMsg.querySelector(".message-head .avatar-user-img img")).not.toBeNull();
   });
+
+  it("keeps the 52px frosted pen dock single-row, strips metadata borders, and preserves 44px preview bar height", () => {
+    const phone = "@media (max-width: 768px), (max-height: 500px)";
+    const dock = rule(".pick-bar");
+    expect(dock.body).toMatch(/flex-wrap:\s*nowrap/);
+    expect(dock.body).toMatch(/height:\s*52px/);
+
+    const status = rule(".status-chip");
+    expect(status.body).toMatch(/border:\s*none/);
+    expect(status.body).toMatch(/background:\s*transparent/);
+
+    const mobileIcon = rule(".composer-icon-btn", phone);
+    expect(mobileIcon.body).toMatch(/width:\s*44px/);
+    expect(mobileIcon.body).toMatch(/height:\s*44px/);
+
+    const mobileSend = rule(".btn-primary-slot", phone);
+    expect(mobileSend.body).toMatch(/width:\s*36px/);
+    expect(mobileSend.body).toMatch(/height:\s*36px/);
+
+    const previewBar = rule('nav#ui-preview[data-managed="true"]');
+    expect(previewBar.body).toMatch(/min-height:\s*44px/);
+  });
 });

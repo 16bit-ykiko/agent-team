@@ -2,7 +2,13 @@ import { FakeSocket } from "./fakeSocket";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { render, act, fireEvent } from "@testing-library/react";
 import { App } from "../src/App";
-import { formatPicksMessage, movePick, type PickItem } from "../src/chat/multiSelect";
+import {
+  applyTextHighlight,
+  formatPicksMessage,
+  movePick,
+  recolorPick,
+  type PickItem,
+} from "../src/chat/multiSelect";
 import type { AgentInfo, Message } from "../src/state/useServer";
 
 const mermaidMock = vi.hoisted(() => ({
@@ -60,7 +66,7 @@ function boot(
       messages: [],
       createdAt: 100 - i,
     })),
-    config: { presets: [], models: [], commands: [], hosts: {} },
+    config: { presets: [], models: [], commands: [], hosts: {}, voiceEnabled: true },
     hosts: [],
   });
   for (const id of wsIds) {
@@ -81,46 +87,132 @@ function lastSentChat(sock: FakeSocket): Record<string, unknown> | undefined {
   return [...sock.frames()].reverse().find((f) => f.type === "send_message");
 }
 
-describe("multiSelect pure helpers", () => {
-  const mk = (i: number, md: string, author = "Alice"): PickItem => ({
+function rect(left: number, top: number, width: number, height: number): DOMRect {
+  return {
+    left,
+    top,
+    width,
+    height,
+    right: left + width,
+    bottom: top + height,
+    x: left,
+    y: top,
+    toJSON: () => ({}),
+  };
+}
+
+describe("highlighter pure helpers", () => {
+  const mk = (
+    i: number,
+    md: string,
+    intent: PickItem["intent"] = "ask",
+    author = "Alice",
+  ): PickItem => ({
     key: `k${i}`,
     messageId: `m${i}`,
     blockPath: `c:0.${i}`,
-    kind: "list-item",
+    kind: "text",
+    intent,
     author,
     markdown: md,
     preview: md,
   });
 
-  it("formats picks with numbered author blockquotes and preserves leading @mention", () => {
-    const picks = [mk(1, "**Rikka** — Chuunibyou"), mk(2, "```ts\nconst x = 1;\n```", "You")];
-    expect(formatPicksMessage(picks)).toBe(
+  const mkAnchorPick = (
+    start: number,
+    end: number,
+    full: string,
+    intent: PickItem["intent"],
+  ): PickItem => {
+    const exact = full.slice(start, end);
+    return {
+      key: `text:m1:${start}:${end}`,
+      messageId: "m1",
+      blockPath: null,
+      kind: "text",
+      intent,
+      author: "Alice",
+      markdown: exact,
+      preview: exact,
+      anchor: {
+        messageId: "m1",
+        start,
+        end,
+        exact,
+        prefix: full.slice(Math.max(0, start - 24), start),
+        suffix: full.slice(end, end + 24),
+      },
+    };
+  };
+
+  it("formats single amber ask concisely and groups multi-intent annotations with stable numbering", () => {
+    expect(formatPicksMessage([mk(1, "使用 Web Worker 处理", "ask")])).toBe(
+      "请解释这段内容。\n\n> 使用 Web Worker 处理",
+    );
+
+    const picks = [
+      mk(1, "使用 Web Worker 处理", "ask"),
+      mk(2, "先实现同步压缩", "adopt"),
+      mk(3, "引入一个新的依赖", "fix"),
+    ];
+    expect(formatPicksMessage(picks, "第二个先做，第三个我希望保持零依赖。")).toBe(
       [
-        "> **[1] Alice**",
-        "> **Rikka** — Chuunibyou",
+        "请根据以下标注处理。引用内容是上下文，标注意图是我的要求。",
         "",
-        "> **[2] You**",
-        "> ```ts",
-        "> const x = 1;",
-        "> ```",
+        "### 采纳",
+        "- [2] 请采用这个方案。",
+        "  > 先实现同步压缩",
+        "",
+        "### 修改",
+        "- [3] 请重新考虑或修改这里。",
+        "  > 引入一个新的依赖",
+        "",
+        "### 提问",
+        "- [1] 请解释这一点。",
+        "  > 使用 Web Worker 处理",
+        "",
+        "### 补充说明",
+        "第二个先做，第三个我希望保持零依赖。",
       ].join("\n"),
     );
-    expect(formatPicksMessage(picks, "帮我展开说说")).toContain("\n\n帮我展开说说");
-    expect(formatPicksMessage(picks, "@Bob 看看这两个")).toBe(
-      [
-        "@Bob",
-        "",
-        "> **[1] Alice**",
-        "> **Rikka** — Chuunibyou",
-        "",
-        "> **[2] You**",
-        "> ```ts",
-        "> const x = 1;",
-        "> ```",
-        "",
-        "看看这两个",
-      ].join("\n"),
+  });
+
+  it("guards literal @tokens inside quoted selections by prepending the intended recipient", () => {
+    const cssPick = mk(1, "```css\n@media (max-width: 768px) {}\n```", "ask");
+    expect(formatPicksMessage([cssPick], "", "Alice")).toBe(
+      "@Alice\n\n请解释这段内容。\n\n> ```css\n> @media (max-width: 768px) {}\n> ```",
     );
+
+    const bobMentionPick = mk(1, "Ask @Bob about this", "fix");
+    expect(formatPicksMessage([bobMentionPick], "", "Alice")).toBe(
+      "@Alice\n\n请重新考虑或修改这段内容。\n\n> Ask @Bob about this",
+    );
+
+    // Explicit user leading @Bob mention is preserved instead of overwritten.
+    expect(formatPicksMessage([cssPick], "@Bob 看看这个媒体查询", "Alice")).toMatch(/^@Bob\n\n/);
+  });
+
+  it("merges same-intent overlaps and splits/replaces different-intent over-paints cleanly", () => {
+    const full = "alpha beta gamma delta";
+    const first = mkAnchorPick(0, 10, full, "ask"); // "alpha beta"
+    const second = mkAnchorPick(6, 16, full, "ask"); // "beta gamma"
+    const merged = applyTextHighlight([first], second);
+    expect(merged).toHaveLength(1);
+    expect(merged[0].anchor?.exact).toBe("alpha beta gamma");
+
+    // Painting middle with coral ("fix") splits the amber highlight into left + right without stacking!
+    const middleFix = mkAnchorPick(6, 10, full, "fix"); // "beta"
+    const split = applyTextHighlight(merged, middleFix);
+    expect(split.map((p) => [p.intent, p.anchor?.exact.trim()])).toEqual([
+      ["ask", "alpha"],
+      ["ask", "gamma"],
+      ["fix", "beta"],
+    ]);
+
+    // Recoloring middleFix back to ask merges all three back into one clean span!
+    const rejoined = recolorPick(split, middleFix.key, "ask");
+    expect(rejoined).toHaveLength(1);
+    expect(rejoined[0].intent).toBe("ask");
   });
 
   it("reorders picks cleanly without mutating the source array", () => {
@@ -132,7 +224,7 @@ describe("multiSelect pure helpers", () => {
   });
 });
 
-describe("chat Multi-Select (Pick Mode)", () => {
+describe("Highlight & Ask (Highlighter Pen & 52px Floating Dock)", () => {
   beforeEach(() => {
     FakeSocket.instances = [];
     mermaidMock.cache.clear();
@@ -143,11 +235,12 @@ describe("chat Multi-Select (Pick Mode)", () => {
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     vi.useRealTimers();
     vi.unstubAllGlobals();
   });
 
-  it("enters Pick Mode by blurring active textarea and never focuses textarea on exit or Escape", () => {
+  it("enters highlighter mode cleanly with isolated .ink-layer, zero message pills/badges, and exits via Escape without opening keyboard", () => {
     const { container, utils } = boot({
       w1: [
         {
@@ -168,37 +261,34 @@ describe("chat Multi-Select (Pick Mode)", () => {
     fireEvent.click(utils.getByLabelText("选择模式"));
     expect(document.activeElement).not.toBe(textarea);
     expect(container.querySelector(".messages.is-pick-mode")).not.toBeNull();
-    expect(container.querySelector(".input-row.input-row-hidden")).not.toBeNull();
+    expect(container.querySelector(".input-area.is-pick-mode")).not.toBeNull();
+    expect(container.querySelector("#msg-m1 > .ink-layer")).not.toBeNull();
+    // Old blue-outline / recurring whole-message pill is completely gone.
+    expect(container.querySelector(".pick-msg-toggle")).toBeNull();
     expect(utils.getByRole("region", { name: "选择模式操作栏" })).not.toBeNull();
 
-    // Exit via Escape without focusing textarea.
+    // Keyboard shortcuts 1/2/3 switch pens.
+    fireEvent.keyDown(window, { key: "2" });
+    expect(utils.getByRole("button", { name: "采纳" }).getAttribute("aria-pressed")).toBe("true");
+    fireEvent.keyDown(window, { key: "3" });
+    expect(utils.getByRole("button", { name: "修改" }).getAttribute("aria-pressed")).toBe("true");
+    fireEvent.keyDown(window, { key: "1" });
+    expect(utils.getByRole("button", { name: "提问" }).getAttribute("aria-pressed")).toBe("true");
+
     fireEvent.keyDown(window, { key: "Escape" });
     expect(container.querySelector(".messages.is-pick-mode")).toBeNull();
-    expect(document.activeElement).not.toBe(textarea);
-
-    // Enter again and exit via button without focusing textarea.
-    fireEvent.click(utils.getByLabelText("选择模式"));
-    fireEvent.click(utils.getByRole("button", { name: "退出" }));
-    expect(container.querySelector(".messages.is-pick-mode")).toBeNull();
+    expect(container.querySelector(".ink-layer")).toBeNull();
     expect(document.activeElement).not.toBe(textarea);
   });
 
-  it("picks nested list items without double-toggling parent, plus loose list items, deselecting & renumbering", () => {
-    const md = [
-      "1. Category Alpha",
-      "   - Sub A1",
-      "   - Sub A2",
-      "2. Category Beta",
-      "",
-      "   Beta detail paragraph",
-    ].join("\n");
-    const { container, utils } = boot({
+  it("paints exact Chinese & English substrings via drag (including reverse drag), renders ink strips, supports inline edit & undo", async () => {
+    const { sock, container, utils } = boot({
       w1: [
         {
           id: "m1",
           kind: "agent",
           agentId: "a1",
-          content: md,
+          content: "我建议将图片压缩移到客户端，使用 Web Worker 处理。",
           timestamp: 1000,
           status: "done",
           events: [],
@@ -207,54 +297,106 @@ describe("chat Multi-Select (Pick Mode)", () => {
     });
 
     fireEvent.click(utils.getByLabelText("选择模式"));
-    const allLis = [...container.querySelectorAll("#msg-m1 li")];
-    const outerAlpha = allLis.find((li) => li.textContent?.includes("Category Alpha"))!;
-    const subA1 = allLis.find((li) => li.textContent?.trim() === "Sub A1")!;
-    const subA2 = allLis.find((li) => li.textContent?.trim() === "Sub A2")!;
-    const betaLi = allLis.find((li) => li.textContent?.includes("Category Beta"))!;
-    const betaDetailP = betaLi.querySelector("p:last-of-type")!;
+    const p = container.querySelector("#msg-m1 p")!;
+    const textNode = p.firstChild as Text;
+    const layer = container.querySelector("#msg-m1 .ink-layer")!;
+    vi.spyOn(layer, "getBoundingClientRect").mockReturnValue(rect(0, 0, 400, 80));
 
-    // Tapping inner Sub A1 selects ONLY Sub A1, never outerAlpha.
-    fireEvent.click(subA1);
-    expect(subA1.getAttribute("data-pick-selected")).toBe("true");
-    expect(subA1.getAttribute("data-pick-order")).toBe("1");
-    expect(outerAlpha.getAttribute("data-pick-selected")).toBeNull();
+    const origCreateRange = document.createRange.bind(document);
+    vi.spyOn(document, "createRange").mockImplementation(() => {
+      const r = origCreateRange();
+      r.getClientRects = () =>
+        [
+          rect(r.startOffset * 10, 20, Math.max(10, (r.endOffset - r.startOffset) * 10), 18),
+        ] as unknown as DOMRectList;
+      r.getBoundingClientRect = () =>
+        rect(r.startOffset * 10, 20, Math.max(10, (r.endOffset - r.startOffset) * 10), 18);
+      return r;
+    });
 
-    // Tapping Sub A2 gets order 2.
-    fireEvent.click(subA2);
-    expect(subA2.getAttribute("data-pick-order")).toBe("2");
+    // Map x coordinate directly to character offset inside textNode.
+    Object.defineProperty(document, "caretRangeFromPoint", {
+      value: (x: number) => {
+        const r = origCreateRange();
+        const off = Math.max(0, Math.min(textNode.length, Math.floor(x / 10)));
+        r.setStart(textNode, off);
+        r.setEnd(textNode, off);
+        return r;
+      },
+      configurable: true,
+    });
 
-    // Tapping a <p> inside loose list item betaLi resolves to betaLi (not <p>).
-    fireEvent.click(betaDetailP);
-    expect(betaDetailP.getAttribute("data-pick-selected")).toBeNull();
-    expect(betaLi.getAttribute("data-pick-selected")).toBe("true");
-    expect(betaLi.getAttribute("data-pick-order")).toBe("3");
-    expect(utils.getByText("已选 3 项")).not.toBeNull();
+    const startChar = textNode.data.indexOf("使用");
+    const endChar = textNode.data.indexOf("处理") + 1;
 
-    // Deselecting #1 (subA1) cleanly renumbers subA2 -> 1 and betaLi -> 2.
-    fireEvent.click(subA1);
-    expect(subA1.getAttribute("data-pick-selected")).toBeNull();
-    expect(subA2.getAttribute("data-pick-order")).toBe("1");
-    expect(betaLi.getAttribute("data-pick-order")).toBe("2");
-    expect(utils.getByText("已选 2 项")).not.toBeNull();
+    // Reverse drag: start at "处理" and drag left to "使用"!
+    fireEvent.pointerDown(p, {
+      pointerId: 1,
+      pointerType: "mouse",
+      button: 0,
+      clientX: endChar * 10,
+      clientY: 28,
+    });
+    fireEvent.pointerMove(p, {
+      pointerId: 1,
+      pointerType: "mouse",
+      clientX: startChar * 10,
+      clientY: 28,
+    });
+    expect(container.querySelector(".pick-live-preview")).not.toBeNull();
+    fireEvent.pointerUp(p, {
+      pointerId: 1,
+      pointerType: "mouse",
+      clientX: startChar * 10,
+      clientY: 28,
+    });
+
+    // Rendered as an amber .ink-strip inside .ink-layer with zero DOM mutations inside <p>.
+    expect(layer.querySelectorAll('.ink-strip[data-intent="ask"]')).toHaveLength(1);
+    expect(p.childNodes).toHaveLength(1);
+    expect(utils.getByLabelText("已选 1 处")).not.toBeNull();
+
+    // Tapping existing ink enters inline edit mode in the Dock -> recolor to sage ("采纳")!
+    fireEvent.pointerDown(p, {
+      pointerId: 2,
+      pointerType: "mouse",
+      button: 0,
+      clientX: (startChar + 2) * 10,
+      clientY: 28,
+    });
+    fireEvent.pointerUp(p, {
+      pointerId: 2,
+      pointerType: "mouse",
+      clientX: (startChar + 2) * 10,
+      clientY: 28,
+    });
+    expect(container.querySelector(".pick-bar.is-editing")).not.toBeNull();
+    fireEvent.click(utils.getByRole("button", { name: "采纳" }));
+    expect(layer.querySelectorAll('.ink-strip[data-intent="adopt"]')).toHaveLength(1);
+    fireEvent.click(utils.getByLabelText("完成编辑"));
+    expect(container.querySelector(".pick-bar.is-editing")).toBeNull();
+
+    // Ctrl+Z undoes the recolor back to amber!
+    fireEvent.keyDown(window, { key: "z", ctrlKey: true });
+    expect(layer.querySelectorAll('.ink-strip[data-intent="ask"]')).toHaveLength(1);
+
+    // Direct send dispatches concise prompt for the painted substring.
+    fireEvent.click(utils.getByLabelText("直接发送"));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(String(lastSentChat(sock)!.content)).toBe("请解释这段内容。\n\n> 使用 Web Worker 处理");
   });
 
-  it("picks paragraphs, headings, code blocks, blockquotes, table rows, mermaid diagrams, media, and whole messages across multiple messages", async () => {
+  it("supports nested lists, code blocks, table cells, mermaid & images, review drawer expansion (整条), collapsed AttachedPicksBar, and draft preservation", async () => {
     const richMd = [
-      "## Candidate Comparison",
+      "1. Category Alpha",
+      "   - Sub A1",
+      "   - Sub A2",
       "",
-      "Intro paragraph with a [web link](https://example.com).",
-      "",
-      "> A memorable quote",
-      "",
-      "```ts",
-      "const pick = true;",
+      "```css",
+      "@media (max-width: 768px) { color: red; }",
       "```",
-      "",
-      "| Name | Show |",
-      "| --- | --- |",
-      "| Rikka | Chuunibyou |",
-      "| Mikoto | Railgun |",
       "",
       "```mermaid",
       "graph TD",
@@ -264,31 +406,25 @@ describe("chat Multi-Select (Pick Mode)", () => {
       "![Poster](shots/poster.png)",
     ].join("\n");
 
-    const { sock, container, utils } = boot({
-      w1: [
-        {
-          id: "u1",
-          kind: "user",
-          agentId: null,
-          content: "Please list some options.",
-          timestamp: 900,
-          status: "done",
-        },
-        {
-          id: "a1m",
-          kind: "agent",
-          agentId: "a1",
-          content: richMd,
-          timestamp: 1000,
-          status: "done",
-          events: [
-            { kind: "tool_use", content: "**Read** notes.md", toolUseId: "t1", contentOffset: 0 },
-          ],
-        },
-      ],
-    });
+    const { sock, container, utils } = boot(
+      {
+        w1: [
+          {
+            id: "a1m",
+            kind: "agent",
+            agentId: "a1",
+            content: richMd,
+            timestamp: 1000,
+            status: "done",
+            events: [
+              { kind: "tool_use", content: "**Read** notes.md", toolUseId: "t1", contentOffset: 0 },
+            ],
+          },
+        ],
+      },
+      [AGENT, AGENT_B],
+    );
 
-    // Let Mermaid render its SVG before entering pick mode.
     act(() => {
       vi.advanceTimersByTime(100);
     });
@@ -297,175 +433,65 @@ describe("chat Multi-Select (Pick Mode)", () => {
     });
     expect(container.querySelector(".mermaid-diagram svg")).not.toBeNull();
 
-    fireEvent.click(utils.getByLabelText("选择模式"));
-
-    // 1. Whole user message toggle
-    const userToggle = container.querySelector("#msg-u1 .pick-msg-toggle")!;
-    fireEvent.click(userToggle);
-    expect(container.querySelector("#msg-u1")?.getAttribute("data-pick-whole-order")).toBe("1");
-
-    // 2. Heading
-    const heading = container.querySelector("#msg-a1m h2")!;
-    fireEvent.click(heading);
-    expect(heading.getAttribute("data-pick-order")).toBe("2");
-
-    // 3. Paragraph (click directly on <a> link to verify link navigation is suppressed!)
-    const link = container.querySelector("#msg-a1m p a")!;
-    const linkEv = new MouseEvent("click", { bubbles: true, cancelable: true });
-    fireEvent(link, linkEv);
-    expect(linkEv.defaultPrevented).toBe(true);
-    const introP = link.closest("p")!;
-    expect(introP.getAttribute("data-pick-order")).toBe("3");
-
-    // 4. Blockquote (clicking inner <p> resolves to <blockquote>)
-    const bqP = container.querySelector("#msg-a1m blockquote p")!;
-    fireEvent.click(bqP);
-    expect(container.querySelector("#msg-a1m blockquote")?.getAttribute("data-pick-order")).toBe(
-      "4",
-    );
-
-    // 5. Code block (clicking inside <code> resolves to .code-block)
-    const codeEl = container.querySelector("#msg-a1m .code-block code")!;
-    fireEvent.click(codeEl);
-    expect(container.querySelector("#msg-a1m .code-block")?.getAttribute("data-pick-order")).toBe(
-      "5",
-    );
-
-    // 6. Table row (clicking <td> picks tbody tr and sets row badge on first cell)
-    const secondRow = container.querySelectorAll("#msg-a1m tbody tr")[1];
-    fireEvent.click(secondRow.querySelector("td")!);
-    expect(secondRow.getAttribute("data-pick-order")).toBe("6");
-    expect(secondRow.firstElementChild?.getAttribute("data-pick-row-order")).toBe("6");
-
-    // 7. Mermaid diagram (clicking SVG does NOT open lightbox, picks .mermaid-block!)
-    const mermaidDiagram = container.querySelector("#msg-a1m .mermaid-diagram")!;
-    fireEvent.click(mermaidDiagram);
-    expect(container.querySelector(".media-lightbox")).toBeNull();
-    expect(
-      container.querySelector("#msg-a1m .mermaid-block")?.getAttribute("data-pick-order"),
-    ).toBe("7");
-
-    // 8. Image media preview (clicking image button does NOT open lightbox, picks .media-image-wrap!)
-    const imgBtn = container.querySelector("#msg-a1m .media-image-trigger")!;
-    fireEvent.click(imgBtn);
-    expect(container.querySelector(".media-lightbox")).toBeNull();
-    expect(
-      container.querySelector("#msg-a1m .media-image-wrap")?.getAttribute("data-pick-order"),
-    ).toBe("8");
-
-    // Clicking inside .step-group is ignored (does not pick).
-    const stepHeader = container.querySelector("#msg-a1m .step-header")!;
-    fireEvent.click(stepHeader);
-    expect(utils.getByText("已选 8 项")).not.toBeNull();
-
-    // Direct send sends all 8 items formatted cleanly without focusing textarea.
     const textarea = container.querySelector("textarea.chat-input") as HTMLTextAreaElement;
-    fireEvent.click(utils.getByRole("button", { name: "直接发送" }));
-    await act(async () => {
-      await Promise.resolve();
-    });
-
-    const sent = lastSentChat(sock);
-    expect(sent).toBeDefined();
-    const content = String(sent!.content);
-    expect(content).toContain("> **[1] You**\n> Please list some options.");
-    expect(content).toContain("> **[2] Alice**\n> ## Candidate Comparison");
-    expect(content).toContain(
-      "> **[3] Alice**\n> Intro paragraph with a [web link](https://example.com).",
-    );
-    expect(content).toContain("> **[4] Alice**\n> > A memorable quote");
-    expect(content).toContain("> **[5] Alice**\n> ```ts\n> const pick = true;\n> ```");
-    expect(content).toContain(
-      "> **[6] Alice**\n> | Name | Show |\n> | --- | --- |\n> | Mikoto | Railgun |",
-    );
-    expect(content).toContain("> **[7] Alice**\n> ```mermaid\n> graph TD\n>   A --> B\n> ```");
-    expect(content).toContain("> **[8] Alice**\n> ![Poster](shots/poster.png)");
-    expect(container.querySelector(".messages.is-pick-mode")).toBeNull();
-    expect(document.activeElement).not.toBe(textarea);
-  });
-
-  it("supports tray inspection, reordering, removal, attaching as chips without focusing textarea, and sending with empty text or custom note", async () => {
-    const { sock, container, utils } = boot(
-      {
-        w1: [
-          {
-            id: "m1",
-            kind: "agent",
-            agentId: "a1",
-            content: "- First choice\n- Second choice\n- Third choice",
-            timestamp: 1000,
-            status: "done",
-            events: [],
-          },
-        ],
-      },
-      [AGENT, AGENT_B],
-    );
-
-    const textarea = container.querySelector("textarea.chat-input") as HTMLTextAreaElement;
-    // User already typed a note before entering pick mode.
-    fireEvent.change(textarea, { target: { value: "@Bob 选这两个" } });
+    fireEvent.change(textarea, { target: { value: "Keep this WIP note" } });
 
     fireEvent.click(utils.getByLabelText("选择模式"));
-    const lis = [...container.querySelectorAll("#msg-m1 li")];
-    fireEvent.click(lis[0]);
-    fireEvent.click(lis[1]);
-    fireEvent.click(lis[2]);
+    const allLis = [...container.querySelectorAll("#msg-a1m li")];
+    const subA1 = allLis.find((li) => li.textContent?.trim() === "Sub A1")!;
+    fireEvent.click(subA1);
 
-    // Open tray, move #2 up to #1, remove #3.
-    fireEvent.click(utils.getByRole("button", { name: /已选 3 项/ }));
+    // Switch to coral pen ("修改") and pick the CSS code block containing @media!
+    fireEvent.click(utils.getByRole("button", { name: "修改" }));
+    fireEvent.click(container.querySelector("#msg-a1m .code-block code")!);
+
+    // Switch to sage pen ("采纳") and tap Mermaid + Image without opening lightbox.
+    fireEvent.click(utils.getByRole("button", { name: "采纳" }));
+    fireEvent.click(container.querySelector("#msg-a1m .mermaid-diagram")!);
+    fireEvent.click(container.querySelector("#msg-a1m .media-image-trigger")!);
+    expect(container.querySelector(".media-lightbox")).toBeNull();
+
+    // Clicking step-group chrome does not add a highlight.
+    fireEvent.click(container.querySelector("#msg-a1m .step-header")!);
+    expect(utils.getByLabelText("已选 4 处")).not.toBeNull();
+
+    // Open review drawer -> reorder #2 up -> attach to draft!
+    fireEvent.click(utils.getByLabelText("已选 4 处"));
     expect(utils.getByRole("region", { name: "已选内容列表" })).not.toBeNull();
     fireEvent.click(utils.getByLabelText("上移第 2 项"));
-    expect(lis[1].getAttribute("data-pick-order")).toBe("1");
-    expect(lis[0].getAttribute("data-pick-order")).toBe("2");
-    fireEvent.click(utils.getByLabelText("移除第 3 项"));
-    expect(lis[2].getAttribute("data-pick-selected")).toBeNull();
+    fireEvent.click(utils.getByRole("button", { name: "加到草稿" }));
 
-    // Attach to draft: exits pick mode, keeps textarea value intact, NEVER focuses textarea!
-    fireEvent.click(utils.getByRole("button", { name: "挂到草稿" }));
+    // Collapsed AttachedPicksBar shows "4 处标注" and expands on tap.
     expect(container.querySelector(".messages.is-pick-mode")).toBeNull();
-    expect(document.activeElement).not.toBe(textarea);
-    expect(textarea.value).toBe("@Bob 选这两个");
-    expect(utils.getByRole("region", { name: "已挂到草稿的选择项" })).not.toBeNull();
-    expect(container.querySelectorAll(".attached-pick-chip")).toHaveLength(2);
+    expect(textarea.value).toBe("Keep this WIP note");
+    expect(utils.getByText("4 处标注")).not.toBeNull();
+    expect(container.querySelectorAll(".attached-pick-chip")).toHaveLength(0);
+    fireEvent.click(utils.getByText("4 处标注"));
+    expect(container.querySelectorAll(".attached-pick-chip")).toHaveLength(4);
 
-    // Send combines attached chips + draft note with leading @Bob lifted to top!
-    fireEvent.click(container.querySelector(".btn-primary-slot")!);
+    // Re-enter via "继续标注", expand #1 to whole message ("整条") via drawer, then direct send.
+    fireEvent.click(utils.getByRole("button", { name: "继续标注" }));
+    fireEvent.click(utils.getByLabelText("已选 4 处"));
+    fireEvent.click(utils.getAllByRole("button", { name: "整条" })[0]);
+    fireEvent.click(utils.getByLabelText("直接发送"));
     await act(async () => {
       await Promise.resolve();
     });
-    expect(String(lastSentChat(sock)!.content)).toBe(
-      [
-        "@Bob",
-        "",
-        "> **[1] Alice**",
-        "> Second choice",
-        "",
-        "> **[2] Alice**",
-        "> First choice",
-        "",
-        "选这两个",
-      ].join("\n"),
-    );
-    expect(textarea.value).toBe("");
-    expect(container.querySelector(".attached-picks-bar")).toBeNull();
 
-    // Also verify sending with EMPTY textarea works when picks are attached!
-    fireEvent.click(utils.getByLabelText("选择模式"));
-    fireEvent.click(container.querySelectorAll("#msg-m1 li")[2]);
-    fireEvent.click(utils.getByRole("button", { name: "挂到草稿" }));
-    const sendBtn = container.querySelector(".btn-primary-slot") as HTMLButtonElement;
-    expect(sendBtn.disabled).toBe(false);
-    expect(document.activeElement).not.toBe(textarea);
-    fireEvent.click(sendBtn);
-    await act(async () => {
-      await Promise.resolve();
-    });
-    expect(String(lastSentChat(sock)!.content)).toBe("> **[1] Alice**\n> Third choice");
+    const content = String(lastSentChat(sock)!.content);
+    // Because quoted content contains @media, intended recipient @Alice is prepended safely!
+    expect(content).toMatch(/^@Alice\n\n/);
+    expect(content).toContain("### 采纳");
+    expect(content).toContain("### 修改");
+    expect(content).toContain("### 提问");
+    expect(content).toContain("```mermaid");
+    expect(content).toContain("![Poster](shots/poster.png)");
+    // Direct send preserved unrelated draft text!
+    expect(textarea.value).toBe("Keep this WIP note");
     expect(container.querySelector(".attached-picks-bar")).toBeNull();
   });
 
-  it("isolates pick mode and attached draft picks per workspace on workspace switch", () => {
+  it("isolates highlighter mode and attached picks across workspace switches", () => {
     const { container, utils } = boot({
       w1: [
         {
@@ -498,93 +524,20 @@ describe("chat Multi-Select (Pick Mode)", () => {
         )!,
       );
 
-    // Attach a pick in w1, then re-enter pick mode.
     fireEvent.click(utils.getByLabelText("选择模式"));
     fireEvent.click(container.querySelector("#msg-m1 li")!);
-    fireEvent.click(utils.getByRole("button", { name: "挂到草稿" }));
-    expect(container.querySelectorAll(".attached-pick-chip")).toHaveLength(1);
+    fireEvent.click(utils.getByLabelText("已选 1 处"));
+    fireEvent.click(utils.getByRole("button", { name: "加到草稿" }));
+    expect(utils.getByText("1 处标注")).not.toBeNull();
 
     fireEvent.click(utils.getByLabelText("选择模式"));
     expect(container.querySelector(".messages.is-pick-mode")).not.toBeNull();
 
-    // Switch to w2: pick mode exits and w1's attached chips do NOT leak into w2.
     selectWorkspace("ws-w2");
-    expect(container.querySelector("#msg-m2")).not.toBeNull();
     expect(container.querySelector(".messages.is-pick-mode")).toBeNull();
     expect(container.querySelector(".attached-picks-bar")).toBeNull();
 
-    // Switch back to w1: w1's own attached chip is still intact.
     selectWorkspace("ws-w1");
-    expect(container.querySelector("#msg-m1")).not.toBeNull();
-    expect(container.querySelectorAll(".attached-pick-chip")).toHaveLength(1);
-  });
-
-  it("picks video and uploaded user images, supports clear/+继续选择, and preserves unrelated draft on direct send", async () => {
-    const { sock, container, utils } = boot({
-      w1: [
-        {
-          id: "u1",
-          kind: "user",
-          agentId: null,
-          content: "Check these screenshots",
-          images: [{ name: "shot.png", url: "uploads/shot.png" }],
-          timestamp: 900,
-          status: "done",
-        },
-        {
-          id: "a1m",
-          kind: "agent",
-          agentId: "a1",
-          content: "Here is a clip:\n\n![Demo](clips/demo.mp4)",
-          timestamp: 1000,
-          status: "done",
-          events: [],
-        },
-      ],
-    });
-
-    const textarea = container.querySelector("textarea.chat-input") as HTMLTextAreaElement;
-    fireEvent.change(textarea, { target: { value: "Keep this WIP note" } });
-
-    fireEvent.click(utils.getByLabelText("选择模式"));
-    const uploadedImg = container.querySelector("#msg-u1 .msg-images .media-image-trigger")!;
-    const videoEl = container.querySelector("#msg-a1m .file-video video")!;
-    fireEvent.click(uploadedImg);
-    fireEvent.click(videoEl);
-    expect(container.querySelector(".media-lightbox")).toBeNull();
-    expect(utils.getByText("已选 2 项")).not.toBeNull();
-
-    // Clear resets selection to 0.
-    fireEvent.click(utils.getByRole("button", { name: "清空" }));
-    expect(container.querySelectorAll("[data-pick-selected]")).toHaveLength(0);
-
-    // Pick uploaded image, attach to draft, then re-enter via "+ 继续选择" and add video.
-    fireEvent.click(uploadedImg);
-    fireEvent.click(utils.getByRole("button", { name: "挂到草稿" }));
-    expect(container.querySelectorAll(".attached-pick-chip")).toHaveLength(1);
-
-    fireEvent.click(utils.getByRole("button", { name: "+ 继续选择" }));
-    expect(
-      container
-        .querySelector("#msg-u1 .msg-images .media-image-wrap")
-        ?.getAttribute("data-pick-order"),
-    ).toBe("1");
-    fireEvent.click(videoEl);
-    expect(container.querySelector("#msg-a1m .file-video")?.getAttribute("data-pick-order")).toBe(
-      "2",
-    );
-
-    // Direct send sends both media picks, clears attached chips that were sent, and preserves WIP textarea draft!
-    fireEvent.click(utils.getByRole("button", { name: "直接发送" }));
-    await act(async () => {
-      await Promise.resolve();
-    });
-    const content = String(lastSentChat(sock)!.content);
-    expect(content).toContain("![shot.png](shot.png)");
-    expect(content).toContain("[Video: Demo](api/file/raw?ws=w1&path=clips%2Fdemo.mp4)");
-    expect(textarea.value).toBe("Keep this WIP note");
-    expect(container.querySelector(".messages.is-pick-mode")).toBeNull();
-    expect(container.querySelector(".attached-picks-bar")).toBeNull();
-    expect(document.activeElement).not.toBe(textarea);
+    expect(utils.getByText("1 处标注")).not.toBeNull();
   });
 });

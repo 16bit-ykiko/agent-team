@@ -1,7 +1,8 @@
-import { lazy, useCallback, useMemo, useState } from "react";
+import { lazy, useCallback, useMemo, useRef, useState } from "react";
 import { useServer } from "./state/useServer";
 import { SidePanel } from "./panels/SidePanel";
 import { Rail } from "./panels/Rail";
+import { Icon } from "./panels/Icon";
 import { UiBuilds } from "./shell/UiBuilds";
 import { LazyView } from "./shell/LazyView";
 import type { CodeQuote } from "./panels/FilesPanel";
@@ -75,7 +76,15 @@ export function App() {
   } = useWorkspaceNavigation(server, boardProjectId, closeAgentPopover, setNotice);
   const search = useHistorySearch(server, activeWsId, onSelectWorkspace);
   const { searchQuery, setSearchQuery, searchHits, jumpToMessage } = search;
-  const scroll = useTranscriptScroll(activeWs, server, messagesContainerRef, search, setNotice);
+  const isPaintingRef = useRef(false);
+  const scroll = useTranscriptScroll(
+    activeWs,
+    server,
+    messagesContainerRef,
+    search,
+    setNotice,
+    isPaintingRef,
+  );
   const {
     openPanel,
     panelPinned,
@@ -105,7 +114,7 @@ export function App() {
   );
   const composer = useComposer(activeWsId, server, textareaRef);
   const { insertText, getText, handleQuote } = composer;
-  const picks = useMessagePicks(activeWs, composer, messagesContainerRef);
+  const picks = useMessagePicks(activeWs, composer, messagesContainerRef, isPaintingRef);
   // Sessions and projects named in the chat, by their names as they are now;
   // recomputed only when one of those names changes.
   const namesKey = [...workspaces, ...projects].map((x) => `${x.id}\t${x.name}`).join("\n");
@@ -223,8 +232,13 @@ export function App() {
           ) : (
             <>
               <div className="empty-header mobile-only">
-                <button className="mobile-menu-btn" onClick={() => setSidebarOpen(true)}>
-                  &#9776;
+                <button
+                  type="button"
+                  className="mobile-menu-btn"
+                  aria-label="Open menu"
+                  onClick={() => setSidebarOpen(true)}
+                >
+                  <Icon name="menu" />
                 </button>
                 <span>Agent Team</span>
               </div>

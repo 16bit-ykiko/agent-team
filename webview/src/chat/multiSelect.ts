@@ -1,8 +1,18 @@
 import type { AgentInfo, Message } from "../state/useServer";
 import { codeText, selectionToMarkdown } from "./clipboard";
 import { originLabel } from "./messages";
+import {
+  createTextAnchor,
+  extractAnchorMarkdown,
+  type Intent,
+  type TextAnchor,
+  type TextIndex,
+} from "./textInk";
+
+export type { Intent, TextAnchor };
 
 export type PickKind =
+  | "text"
   | "message"
   | "list-item"
   | "paragraph"
@@ -18,12 +28,41 @@ export interface PickItem {
   messageId: string;
   blockPath: string | null;
   kind: PickKind;
+  intent: Intent;
   author: string;
   markdown: string;
   preview: string;
+  anchor?: TextAnchor;
 }
 
+export const INTENT_ORDER: readonly Intent[] = ["adopt", "fix", "ask"];
+
+export const INTENT_META: Record<
+  Intent,
+  { label: string; instruction: string; singlePrompt: string; color: string }
+> = {
+  ask: {
+    label: "提问",
+    instruction: "请解释这一点。",
+    singlePrompt: "请解释这段内容。",
+    color: "#e5c07b",
+  },
+  adopt: {
+    label: "采纳",
+    instruction: "请采用这个方案。",
+    singlePrompt: "请采用这段方案。",
+    color: "#98c379",
+  },
+  fix: {
+    label: "修改",
+    instruction: "请重新考虑或修改这里。",
+    singlePrompt: "请重新考虑或修改这段内容。",
+    color: "#e06c75",
+  },
+};
+
 export const PICK_KIND_LABEL: Record<PickKind, string> = {
+  text: "节选",
   message: "整条消息",
   "list-item": "列表项",
   paragraph: "段落",
@@ -36,7 +75,7 @@ export const PICK_KIND_LABEL: Record<PickKind, string> = {
 };
 
 const EXCLUDED_SELECTOR =
-  ".pick-msg-toggle, .step-group, .subagent-item, .banner, .forward-ref, .message-status, .working-indicator, .history-hint";
+  ".step-group, .subagent-item, .banner, .forward-ref, .message-status, .working-indicator, .history-hint";
 
 const CHROME_SELECTOR = ".copy-btn, .mermaid-bar, .mermaid-actions, .media-meta-bar";
 
@@ -50,12 +89,30 @@ export function blockPickKey(messageId: string, blockPath: string): string {
   return `block:${messageId}:${blockPath}`;
 }
 
+export function textPickKey(messageId: string, start: number, end: number): string {
+  return `text:${messageId}:${start}:${end}`;
+}
+
 export function messageAuthorOf(msg: Message, agents: AgentInfo[]): string {
   if (msg.kind === "user") {
     return msg.from ? originLabel(msg.from) : "You";
   }
   const agent = agents.find((a) => a.id === msg.agentId);
   return agent?.name ?? "Agent";
+}
+
+export function recipientFor(
+  agents: AgentInfo[],
+  explicitText = "",
+): { agent: AgentInfo | undefined; token: string | undefined } {
+  const mentionTarget = explicitText.match(/(?:^|\s)@(\S+)/)?.[1];
+  const agent =
+    agents.find((a) => a.name === mentionTarget || a.id === mentionTarget) ??
+    agents.find((a) => a.isDefault) ??
+    agents[0];
+  if (!agent) return { agent: undefined, token: undefined };
+  const token = /\s/.test(agent.name) ? agent.id : agent.name;
+  return { agent, token };
 }
 
 function truncatePreview(text: string): string {
@@ -80,7 +137,8 @@ function basenameOf(path: string): string {
 
 function plainPreviewOf(el: Element, stripNestedLists = false): string {
   const clone = el.cloneNode(true) as Element;
-  for (const node of clone.querySelectorAll(`${CHROME_SELECTOR}, annotation`)) node.remove();
+  for (const node of clone.querySelectorAll(`${CHROME_SELECTOR}, annotation, .katex-mathml`))
+    node.remove();
   if (stripNestedLists) {
     for (const list of clone.querySelectorAll("ul, ol")) list.remove();
   }
@@ -130,7 +188,7 @@ function cleanCellMarkdown(cell: Element): string {
 
 export function extractBlockContent(
   el: Element,
-  kind: Exclude<PickKind, "message">,
+  kind: Exclude<PickKind, "message" | "text">,
 ): { markdown: string; preview: string } {
   if (kind === "code") {
     const code = el.querySelector("code") ?? el;
@@ -235,7 +293,11 @@ export function extractBlockContent(
   return { markdown, preview };
 }
 
-export function buildWholeMessagePick(msg: Message, agents: AgentInfo[]): PickItem {
+export function buildWholeMessagePick(
+  msg: Message,
+  agents: AgentInfo[],
+  intent: Intent = "ask",
+): PickItem {
   const author = messageAuthorOf(msg, agents);
   const body = (msg.content ?? "").trim();
   const imageLines = (msg.images ?? []).map((img) => `![${img.name || "image"}](${img.url})`);
@@ -248,9 +310,36 @@ export function buildWholeMessagePick(msg: Message, agents: AgentInfo[]): PickIt
     messageId: msg.id,
     blockPath: null,
     kind: "message",
+    intent,
     author,
     markdown,
     preview,
+  };
+}
+
+export function buildTextPick(
+  msg: Message,
+  agents: AgentInfo[],
+  index: TextIndex,
+  start: number,
+  end: number,
+  intent: Intent = "ask",
+  blockPath?: string | null,
+): PickItem | null {
+  const anchor = createTextAnchor(index, start, end, blockPath ?? undefined);
+  if (!anchor) return null;
+  const author = messageAuthorOf(msg, agents);
+  const { markdown, preview } = extractAnchorMarkdown(index, anchor.start, anchor.end);
+  return {
+    key: textPickKey(msg.id, anchor.start, anchor.end),
+    messageId: msg.id,
+    blockPath: blockPath ?? null,
+    kind: "text",
+    intent,
+    author,
+    markdown: markdown || anchor.exact,
+    preview: truncatePreview(preview || anchor.exact) || "节选",
+    anchor,
   };
 }
 
@@ -297,8 +386,31 @@ export function resolveDomPath(msgEl: Element, path: string): Element | null {
 
 export interface ResolvedPickTarget {
   element: Element;
-  kind: Exclude<PickKind, "message">;
+  kind: Exclude<PickKind, "message" | "text">;
   blockPath: string;
+}
+
+export function resolveMediaPickTarget(
+  rawTarget: EventTarget | null,
+  msgEl: Element,
+): ResolvedPickTarget | null {
+  const start =
+    rawTarget instanceof Element
+      ? rawTarget
+      : rawTarget instanceof Node
+        ? rawTarget.parentElement
+        : null;
+  if (!start || !msgEl.contains(start)) return null;
+  if (start.closest(EXCLUDED_SELECTOR)) return null;
+  const mediaEl = start.closest(".media-image-wrap, .file-video, .file-audio, .mermaid-block");
+  if (!mediaEl || !msgEl.contains(mediaEl)) return null;
+  const blockPath = domPathOf(msgEl, mediaEl);
+  if (!blockPath) return null;
+  return {
+    element: mediaEl,
+    kind: mediaEl.matches(".mermaid-block") ? "mermaid" : "media",
+    blockPath,
+  };
 }
 
 export function resolvePickTarget(
@@ -319,7 +431,7 @@ export function resolvePickTarget(
 
   let cur: Element | null = start;
   while (cur && cur !== container) {
-    let kind: Exclude<PickKind, "message"> | null = null;
+    let kind: Exclude<PickKind, "message" | "text"> | null = null;
     if (cur.matches(".media-image-wrap, .file-video, .file-audio")) {
       kind = "media";
     } else if (cur.matches(".mermaid-block")) {
@@ -356,6 +468,7 @@ export function buildBlockPick(
   msg: Message,
   agents: AgentInfo[],
   target: ResolvedPickTarget,
+  intent: Intent = "ask",
 ): PickItem {
   const author = messageAuthorOf(msg, agents);
   const { markdown, preview } = extractBlockContent(target.element, target.kind);
@@ -364,10 +477,157 @@ export function buildBlockPick(
     messageId: msg.id,
     blockPath: target.blockPath,
     kind: target.kind,
+    intent,
     author,
     markdown,
     preview,
   };
+}
+
+function rebuildTextSlice(
+  base: PickItem,
+  start: number,
+  end: number,
+  index?: TextIndex | null,
+): PickItem | null {
+  if (end <= start) return null;
+  if (index) {
+    const anchor = createTextAnchor(index, start, end, base.blockPath ?? undefined);
+    if (!anchor) return null;
+    const { markdown, preview } = extractAnchorMarkdown(index, anchor.start, anchor.end);
+    return {
+      ...base,
+      key: textPickKey(base.messageId, anchor.start, anchor.end),
+      markdown: markdown || anchor.exact,
+      preview: truncatePreview(preview || anchor.exact) || "节选",
+      anchor,
+    };
+  }
+  if (!base.anchor) return null;
+  const relStart = Math.max(0, start - base.anchor.start);
+  const relEnd = Math.min(base.anchor.exact.length, end - base.anchor.start);
+  const exact = base.anchor.exact.slice(relStart, relEnd);
+  if (!exact.trim()) return null;
+  const nextStart = base.anchor.start + relStart;
+  const nextEnd = base.anchor.start + relEnd;
+  const prefix =
+    relStart > 0
+      ? (base.anchor.prefix + base.anchor.exact.slice(0, relStart)).slice(-24)
+      : base.anchor.prefix;
+  const suffix =
+    relEnd < base.anchor.exact.length
+      ? (base.anchor.exact.slice(relEnd) + base.anchor.suffix).slice(0, 24)
+      : base.anchor.suffix;
+  return {
+    ...base,
+    key: textPickKey(base.messageId, nextStart, nextEnd),
+    markdown: exact.trim(),
+    preview: truncatePreview(exact) || "节选",
+    anchor: {
+      ...base.anchor,
+      start: nextStart,
+      end: nextEnd,
+      exact,
+      prefix,
+      suffix,
+    },
+  };
+}
+
+function mergeTwoTextPicks(a: PickItem, b: PickItem, index?: TextIndex | null): PickItem {
+  if (!a.anchor || !b.anchor) return b;
+  const start = Math.min(a.anchor.start, b.anchor.start);
+  const end = Math.max(a.anchor.end, b.anchor.end);
+  if (index) {
+    const rebuilt = rebuildTextSlice(b, start, end, index);
+    if (rebuilt) return rebuilt;
+  }
+  const first = a.anchor.start <= b.anchor.start ? a : b;
+  const second = first === a ? b : a;
+  const overlap = Math.max(0, first.anchor!.end - second.anchor!.start);
+  const exact =
+    second.anchor!.end <= first.anchor!.end
+      ? first.anchor!.exact
+      : first.anchor!.exact + second.anchor!.exact.slice(overlap);
+  const suffix =
+    second.anchor!.end >= first.anchor!.end ? second.anchor!.suffix : first.anchor!.suffix;
+  return {
+    ...b,
+    key: textPickKey(b.messageId, start, end),
+    markdown: exact.trim(),
+    preview: truncatePreview(exact) || "节选",
+    anchor: {
+      messageId: b.messageId,
+      start,
+      end,
+      exact,
+      prefix: first.anchor!.prefix,
+      suffix,
+      ...(first.anchor!.blockPath ? { blockPath: first.anchor!.blockPath } : {}),
+    },
+  };
+}
+
+export function applyTextHighlight(
+  picks: PickItem[],
+  incoming: PickItem,
+  index?: TextIndex | null,
+): PickItem[] {
+  if (!incoming.anchor) return togglePick(picks, incoming);
+  let merged = incoming;
+  const next: PickItem[] = [];
+  let insertAt = -1;
+
+  for (const item of picks) {
+    if (item.messageId !== incoming.messageId || !item.anchor) {
+      next.push(item);
+      continue;
+    }
+    const a = item.anchor;
+    const b = merged.anchor!;
+    if (item.intent === incoming.intent) {
+      if (a.start <= b.end && b.start <= a.end) {
+        if (insertAt < 0) insertAt = next.length;
+        merged = mergeTwoTextPicks(item, merged, index);
+        continue;
+      }
+      next.push(item);
+      continue;
+    }
+    // Different intent: split/replace overlapping region so colors never stack.
+    if (a.start < b.end && b.start < a.end) {
+      if (a.start < b.start) {
+        const left = rebuildTextSlice(item, a.start, b.start, index);
+        if (left) next.push(left);
+      }
+      if (a.end > b.end) {
+        const right = rebuildTextSlice(item, b.end, a.end, index);
+        if (right) next.push(right);
+      }
+      continue;
+    }
+    next.push(item);
+  }
+
+  if (insertAt >= 0) next.splice(insertAt, 0, merged);
+  else next.push(merged);
+  return next;
+}
+
+export function recolorPick(
+  picks: PickItem[],
+  key: string,
+  intent: Intent,
+  index?: TextIndex | null,
+): PickItem[] {
+  const target = picks.find((p) => p.key === key);
+  if (!target || target.intent === intent) return picks;
+  const updated: PickItem = { ...target, intent };
+  if (!updated.anchor) {
+    return picks.map((p) => (p.key === key ? updated : p));
+  }
+  const rest = picks.filter((p) => p.key !== key);
+  return applyTextHighlight(rest, updated, index);
 }
 
 export function togglePick(picks: PickItem[], item: PickItem): PickItem[] {
@@ -387,40 +647,18 @@ export function movePick(picks: PickItem[], fromIndex: number, delta: -1 | 1): P
   return next;
 }
 
-export function syncPickHighlights(container: Element | null, picks: PickItem[]): void {
-  if (!container) return;
-  for (const prev of container.querySelectorAll("[data-pick-selected]")) {
-    prev.removeAttribute("data-pick-selected");
-    prev.removeAttribute("data-pick-order");
-  }
-  for (const prevCell of container.querySelectorAll("[data-pick-row-order]")) {
-    prevCell.removeAttribute("data-pick-row-order");
-  }
-  if (picks.length === 0) return;
-  for (let i = 0; i < picks.length; i++) {
-    const pick = picks[i];
-    if (!pick.blockPath) continue;
-    const msgEl = document.getElementById(`msg-${pick.messageId}`);
-    if (!msgEl || !container.contains(msgEl)) continue;
-    const target = resolveDomPath(msgEl, pick.blockPath);
-    if (!target) continue;
-    const order = String(i + 1);
-    target.setAttribute("data-pick-selected", "true");
-    target.setAttribute("data-pick-order", order);
-    if (target.tagName === "TR" && target.firstElementChild) {
-      target.firstElementChild.setAttribute("data-pick-row-order", order);
-    }
-  }
-}
-
-function quoteLines(markdown: string): string {
+function quoteLines(markdown: string, indent = ""): string {
   return markdown
     .split("\n")
-    .map((line) => (line.length > 0 ? `> ${line}` : ">"))
+    .map((line) => (line.length > 0 ? `${indent}> ${line}` : `${indent}>`))
     .join("\n");
 }
 
-export function formatPicksMessage(picks: PickItem[], note = ""): string {
+function hasMentionToken(text: string): boolean {
+  return /(?:^|\s)@\S+/.test(text);
+}
+
+export function formatPicksMessage(picks: PickItem[], note = "", recipientToken?: string): string {
   const trimmedNote = note.trim();
   if (picks.length === 0) return trimmedNote;
 
@@ -432,15 +670,34 @@ export function formatPicksMessage(picks: PickItem[], note = ""): string {
     bodyNote = (leadingMention[2] ?? "").trim();
   }
 
-  const blocks = picks.map((pick, idx) => {
-    const header = `> **[${idx + 1}] ${pick.author}**`;
-    const body = pick.markdown.trim() ? quoteLines(pick.markdown.trim()) : `> ${pick.preview}`;
-    return `${header}\n${body}`;
-  });
+  let body: string;
+  if (picks.length === 1 && !bodyNote) {
+    const only = picks[0];
+    const intent = only.intent ?? "ask";
+    const quoted = only.markdown.trim() ? quoteLines(only.markdown.trim()) : `> ${only.preview}`;
+    body = `${INTENT_META[intent].singlePrompt}\n\n${quoted}`;
+  } else {
+    const numbered = picks.map((pick, idx) => ({ pick, num: idx + 1 }));
+    const groups: string[] = [];
+    for (const intent of INTENT_ORDER) {
+      const group = numbered.filter(({ pick }) => (pick.intent ?? "ask") === intent);
+      if (group.length === 0) continue;
+      const meta = INTENT_META[intent];
+      const entries = group.map(({ pick, num }) => {
+        const quoted = pick.markdown.trim()
+          ? quoteLines(pick.markdown.trim(), "  ")
+          : `  > ${pick.preview}`;
+        return `- [${num}] ${meta.instruction}\n${quoted}`;
+      });
+      groups.push(`### ${meta.label}\n${entries.join("\n")}`);
+    }
+    const sections = ["请根据以下标注处理。引用内容是上下文，标注意图是我的要求。", ...groups];
+    if (bodyNote) sections.push(`### 补充说明\n${bodyNote}`);
+    body = sections.join("\n\n");
+  }
 
-  const sections: string[] = [];
-  if (mentionHeader) sections.push(mentionHeader);
-  sections.push(blocks.join("\n\n"));
-  if (bodyNote) sections.push(bodyNote);
-  return sections.join("\n\n");
+  if (!mentionHeader && recipientToken && hasMentionToken(body)) {
+    mentionHeader = `@${recipientToken}`;
+  }
+  return mentionHeader ? `${mentionHeader}\n\n${body}` : body;
 }

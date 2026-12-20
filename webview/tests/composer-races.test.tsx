@@ -21,10 +21,17 @@ const image = (name: string) =>
   fireEvent.change(document.querySelector("input[type=file]")!, {
     target: { files: [new File(["image"], name, { type: "image/png" })] },
   });
+const pickMsg = (id: string) => {
+  click(`#msg-${id} .message-content p`);
+};
 const attach = (id: string) => {
   click(".btn-pick-toggle");
-  click("#msg-" + id + " .pick-msg-toggle");
+  pickMsg(id);
+  click(".pick-count-btn");
   click(".pick-btn-attach");
+};
+const expandAttached = () => {
+  if (!document.querySelector(".attached-picks-list")) click(".attached-picks-summary");
 };
 const revoke = vi.fn();
 let socket: FakeSocket;
@@ -72,6 +79,7 @@ it("retains each workspace's quote, picks and previews until removal or deletion
   select("alpha");
   expect(input().value).toBe("note");
   expect(document.querySelector(".quote-bar")?.textContent).toContain("text 20");
+  expandAttached();
   expect(document.querySelectorAll(".attached-pick-chip")).toHaveLength(1);
   expect(
     [...document.querySelectorAll(".image-preview-item img")].map((el) => el.getAttribute("alt")),
@@ -111,6 +119,7 @@ it("preserves edits and added attachments after a delayed pong in another worksp
   select("alpha");
   expect(input().value).toBe("second");
   expect(document.querySelector(".quote-bar")?.textContent).toContain("text 21");
+  expandAttached();
   expect(document.querySelector(".attached-picks-list")?.textContent).toContain("text 21");
   expect(document.querySelectorAll(".attached-pick-chip")).toHaveLength(1);
   expect(document.querySelector(".image-preview-item img")?.getAttribute("alt")).toBe("extra.png");
@@ -218,8 +227,9 @@ it("clamps the highlighted mention and command when choices disappear", () => {
 it("clears the original attached item after reselecting it for direct send", async () => {
   attach("m20");
   click(".btn-pick-toggle");
-  click("#msg-m20 .pick-msg-toggle");
-  click("#msg-m20 .pick-msg-toggle");
+  click(".pick-count-btn");
+  click(".pick-tray-btn-remove");
+  pickMsg("m20");
   await act(async () => {
     click(".pick-btn-send");
     await Promise.resolve();
@@ -232,12 +242,14 @@ it("removes already sent picks from a selection opened during the probe", async 
   fireEvent(window, new Event("online"));
   click(".btn-primary-slot");
   click(".btn-pick-toggle");
-  click("#msg-m21 .pick-msg-toggle");
+  pickMsg("m21");
   await act(async () => {
     socket.receive({ type: "pong" });
     await Promise.resolve();
   });
+  click(".pick-count-btn");
   click(".pick-btn-attach");
+  expandAttached();
   expect(document.querySelectorAll(".attached-pick-chip")).toHaveLength(1);
   expect(document.querySelector(".attached-picks-list")?.textContent).toContain("text 21");
 });
@@ -267,20 +279,23 @@ it.each([true, false])(
   "clears direct picks attached before pong unless newly reselected (%s)",
   async (reselect) => {
     click(".btn-pick-toggle");
-    click("#msg-m20 .pick-msg-toggle");
+    pickMsg("m20");
     fireEvent(window, new Event("online"));
     click(".pick-btn-send");
     if (reselect) {
-      click("#msg-m20 .pick-msg-toggle");
-      click("#msg-m20 .pick-msg-toggle");
+      click(".pick-count-btn");
+      click(".pick-tray-btn-remove");
+      pickMsg("m20");
     }
-    click("#msg-m21 .pick-msg-toggle");
+    pickMsg("m21");
+    click(".pick-count-btn");
     click(".pick-btn-attach");
     await act(async () => {
       socket.receive({ type: "pong" });
       await Promise.resolve();
     });
     expect(socket.frames().find((f) => f.type === "send_message")?.content).toContain("text 20");
+    expandAttached();
     expect(document.querySelectorAll(".attached-pick-chip")).toHaveLength(reselect ? 2 : 1);
     expect(document.querySelector(".attached-picks-list")?.textContent).toContain("text 21");
   },
@@ -347,7 +362,7 @@ it.each(["text", "image", "quote", "attached", "selected", "composition", "send"
     if (kind === "attached") attach("m20");
     if (kind === "selected") {
       click(".btn-pick-toggle");
-      click("#msg-m20 .pick-msg-toggle");
+      pickMsg("m20");
     } else if (kind === "composition") fireEvent.compositionStart(input());
     else if (kind === "send") {
       edit("sending");

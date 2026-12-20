@@ -5,29 +5,33 @@
   background: var(--bg-secondary);
   border-top: 1px solid var(--border);
 }
+.input-area.is-pick-mode {
+  background: transparent;
+  border-top-color: transparent;
+}
 .input-row {
   display: flex;
-  gap: 8px;
+  gap: 6px;
   align-items: flex-end;
-  background: var(--bg-tertiary);
-  border: 1px solid var(--border-strong);
-  border-radius: 12px;
-  padding: 6px 6px 6px 8px;
+  background: #20242b;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 14px;
+  padding: 6px 8px;
   transition: border-color 0.12s;
 }
 .input-row:focus-within {
-  border-color: var(--accent);
+  border-color: rgba(183, 204, 254, 0.45);
 }
 .input-row .chat-input {
   flex: 1;
   background: transparent;
   border: none;
   color: var(--text-primary);
-  padding: 8px 6px;
+  padding: 7px 6px;
   font-family: inherit;
   font-size: 13px;
   outline: none;
-  min-height: 36px;
+  min-height: 34px;
   max-height: 120px;
   overflow-y: auto;
   white-space: pre-wrap;
@@ -36,88 +40,142 @@
   line-height: 1.45;
 }
 .input-row .chat-input::placeholder {
-  color: var(--text-muted);
+  color: #929cad;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.input-row button {
-  background: var(--accent);
-  color: #fff;
-  border: none;
-  border-radius: 8px;
-  padding: 0 16px;
+.composer-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  min-width: 34px;
   height: 34px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--control-icon);
+  cursor: pointer;
+  align-self: flex-end;
+  transition:
+    background 0.12s,
+    color 0.12s,
+    transform 0.08s;
+}
+.composer-icon-btn .icon {
+  width: 17px;
+  height: 17px;
+}
+.composer-icon-btn:active:not(:disabled) {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--control-fg);
+  transform: scale(0.97);
+}
+.composer-icon-btn:disabled {
+  color: var(--control-disabled);
+  cursor: not-allowed;
+}
+.btn-primary-slot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 78px;
+  height: 34px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--radius-control);
+  color: var(--action-ink);
+  background: linear-gradient(180deg, var(--action-top), var(--action-bottom));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 2px 5px rgba(0, 0, 0, 0.13);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  align-self: flex-end;
+  transition:
+    background 0.12s,
+    color 0.12s,
+    box-shadow 0.12s,
+    transform 0.08s;
+}
+.btn-primary-slot:active:not(:disabled) {
+  background: var(--action-pressed);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  transform: scale(0.97);
+}
+.btn-primary-slot:disabled {
+  background: var(--control-bg);
+  color: var(--control-disabled);
+  box-shadow: none;
+  cursor: not-allowed;
+}
+.btn-abort {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 34px;
+  min-width: 34px;
+  padding: 0 10px;
+  border: 1px solid rgba(224, 108, 117, 0.28);
+  border-radius: var(--radius-control);
+  background: var(--danger-soft);
+  color: var(--danger-fg);
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
   align-self: flex-end;
-  transition: background 0.12s;
+  transition:
+    background 0.12s,
+    border-color 0.12s,
+    transform 0.08s;
 }
-.input-row button:hover {
-  background: var(--accent-hover);
+.btn-abort:active {
+  background: rgba(224, 108, 117, 0.24);
+  transform: scale(0.97);
 }
-.input-row button:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
+.btn-abort .icon {
+  width: 15px;
+  height: 15px;
 }
-.btn-abort {
-  background: var(--error) !important;
+.btn-abort-others {
+  font-size: 12px;
 }
-.btn-abort:hover {
-  filter: brightness(1.1);
+.composer-icon-btn:focus-visible,
+.btn-primary-slot:focus-visible,
+.btn-abort:focus-visible {
+  outline: 2px solid var(--control-focus);
+  outline-offset: 2px;
 }
-/* Fixed-width primary slot so Send ↔ Queue morphing causes no layout shift. */
-.btn-primary-slot {
-  min-width: 78px;
+@media (hover: hover) {
+  .composer-icon-btn:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.06);
+    color: var(--control-fg);
+  }
+  .btn-primary-slot:hover:not(:disabled) {
+    filter: brightness(1.04);
+  }
+  .btn-abort:hover {
+    background: rgba(224, 108, 117, 0.2);
+    border-color: rgba(224, 108, 117, 0.42);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .composer-icon-btn,
+  .btn-primary-slot,
+  .btn-abort {
+    transition: none;
+    transform: none;
+  }
 }
 .input-row .btn-icon {
   display: none;
-}
-.btn-abort-others {
-  font-size: 11px;
-  opacity: 0.85;
-}
-.btn-attach {
-  background: transparent !important;
-  color: var(--text-secondary) !important;
-  border: none !important;
-  padding: 0 !important;
-  width: 34px;
-  min-width: 34px;
-  height: 34px;
-  font-size: 20px !important;
-  line-height: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 8px !important;
-}
-.btn-attach:hover {
-  background: var(--bg-hover) !important;
-  color: var(--text-primary) !important;
-}
-.btn-voice {
-  background: transparent !important;
-  color: var(--text-secondary) !important;
-  border: none !important;
-  padding: 0 !important;
-  width: 34px;
-  min-width: 34px;
-  height: 34px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 8px !important;
-}
-.btn-voice:hover {
-  background: var(--bg-hover) !important;
-  color: var(--text-primary) !important;
-}
-.btn-voice .icon {
-  width: 17px;
-  height: 17px;
 }
 .input-row.voice-hidden {
   display: none;
@@ -128,9 +186,9 @@
   align-items: center;
   gap: 8px;
   min-height: 48px;
-  background: var(--bg-tertiary);
-  border: 1px solid var(--border-strong);
-  border-radius: 12px;
+  background: #20242b;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 14px;
   padding: 6px 8px;
 }
 .voice-bar-recording {
@@ -214,27 +272,42 @@
 }
 .voice-btn-cancel {
   background: transparent;
-  color: var(--text-secondary);
-  border-color: var(--border-strong);
+  color: var(--control-icon);
+  border-color: var(--control-edge);
 }
-.voice-btn-cancel:hover {
-  background: var(--bg-hover);
-  color: var(--text-primary);
+.voice-btn-pen {
+  width: 34px;
+  padding: 0;
+  background: transparent;
+  color: var(--control-icon);
+  border-color: transparent;
 }
 .voice-btn-done {
-  background: var(--bg-elevated);
-  color: var(--text-strong);
-  border-color: var(--border-strong);
-}
-.voice-btn-done:hover {
-  background: var(--bg-hover);
+  background: var(--control-bg);
+  color: var(--control-fg);
+  border-color: var(--control-edge);
 }
 .voice-btn-send {
-  background: var(--accent);
-  color: #fff;
+  background: linear-gradient(180deg, var(--action-top), var(--action-bottom));
+  color: var(--action-ink);
+  font-weight: 600;
+  border: 0;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 2px 5px rgba(0, 0, 0, 0.13);
 }
-.voice-btn-send:hover {
-  background: var(--accent-hover);
+@media (hover: hover) {
+  .voice-btn-cancel:hover,
+  .voice-btn-pen:hover {
+    background: var(--bg-hover);
+    color: var(--control-fg);
+  }
+  .voice-btn-done:hover {
+    background: var(--control-hover);
+  }
+  .voice-btn-send:hover {
+    filter: brightness(1.04);
+  }
 }
 .voice-spinner {
   width: 14px;

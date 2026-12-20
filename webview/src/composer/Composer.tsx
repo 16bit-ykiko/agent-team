@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef } from "react";
 import type { Server, Workspace } from "../state/useServer";
 import { agentQueues } from "../workspace/agents";
 import { Icon } from "../panels/Icon";
@@ -6,6 +6,7 @@ import { extractImageFiles } from "../chat/clipboard";
 import { AgentAvatar } from "../workspace/avatar";
 import { shortModel } from "../format";
 import { originLabel } from "../chat/messages";
+import { recipientFor } from "../chat/multiSelect";
 import { SelectionBar, AttachedPicksBar } from "../chat/SelectionBar";
 import { isTextInput } from "../viewport/viewportHeal";
 import { PHONE } from "../viewport/useAppViewport";
@@ -31,15 +32,14 @@ interface ComposerProps {
 }
 
 export function Composer(props: ComposerProps) {
-  const {
-    activeWs,
-    composer,
-    textareaRef,
-    setNotice,
-    picks: { pickMode },
-  } = props;
+  const { activeWs, composer, textareaRef, setNotice, picks } = props;
   const draft = useDraft(composer, textareaRef);
   const { setText, getText, send } = composer;
+  const picksRef = useRef(picks);
+  picksRef.current = picks;
+  const activeWsIdRef = useRef(activeWs?.id ?? null);
+  activeWsIdRef.current = activeWs?.id ?? null;
+
   const dismissKeyboard = () => {
     textareaRef.current?.blur();
     if (document.activeElement instanceof HTMLElement && isTextInput(document.activeElement)) {
@@ -53,9 +53,22 @@ export function Composer(props: ComposerProps) {
     mode: VoiceFinishMode,
   ) => {
     if (!wsId) return;
+    if (wsId === activeWsIdRef.current && picksRef.current.pickMode) {
+      if (mode === "send") {
+        void picksRef.current.handleSendPicksNow(transcript).then((sent) => {
+          if (!sent && activeWsIdRef.current === wsId) {
+            picksRef.current.appendAnnotationNote(transcript);
+          }
+        });
+      } else {
+        picksRef.current.appendAnnotationNote(transcript);
+      }
+      return;
+    }
     setText(appendTranscriptToDraft(getText(wsId), transcript), wsId);
-    if (mode === "send" && wsId === activeWs?.id) void send();
+    if (mode === "send" && wsId === activeWsIdRef.current) void send();
   };
+
   const voice = useVoiceRecorder({
     workspaces: props.server.workspaces,
     workspaceId: activeWs?.id ?? null,
@@ -67,13 +80,13 @@ export function Composer(props: ComposerProps) {
 
   const { pendingWork } = props.server;
   const { drafts, composingRef } = composer;
-  const selected = props.picks.draftPicks.length;
+  const hasAnnotation = picks.hasPendingAnnotation;
   useLayoutEffect(() => {
     pendingWork.current = () => {
       if (voice.isBusy() || drafts.isSending() || composingRef.current) return "busy";
       if (
         voice.canRetry ||
-        selected ||
+        hasAnnotation ||
         drafts.hasPendingWork() ||
         document.querySelector(".dialog input, .dialog textarea, .bp-name-input")
       )
@@ -83,12 +96,7 @@ export function Composer(props: ComposerProps) {
     return () => {
       pendingWork.current = () => null;
     };
-  }, [pendingWork, voice, drafts, composingRef, selected]);
-
-  const { phase: voicePhase, cancel: cancelVoice } = voice;
-  useEffect(() => {
-    if (pickMode && voicePhase !== "idle") cancelVoice();
-  }, [pickMode, voicePhase, cancelVoice]);
+  }, [pendingWork, voice, drafts, composingRef, hasAnnotation]);
 
   return activeWs ? (
     <ComposerInput {...props} activeWs={activeWs} draft={draft} voice={voice} />
@@ -117,14 +125,29 @@ function ComposerInput({
   } = composer;
   const {
     pickMode,
+    activeIntent,
+    setActiveIntent,
     draftPicks,
+    editingPick,
+    setEditingKey,
+    adjustEdge,
+    setAdjustEdge,
+    liveExcerpt,
+    canUndo,
+    handleUndo,
     pickTrayOpen,
     setPickTrayOpen,
+    annotationNote,
+    setAnnotationNote,
     enterPickMode,
     exitPickMode,
+    handleRecolorPick,
     handleRemoveDraftPick,
     handleMoveDraftPick,
     handleClearDraftPicks,
+    handleExpandPickToBlock,
+    handleExpandPickToWhole,
+    handleJumpToPick,
     handleAttachPicks,
     handleSendPicksNow,
   } = picks;
@@ -141,11 +164,7 @@ function ComposerInput({
   } = useSuggestions(activeWs, commands, composer, text, pickMode);
   const hasInput = !!text.trim();
   const hasAgents = activeWs.agents.length > 0;
-  const mentionTarget = text.match(/(?:^|\s)@(\S+)/)?.[1];
-  const targetAgent =
-    activeWs.agents.find((a) => a.name === mentionTarget) ??
-    activeWs.agents.find((a) => a.isDefault) ??
-    activeWs.agents[0];
+  const { agent: targetAgent } = recipientFor(activeWs.agents, pickMode ? annotationNote : text);
   const targetBusy = !!targetAgent && agentQueues(targetAgent);
   const othersRunning = activeWs?.agents.some((a) => a.busy && a.id !== targetAgent?.id) ?? false;
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -163,7 +182,7 @@ function ComposerInput({
   }, [voice.phase, hasInput, textareaRef]);
 
   return (
-    <div className="input-area">
+    <div className={pickMode ? "input-area is-pick-mode" : "input-area"}>
       {!pickMode &&
         quotedMsg &&
         (() => {
@@ -180,8 +199,13 @@ function ComposerInput({
                   {quotedMsg.content.length > 100 ? "..." : ""}
                 </span>
               </div>
-              <button className="quote-bar-close" onClick={() => handleQuote(null)}>
-                ✕
+              <button
+                type="button"
+                className="quote-bar-close"
+                aria-label="Remove quote"
+                onClick={() => handleQuote(null)}
+              >
+                <Icon name="close" />
               </button>
             </div>
           );
@@ -232,7 +256,12 @@ function ComposerInput({
           {pendingImages.map((img) => (
             <div key={img.id} className="image-preview-item">
               <img src={img.preview} alt={img.file.name} />
-              <button className="image-preview-remove" onClick={() => removePendingImage(img.id)}>
+              <button
+                type="button"
+                className="image-preview-remove"
+                aria-label={`Remove ${img.file.name}`}
+                onClick={() => removePendingImage(img.id)}
+              >
                 &times;
               </button>
             </div>
@@ -247,15 +276,33 @@ function ComposerInput({
           onPickMore={enterPickMode}
         />
       )}
-      {!pickMode && <VoiceErrorBanner voice={voice} />}
-      {!pickMode && <VoiceBar voice={voice} targetBusy={targetBusy} />}
+      <VoiceErrorBanner voice={voice} />
+      {!pickMode && (
+        <VoiceBar voice={voice} targetBusy={targetBusy} onEnterPickMode={enterPickMode} />
+      )}
       {pickMode && (
         <SelectionBar
           picks={draftPicks}
+          activeIntent={activeIntent}
+          onSelectIntent={setActiveIntent}
+          editingPick={editingPick}
+          onCancelEdit={() => {
+            setEditingKey(null);
+            setAdjustEdge(null);
+          }}
+          adjustEdge={adjustEdge}
+          onSetAdjustEdge={setAdjustEdge}
+          liveExcerpt={liveExcerpt}
+          canUndo={canUndo}
+          onUndo={handleUndo}
           trayOpen={pickTrayOpen}
           onToggleTray={() => setPickTrayOpen((v) => !v)}
+          onRecolor={handleRecolorPick}
           onRemove={handleRemoveDraftPick}
           onMove={handleMoveDraftPick}
+          onExpandBlock={handleExpandPickToBlock}
+          onExpandWhole={handleExpandPickToWhole}
+          onJump={handleJumpToPick}
           onClear={handleClearDraftPicks}
           onExit={exitPickMode}
           onAttach={handleAttachPicks}
@@ -263,7 +310,12 @@ function ComposerInput({
             void handleSendPicksNow();
           }}
           canSend={hasAgents && !uploading}
-          sendLabel={uploading ? "发送中…" : targetBusy ? "排队发送" : "直接发送"}
+          targetBusy={targetBusy}
+          targetName={targetAgent?.name}
+          voice={voice}
+          voiceEnabled={voiceEnabled}
+          annotationNote={annotationNote}
+          onClearNote={() => setAnnotationNote("")}
         />
       )}
       <div
@@ -278,21 +330,23 @@ function ComposerInput({
           onChange={handleFileSelect}
         />
         <button
-          className="btn-attach"
+          type="button"
+          className="composer-icon-btn btn-attach"
           onClick={() => fileInputRef.current?.click()}
           disabled={!hasAgents}
           title="Attach image"
+          aria-label="Attach image"
         >
-          +
+          <Icon name="plus" />
         </button>
         <button
           type="button"
-          className={`btn-attach btn-pick-toggle${attachedPicks.length > 0 ? " has-picks" : ""}`}
+          className={`composer-icon-btn btn-attach btn-pick-toggle${attachedPicks.length > 0 ? " has-picks" : ""}`}
           onClick={enterPickMode}
-          title="选择模式 — 多选消息内容 (不弹出键盘)"
+          title="荧光笔标注 — 涂色提问、采纳或修改 (不弹出键盘)"
           aria-label="选择模式"
         >
-          <Icon name="checklist" />
+          <Icon name="pen" />
           {attachedPicks.length > 0 && (
             <span className="pick-toggle-badge">{attachedPicks.length}</span>
           )}
@@ -337,7 +391,7 @@ function ComposerInput({
         {voiceEnabled && (
           <button
             type="button"
-            className="btn-voice"
+            className="composer-icon-btn btn-voice"
             onClick={voice.start}
             disabled={!hasAgents || uploading}
             title="Voice input (scroll chat freely while speaking)"
@@ -348,26 +402,31 @@ function ComposerInput({
         )}
         {othersRunning && (
           <button
+            type="button"
             className="btn-abort btn-abort-others"
             title="Stop what every agent is doing now; background tasks keep going"
+            aria-label="Stop all agents"
             onClick={() => interrupt(activeWs.id)}
           >
             <span className="btn-text">Stop all</span>
             <span className="btn-icon" aria-hidden="true">
-              ⏹
+              <Icon name="stopAll" />
             </span>
           </button>
         )}
         {targetBusy && (
           <button
+            type="button"
             className="btn-abort"
             title={`Stop ${targetAgent.name}'s turn; background tasks keep going`}
+            aria-label={`Stop ${targetAgent.name}`}
             onClick={() => interrupt(activeWs.id, targetAgent.id)}
           >
-            ◼
+            <Icon name="stop" />
           </button>
         )}
         <button
+          type="button"
           className="btn-primary-slot"
           onClick={() => {
             void send();
@@ -384,12 +443,13 @@ function ComposerInput({
                 ? `Send to ${targetAgent.name}`
                 : "Send"
           }
+          aria-label={uploading ? "Uploading" : targetBusy ? "Queue" : "Send"}
         >
           <span className="btn-text">
             {uploading ? "Uploading..." : targetBusy ? "Queue" : "Send"}
           </span>
           <span className="btn-icon" aria-hidden="true">
-            {uploading ? "…" : targetBusy ? "⇥" : "↑"}
+            <Icon name={targetBusy ? "queue" : "send"} />
           </span>
         </button>
       </div>

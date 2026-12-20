@@ -7,7 +7,7 @@ import {
   useMemo,
 } from "react";
 import type { Message, Server } from "../state/useServer";
-import { formatPicksMessage, type PickItem } from "../chat/multiSelect";
+import { formatPicksMessage, recipientFor, type PickItem } from "../chat/multiSelect";
 import { installMacCtrlClipboard } from "../chat/clipboard";
 import { installMacTextKeys } from "../chat/textKeys";
 import { uploadImage } from "./imageUpload";
@@ -17,6 +17,13 @@ type ContextItem =
   | { kind: "image"; id: number; file: File; preview: string }
   | { kind: "quote"; message: Quote }
   | { kind: "pick"; item: PickItem };
+export interface AnnotationSend {
+  picks: PickItem[];
+  note?: string;
+  recipientToken?: string;
+  replacedPicks?: PickItem[];
+}
+
 export interface WorkspaceDraft {
   revision: number;
   textRevision: number;
@@ -103,20 +110,32 @@ class Drafts {
     }
   }
 
-  async send(id: string, sendMessage: Server["sendMessage"], selection?: PickItem[]) {
+  async send(
+    id: string,
+    sendMessage: Server["sendMessage"],
+    selection?: PickItem[] | AnnotationSend,
+    defaultRecipientToken?: string,
+  ) {
     if (this.sending.has(id)) return false;
     const { revision, text, context } = this.get(id);
     const attached = attachments(context);
-    const pendingImages = selection ? [] : attached.pendingImages;
-    const quotedMsg = selection ? undefined : attached.quotedMsg;
-    const picks = selection ?? attached.attachedPicks;
-    const content = picks.length
-      ? formatPicksMessage(picks, selection ? "" : text.trim())
-      : text.trim();
+    const isDirect = selection !== undefined;
+    const directPicks = Array.isArray(selection) ? selection : selection?.picks;
+    const directNote = Array.isArray(selection) ? "" : (selection?.note ?? "");
+    const recipientToken =
+      (!Array.isArray(selection) ? selection?.recipientToken : undefined) ?? defaultRecipientToken;
+    const pendingImages = isDirect ? [] : attached.pendingImages;
+    const quotedMsg = isDirect ? undefined : attached.quotedMsg;
+    const picks = directPicks ?? attached.attachedPicks;
+    const noteText = isDirect ? directNote.trim() : text.trim();
+    const content = picks.length ? formatPicksMessage(picks, noteText, recipientToken) : noteText;
     if (!content && !pendingImages.length) return false;
     const sentImageIds = new Set(pendingImages.map((image) => image.id));
     const sentPickKeys = new Set(picks.map((pick) => pick.key));
     const originalPicks = new Set([...attached.attachedPicks, ...picks]);
+    const replacedPicks = new Set(
+      !Array.isArray(selection) && selection?.replacedPicks ? selection.replacedPicks : [],
+    );
     this.sending.add(id);
     try {
       let images;
@@ -144,13 +163,16 @@ class Drafts {
       if (!sent || !this.entries.has(id)) return sent;
       const current = this.get(id);
       this.update(id, {
-        ...(!selection && current.textRevision <= revision ? { text: "" } : {}),
+        ...(!isDirect && current.textRevision <= revision ? { text: "" } : {}),
         context: current.context.filter((item) => {
           switch (item.kind) {
             case "image":
               return !sentImageIds.has(item.id);
             case "pick":
-              return !sentPickKeys.has(item.item.key) || !originalPicks.has(item.item);
+              return (
+                (!sentPickKeys.has(item.item.key) || !originalPicks.has(item.item)) &&
+                !replacedPicks.has(item.item)
+              );
             case "quote":
               return item.message !== quotedMsg;
           }
@@ -244,6 +266,8 @@ export function useComposer(
     [drafts],
   );
   const getText = useCallback((wsId: string) => drafts.get(wsId).text, [drafts]);
+  const workspacesRef = useRef(workspaces);
+  workspacesRef.current = workspaces;
   return {
     composingRef,
     drafts,
@@ -259,7 +283,11 @@ export function useComposer(
     setText: (text: string, wsId = id) => {
       if (live.current.has(wsId)) drafts.update(wsId, { text });
     },
-    send: (selection?: PickItem[]) => drafts.send(id, sendMessage, selection),
+    send: (selection?: PickItem[] | AnnotationSend) => {
+      const ws = workspacesRef.current.find((w) => w.id === id);
+      const token = ws ? recipientFor(ws.agents, drafts.get(id).text).token : undefined;
+      return drafts.send(id, sendMessage, selection, token);
+    },
   };
 }
 

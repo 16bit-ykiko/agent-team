@@ -13,6 +13,7 @@ export function useTranscriptScroll(
   messagesContainerRef: React.RefObject<HTMLDivElement | null>,
   { pendingJump, setPendingJump }: ReturnType<typeof useHistorySearch>,
   setNotice: (msg: string) => void,
+  suspendFollowRef?: React.RefObject<boolean>,
 ) {
   const activeWsId = activeWs?.id;
   const [highlight, setHighlight] = useState<{ wsId: string; msgId: string } | null>(null);
@@ -142,6 +143,7 @@ export function useTranscriptScroll(
     const streaming = msgs.some((m) => m.status === "streaming");
     const wasStreaming = wasStreamingRef.current;
     wasStreamingRef.current = streaming;
+    if (suspendFollowRef?.current) return;
     if (prevCount === 0 && msgs.length > 0) {
       messagesEndRef.current?.scrollIntoView();
     } else if (msgs.length > prevCount) {
@@ -152,7 +154,7 @@ export function useTranscriptScroll(
       const el = messagesContainerRef.current;
       if (el) el.scrollTop = el.scrollHeight;
     }
-  }, [activeWs?.messages, messagesContainerRef]);
+  }, [activeWs?.messages, messagesContainerRef, suspendFollowRef]);
 
   useEffect(() => {
     anchorRef.current = null;
