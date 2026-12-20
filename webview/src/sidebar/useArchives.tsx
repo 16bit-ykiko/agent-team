@@ -36,7 +36,7 @@ export function useArchives(
         key={ws.id}
         className={`task-item task-item-archived${active ? " active" : ""}`}
         onClick={() => p.onSelect(ws.id)}
-        title={folder ? `${ws.cwd}` : ws.name}
+        title={folder ? `${ws.name} · ${ws.cwd}` : ws.name}
       >
         <span className="task-status-slot">
           <span className="task-status idle" aria-hidden="true">
@@ -46,13 +46,11 @@ export function useArchives(
         <div className="task-info">
           <div className="task-name">
             <span className="task-name-text">
-              <span className="clip">{ws.name}</span>
-            </span>
-            <span className="task-time">
-              {formatRelative(ws.lastMessageAt ?? ws.createdAt, now)}
+              <span className="clip" title={folder ? `${ws.name} (${folder})` : ws.name}>
+                {ws.name}
+              </span>
             </span>
           </div>
-          {folder && <div className="task-meta">{folder}</div>}
         </div>
         <span className="task-hover">
           <span className="task-time">{formatRelative(ws.lastMessageAt ?? ws.createdAt, now)}</span>
@@ -93,13 +91,16 @@ export function useArchives(
             </button>
           )}
         </div>
-        {open &&
-          list.map((w) =>
-            archivedItem(
-              w,
-              w.cwd === root ? null : (w.cwd.split("/").filter(Boolean).pop() ?? w.cwd),
-            ),
-          )}
+        {open && (
+          <div className="ws-archive-items">
+            {list.map((w) =>
+              archivedItem(
+                w,
+                w.cwd === root ? null : (w.cwd.split("/").filter(Boolean).pop() ?? w.cwd),
+              ),
+            )}
+          </div>
+        )}
       </>
     );
   };
@@ -120,7 +121,9 @@ export function useArchives(
             <span className="ws-group-count">{shelved.length}</span>
             <span className="ws-group-dot-slot" aria-hidden="true" />
           </div>
-          {showShelf && shelved.map((g) => renderGroup(g, true))}
+          {showShelf && (
+            <div className="ws-shelf-items">{shelved.map((g) => renderGroup(g, true))}</div>
+          )}
         </div>
       )}
       {archived.length > 0 && (

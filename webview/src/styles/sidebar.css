@@ -48,7 +48,7 @@
 }
 
 .sidebar-files-pane {
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--border-strong);
 }
 
 .sidebar-pane-header {
@@ -58,6 +58,8 @@
   min-height: 28px;
   padding: 0 8px;
   gap: 4px;
+  background: rgba(255, 255, 255, 0.028);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.045);
   font-size: var(--fs-text);
   font-weight: 700;
   letter-spacing: 0.4px;
@@ -69,7 +71,11 @@
 /* Top pane header respects iOS standalone safe area without adding extra chrome. */
 .sidebar-workspaces-pane > .sidebar-pane-header {
   padding-top: env(safe-area-inset-top, 0px);
-  min-height: calc(30px + env(safe-area-inset-top, 0px));
+  min-height: calc(28px + env(safe-area-inset-top, 0px));
+}
+
+.sidebar-files-pane > .sidebar-pane-body {
+  background: color-mix(in srgb, var(--bg-tertiary) 42%, var(--bg-secondary));
 }
 
 .sidebar-pane-toggle {
@@ -105,10 +111,14 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.05);
+  font-size: var(--fs-meta);
   font-weight: 400;
   letter-spacing: 0;
   text-transform: none;
-  color: var(--text-muted);
+  color: var(--text-secondary);
   margin-left: 4px;
 }
 
@@ -121,7 +131,7 @@
 }
 
 .sidebar-pane-icon-btn,
-.sidebar-header button {
+.sidebar-header .sidebar-actions button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -136,12 +146,6 @@
   transition:
     background 0.12s,
     color 0.12s;
-}
-.sidebar-pane-toggle {
-  width: auto;
-  height: 28px;
-  border-radius: 0;
-  justify-content: flex-start;
 }
 .sidebar-pane-icon-btn.is-active {
   color: var(--control-focus);
@@ -161,18 +165,15 @@
 }
 
 .sidebar-pane-icon-btn:active,
-.sidebar-header button:active {
+.sidebar-header .sidebar-actions button:active {
   color: var(--control-fg);
   background: rgba(255, 255, 255, 0.08);
 }
 @media (hover: hover) {
   .sidebar-pane-icon-btn:hover,
-  .sidebar-header button:hover {
+  .sidebar-header .sidebar-actions button:hover {
     color: var(--control-fg);
     background: var(--bg-hover);
-  }
-  .sidebar-pane-header .sidebar-pane-toggle:hover {
-    background: transparent;
   }
 }
 
@@ -420,11 +421,16 @@
 /* ---- Workspaces flat VS Code tree (zero vertical guide lines) ----------- */
 
 .task-list {
-  padding: 0 0 6px;
+  padding: 4px 0 6px;
 }
 
 .ws-group {
-  margin: 0 0 2px;
+  margin: 0;
+}
+.ws-group + .ws-group {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid rgba(255, 255, 255, 0.04);
 }
 
 .ws-group-header {
@@ -451,6 +457,7 @@
 }
 .ws-group-header.active {
   background: var(--control-selected);
+  box-shadow: inset 2px 0 0 var(--accent);
   color: var(--text-strong);
 }
 
@@ -610,7 +617,9 @@
 .task-item.active {
   --row-bg: color-mix(in srgb, #9cb4ed 14%, var(--bg-secondary));
   background: var(--control-selected);
+  box-shadow: inset 2px 0 0 var(--accent);
 }
+.task-item:hover .task-name,
 .task-item.active .task-name {
   color: var(--text-strong);
 }
@@ -682,7 +691,7 @@
 }
 .task-name {
   font-size: var(--fs-name);
-  color: var(--text-primary);
+  color: var(--text-secondary);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -741,11 +750,8 @@
   text-overflow: ellipsis;
 }
 .task-item-archived {
-  height: auto;
-  min-height: 24px;
-  padding-top: 3px;
-  padding-bottom: 3px;
-  opacity: 0.65;
+  height: 26px;
+  opacity: 0.62;
 }
 .task-item-archived:hover,
 .task-item-archived.active {
@@ -896,6 +902,27 @@
 }
 .ws-archive-toggle .ws-group-count {
   margin-left: auto;
+}
+
+/* Archived sessions nested under a project's "▸ Archived" toggle snap onto the
+   48px grid line directly beneath the "Archived" label. */
+.ws-archive-items .task-item {
+  padding-left: 48px;
+}
+.ws-shelf-items .ws-group + .ws-group {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+.ws-shelf-items .ws-group-header {
+  padding-left: 20px;
+}
+.ws-shelf-items .ws-archive-toggle,
+.ws-shelf-items .task-item {
+  padding-left: 40px;
+}
+.ws-shelf-items .ws-archive-items .task-item {
+  padding-left: 56px;
 }
 
 /* Touch devices have no hover: expose project actions on the current group. */

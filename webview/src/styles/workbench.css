@@ -109,7 +109,7 @@
 /* ---- Unified VS Code Explorer Tree (Normal + Changes modes) ------------- */
 
 .explorer-tree {
-  padding: 0 0 6px;
+  padding: 4px 0 6px;
 }
 
 .explorer-row {
@@ -141,7 +141,13 @@
 }
 .explorer-row.active {
   background: var(--control-selected);
+  box-shadow: inset 2px 0 0 var(--accent);
   color: var(--text-strong);
+}
+
+.explorer-dir-row {
+  color: var(--text-strong);
+  font-weight: 500;
 }
 
 .explorer-row .file-icon {

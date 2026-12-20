@@ -12,20 +12,11 @@ import type { Workspace, Project, SystemStatus, SearchHit } from "../state/useSe
 import { groupWorkspaces, isGroupExpanded, type WorkspaceGroup } from "./groups";
 import { isAgentActive } from "../workspace/agents";
 import { Icon } from "../panels/Icon";
-import { DEFAULT_BRANCH } from "../panels/scope";
 import { formatRelative } from "../format";
 import { SystemStatusPanel, footerDensityFor } from "./SystemStatusPanel";
 import { useArchives } from "./useArchives";
 import { RoleTag } from "../workspace/RoleTag";
 import { NameInput } from "../project/NameInput";
-
-function gitTitle(git: { dirty: number; ahead: number; behind: number }): string {
-  const parts: string[] = [];
-  if (git.dirty) parts.push(`${git.dirty} changed file${git.dirty === 1 ? "" : "s"}`);
-  if (git.ahead) parts.push(`${git.ahead} ahead`);
-  if (git.behind) parts.push(`${git.behind} behind`);
-  return parts.length ? parts.join(", ") : "clean";
-}
 
 export interface SidebarFilesPaneConfig {
   workspacesExpanded: boolean;
@@ -201,9 +192,6 @@ export const Sidebar = memo(function Sidebar(p: SidebarProps) {
     const past = g.archived.filter((w) => w !== lead);
     const leadUnread = lead?.unread ?? 0;
     const hasContent = items.length > 0 || past.length > 0;
-    // Show the project lead's own branch (or folder group's branch); avoid
-    // displaying a random worker worktree's branch on the project row.
-    const git = lead ? lead.git : (g.workspaces[0] ?? g.archived[0])?.git;
     const current = [...g.workspaces, ...g.archived].some((w) => w.id === p.activeWsId);
     const leadActive = !!lead && lead.id === p.activeWsId;
     const leadPreview = lead ? p.workspacePreviews?.get(lead.id) : undefined;
@@ -266,16 +254,11 @@ export const Sidebar = memo(function Sidebar(p: SidebarProps) {
             <span className="unread-badge">{leadUnread}</span>
           )}
 
-          <span className="ws-group-meta">
-            {git?.branch && !DEFAULT_BRANCH.test(git.branch) && (
-              <span className="ws-group-branch" title={gitTitle(git)}>
-                {git.branch}
-              </span>
-            )}
-            {!expanded && items.length > 0 && (
+          {!expanded && items.length > 0 && (
+            <span className="ws-group-meta">
               <span className="ws-group-count">{items.length}</span>
-            )}
-          </span>
+            </span>
+          )}
 
           <span className="ws-group-actions" onClick={(e) => e.stopPropagation()}>
             <button

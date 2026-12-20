@@ -113,7 +113,7 @@ describe("project groups", () => {
     }
   });
 
-  it("keep a project's row short: a count only when folded, no board, no changed-files dot, the branch only off main", () => {
+  it("keep a project's row clean: a count only when folded, no board, no branch clutter", () => {
     const git = (branch: string, dirty: number) => ({ branch, dirty, ahead: 0, behind: 0 });
     const props = sidebarProps();
     const { container, rerender } = render(
@@ -123,16 +123,8 @@ describe("project groups", () => {
     expect(header().querySelector(".ws-group-count")!.textContent).toBe("1");
     // The board opens from the chat header of any of its sessions.
     expect(header().querySelector('[title^="Objectives"]')).toBeNull();
-    const branch = (b: string, dirty: number) => {
-      rerender(<Sidebar {...props} workspaces={[{ ...lead, git: git(b, dirty) }, worker]} />);
-      return header().querySelector(".ws-group-branch")?.textContent ?? null;
-    };
-    expect(branch("main", 0)).toBeNull();
-    expect(branch("master", 0)).toBeNull();
-    // Changed files are no mark on the row (the header and the changes panel
-    // tell them); a branch off main is.
-    expect(branch("main", 2)).toBeNull();
-    expect(branch("feat/x", 2)).toBe("feat/x");
+    rerender(<Sidebar {...props} workspaces={[{ ...lead, git: git("feat/x", 2) }, worker]} />);
+    expect(header().querySelector(".ws-group-branch")).toBeNull();
     // On touch, only the open session's project offers a new session.
     expect(header().className).toContain("current");
     rerender(<Sidebar {...props} activeWsId={null} />);
@@ -452,10 +444,10 @@ describe("archives in the sidebar", () => {
     fireEvent.click(toggle);
     expect(toggle.querySelector(".ws-group-count")!.textContent).toBe("2");
     expect(names(container)).toEqual(["modules", "old-a", "old-b"]);
-    // A session in a worktree names its folder.
+    // A session in a worktree keeps its folder path in its title tooltip while staying single-line.
     expect(
-      [...container.querySelectorAll(".task-item-archived .task-meta")].map((e) => e.textContent),
-    ).toEqual(["clice-x"]);
+      [...container.querySelectorAll(".task-item-archived")].map((e) => e.getAttribute("title")),
+    ).toEqual(["old-a", "old-b · /wt/clice-x"]);
     fireEvent.click(getByTitle("Delete the archived sessions of clice"));
     expect(p.onPurgeArchived).toHaveBeenCalledWith("p1");
   });
