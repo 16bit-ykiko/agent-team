@@ -5,6 +5,7 @@ import * as os from "os";
 import * as path from "path";
 import {
   BackgroundTask,
+  BackgroundTaskCheck,
   ContextUsage,
   PendingTaskNote,
   RunState,
@@ -41,6 +42,7 @@ import {
   WAIT_DEFAULT_S,
   endedText,
   finishedText,
+  logStat,
   logTail,
   taskTools,
   type TaskEnd,
@@ -145,6 +147,7 @@ type Item = { kind: "user" | "agent" | "thought"; text: string } | { kind: "tool
 interface Child {
   startedAt: number;
   description: string;
+  agentType: string;
   conversation: string | null;
   calls: Map<string, { startedAt: number; done: boolean }>;
   // Its messages' text shown so far, when it last showed something new,
@@ -181,6 +184,7 @@ interface PanelTask {
   log: string;
   shell: ShellTask | null;
   end: TaskEnd | null;
+  daemon: boolean;
 }
 
 // What `run` left in the background, as the recorder tapes it.
@@ -357,6 +361,31 @@ export class AgySession extends EventEmitter {
         since: c.startedAt,
       }));
     return [...this.background.values(), ...agents];
+  }
+
+  backgroundTaskCheck(taskId: string, includeOutput = false): BackgroundTaskCheck | null {
+    const task = this.tasks.get(taskId);
+    if (task) {
+      if (task.end || task.daemon || !task.callId) return { checkable: false };
+      if (!includeOutput) return { checkable: true, command: task.command, log: task.log };
+      const st = logStat(task.log);
+      const outputTail = logTail(task.log, 25, 4_096);
+      return {
+        checkable: true,
+        command: task.command,
+        log: task.log,
+        ...(st && st.size > 0 ? { lastOutputAt: st.mtimeMs } : {}),
+        ...(outputTail ? { outputTail } : {}),
+      };
+    }
+    const bg = this.background.get(taskId);
+    if (bg) {
+      if (bg.type !== "local_bash") return { checkable: false };
+      return { checkable: true, command: bg.description };
+    }
+    const child = this.children.get(taskId);
+    if (child && !child.done) return { checkable: false };
+    return null;
   }
 
   private get runningChildren(): number {
@@ -972,9 +1001,8 @@ export class AgySession extends EventEmitter {
     this.flushThought();
     const u = res.usage ?? {};
     const stopped = res.stopReason === "cancelled";
-    if (this.compacting && !stopped && res.stopReason !== "refusal") {
-      this.resetMediaTracking();
-    }
+    const compacted = this.compacting && !stopped && res.stopReason !== "refusal";
+    if (compacted) this.resetMediaTracking();
     this.compacting = false;
     if (stopped) this.closeOpen(this.interruptRequested ? "Interrupted" : "(stopped)");
     else {
@@ -992,6 +1020,9 @@ export class AgySession extends EventEmitter {
     } else if (res.stopReason === "refusal") {
       this.endTurn({ kind: "error", content: "[agy error] The model refused to go on." });
     } else {
+      if (compacted && !this.streamed) {
+        this.emit("event", { kind: "compact", content: "Context compacted" });
+      }
       if (notes[res.stopReason]) {
         this.emit("event", { kind: "notice", level: "warning", content: notes[res.stopReason] });
       }
@@ -1351,6 +1382,8 @@ export class AgySession extends EventEmitter {
       this.emit("event", { ...use, toolUseId: u.toolCallId, startedAt: call.startedAt });
       if (u.name === "invoke_subagent" && u.status !== "failed") {
         this.startChild(u, call.startedAt);
+      } else if (u.name === "send_message" && u.status !== "failed") {
+        this.resumeChild(u, call.startedAt);
       }
     }
     // agy waits on a question until the next prompt, which it reads as the
@@ -1367,9 +1400,12 @@ export class AgySession extends EventEmitter {
   private startChild(u: ToolCall, startedAt: number): void {
     const args = obj(u.args ?? u.rawInput);
     const description = str(args.Role) || str(args.TypeName) || "subagent";
+    // "self": one like the agent itself.
+    const agentType = (str(args.TypeName) !== "self" && str(args.TypeName)) || "subagent";
     this.children.set(u.toolCallId, {
       startedAt,
       description,
+      agentType,
       conversation: null,
       calls: new Map(),
       shown: 0,
@@ -1385,8 +1421,53 @@ export class AgySession extends EventEmitter {
         taskId: u.toolCallId,
         description,
         prompt: str(args.Prompt) || undefined,
-        // "self": one like the agent itself.
-        agentType: (str(args.TypeName) !== "self" && str(args.TypeName)) || "subagent",
+        agentType,
+        taskType: "local_agent",
+        status: "running",
+        events: [],
+      },
+    });
+    this.emit("backgroundTasks", this.backgroundTaskList);
+  }
+
+  private resumeChild(u: ToolCall, startedAt: number): void {
+    const args = obj(u.args ?? u.rawInput);
+    const recipient = str(args.Recipient);
+    if (!recipient || recipient === this.sessionId) return;
+    const find = AgySession.hooks?.findSubagent ?? findSubagentConversation;
+    let prev: Child | undefined;
+    for (const [id, c] of this.children) {
+      c.conversation ??= find(id, this.startedAt);
+      if (c.conversation !== recipient) continue;
+      if (!c.done) return;
+      prev = c;
+    }
+    const description = prev?.description ?? "subagent";
+    const agentType = prev?.agentType ?? "subagent";
+    const calls = new Map<string, { startedAt: number; done: boolean }>();
+    if (prev) {
+      for (const [k, v] of prev.calls) calls.set(k, { ...v });
+    }
+    this.children.set(u.toolCallId, {
+      startedAt,
+      description,
+      agentType,
+      conversation: recipient,
+      calls,
+      shown: prev?.shown ?? 0,
+      changedAt: startedAt,
+      report: "",
+      done: false,
+    });
+    this.emit("event", {
+      kind: "subagent_start",
+      content: description,
+      toolUseId: u.toolCallId,
+      subagent: {
+        taskId: u.toolCallId,
+        description,
+        prompt: str(args.Message) || undefined,
+        agentType,
         taskType: "local_agent",
         status: "running",
         events: [],
@@ -1761,6 +1842,7 @@ export class AgySession extends EventEmitter {
       log: run.log,
       shell,
       end: null,
+      daemon: run.args.daemon === true,
     });
     this.background.set(run.id, {
       id: run.id,
@@ -1796,6 +1878,7 @@ export class AgySession extends EventEmitter {
       log,
       shell,
       end: null,
+      daemon: false,
     });
     this.background.set(id, {
       id,

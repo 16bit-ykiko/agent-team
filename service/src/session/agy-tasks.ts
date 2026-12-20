@@ -129,6 +129,15 @@ export class ShellTask {
   }
 }
 
+export function logStat(file: string): { size: number; mtimeMs: number } | null {
+  try {
+    const st = fs.statSync(file);
+    return { size: st.size, mtimeMs: st.mtimeMs };
+  } catch {
+    return null;
+  }
+}
+
 // A log's last lines, at most `lines` of them and `bytes` long.
 export function logTail(file: string, lines = 40, bytes = 8_192): string {
   let text = "";
@@ -187,7 +196,7 @@ export function endedText(id: string, command: string, end: TaskEnd): string {
   ].join("\n");
 }
 
-export const TASK_INSTRUCTIONS = `Run a shell command with the panel's \`run\` tool, not run_command, whenever it may take more than a few seconds or is meant to keep running (builds, tests, installs, downloads, servers, watchers, waits). \`run\` waits up to \`wait_seconds\` (${WAIT_DEFAULT_S} by default, at most ${WAIT_MAX_S}; 0 leaves it in the background at once) and returns its exit code and output. One still running by then goes on in the background as a panel task, and the panel sends you its exit code and output in a new message when it ends: never poll a task, sleep or wait for it, or set a timer for it, and end your turn when nothing else is left to do. \`task_output\` shows a task's output so far, \`task_stop\` ends it. Keep run_command for quick commands, with a WaitMsBeforeAsync they finish within.`;
+export const TASK_INSTRUCTIONS = `Run a shell command with the panel's \`run\` tool, not run_command, whenever it may take more than a few seconds or is meant to keep running (builds, tests, installs, downloads, servers, watchers, waits). \`run\` waits up to \`wait_seconds\` (${WAIT_DEFAULT_S} by default, at most ${WAIT_MAX_S}; 0 leaves it in the background at once) and returns its exit code and output. Set \`daemon: true\` for processes meant to stay up indefinitely (dev servers, watchers, tunnels). One still running after \`wait_seconds\` goes on in the background as a panel task, and the panel sends you its exit code and output in a new message when it ends: never poll a task, sleep or wait for it, or set a timer for it, and end your turn when nothing else is left to do. For non-daemon tasks that keep running, the panel periodically wakes you to verify they are not stuck — avoid unbounded \`while ... sleep\` wait loops without failure checks or a timeout, and print progress when waiting on external state. \`task_output\` shows a task's output so far, \`task_stop\` ends it. Keep run_command for quick commands, with a WaitMsBeforeAsync they finish within.`;
 
 // `run` gets its arguments as agy sent them: the session matches them to
 // agy's call.
@@ -216,6 +225,12 @@ export function taskTools(h: TaskHandlers): PanelTool[] {
           .max(WAIT_MAX_S)
           .optional()
           .describe(`How long to wait for it to end (${WAIT_DEFAULT_S} if left out)`),
+        daemon: z
+          .boolean()
+          .optional()
+          .describe(
+            "Set true for long-running support processes meant to stay up indefinitely (dev servers, watchers, tunnels) so the panel does not wake you to check on them",
+          ),
       },
       handler: (a) => h.run(a),
     },

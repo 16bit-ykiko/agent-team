@@ -1599,6 +1599,62 @@ describe("background task list", () => {
     expect(session.backgroundTaskList).toEqual([]);
     expect(session.runState).toBe("idle");
   });
+
+  it("backgroundTaskCheck marks main shell/monitor tasks checkable and skips agents and subagent-owned tasks", () => {
+    const session = new ClaudeSession({ cwd: "/tmp" });
+    const dispatch = (m: unknown) =>
+      (session as unknown as { handleSDKMessage(msg: unknown): void }).handleSDKMessage(m);
+    dispatch({
+      type: "assistant",
+      message: {
+        content: [
+          {
+            type: "tool_use",
+            id: "tu-bash",
+            name: "Bash",
+            input: {
+              command: "while ! test -f /tmp/ok; do sleep 5; done",
+              run_in_background: true,
+            },
+          },
+        ],
+      },
+    });
+    dispatch({
+      type: "system",
+      subtype: "background_tasks_changed",
+      session_id: "s",
+      tasks: [
+        { task_id: "b1", task_type: "local_bash", description: "wait ok" },
+        { task_id: "m1", task_type: "local_monitor", description: "watch logs" },
+        { task_id: "a1", task_type: "local_agent", description: "researcher" },
+        {
+          task_id: "sb1",
+          task_type: "local_bash",
+          description: "child shell",
+          owned_by_subagent: true,
+        },
+      ],
+    });
+    dispatch({
+      type: "system",
+      subtype: "task_started",
+      task_id: "b1",
+      tool_use_id: "tu-bash",
+      task_type: "local_bash",
+      description: "wait ok",
+      is_backgrounded: true,
+    });
+
+    expect(session.backgroundTaskCheck("b1")).toEqual({
+      checkable: true,
+      command: "while ! test -f /tmp/ok; do sleep 5; done",
+    });
+    expect(session.backgroundTaskCheck("m1")).toEqual({ checkable: true });
+    expect(session.backgroundTaskCheck("a1")).toEqual({ checkable: false });
+    expect(session.backgroundTaskCheck("sb1")).toEqual({ checkable: false });
+    expect(session.backgroundTaskCheck("unknown")).toBeNull();
+  });
 });
 
 describe("other frames", () => {

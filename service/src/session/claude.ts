@@ -213,6 +213,14 @@ export interface BackgroundTask {
   since: number;
 }
 
+export interface BackgroundTaskCheck {
+  checkable: boolean;
+  command?: string;
+  log?: string;
+  lastOutputAt?: number;
+  outputTail?: string;
+}
+
 type InputController = {
   push(msg: SDKUserMessage): void;
   end(): void;
@@ -380,7 +388,10 @@ export class ClaudeSession extends EventEmitter {
     { toolUseId?: string; type: string; description: string; parent?: string }
   >();
   private backgroundTasks = new Map<string, string>();
-  private bgTaskMeta = new Map<string, { type: string; since: number }>();
+  private bgTaskMeta = new Map<
+    string,
+    { type: string; since: number; ownedBySubagent?: boolean }
+  >();
   private bgDrainedAt = 0;
   // Tasks whose cards were closed when their CLI process went away. The
   // resumed CLI reports them stopped before its first turn; that is not an
@@ -404,18 +415,41 @@ export class ClaudeSession extends EventEmitter {
     });
   }
 
+  backgroundTaskCheck(taskId: string): BackgroundTaskCheck | null {
+    if (!this.backgroundTasks.has(taskId)) return null;
+    const meta = this.bgTaskMeta.get(taskId);
+    const info = this.taskInfo.get(taskId);
+    const type = meta?.type || info?.type || "";
+    const checkable =
+      !meta?.ownedBySubagent &&
+      !info?.parent &&
+      (type === "local_bash" || type === "local_monitor" || type === "monitor");
+    if (!checkable) return { checkable: false };
+    const command = info?.toolUseId ? this.toolCommands.get(info.toolUseId) : undefined;
+    return { checkable: true, ...(command ? { command } : {}) };
+  }
+
   // Replace the live set (the SDK sends the full membership each time);
   // true when it changed. Callers announce after updating the run state so
   // the snapshot listeners take carries the matching activity label.
   private setBackgroundTasks(
-    tasks: Array<{ id: string; type: string; description: string }>,
+    tasks: Array<{ id: string; type: string; description: string; ownedBySubagent?: boolean }>,
   ): boolean {
     const before = [...this.backgroundTasks.keys()].join("\u0000");
     this.backgroundTasks = new Map();
     const now = Date.now();
     for (const t of tasks) {
       this.backgroundTasks.set(t.id, t.description);
-      if (!this.bgTaskMeta.has(t.id)) this.bgTaskMeta.set(t.id, { type: t.type, since: now });
+      const prev = this.bgTaskMeta.get(t.id);
+      if (!prev) {
+        this.bgTaskMeta.set(t.id, {
+          type: t.type,
+          since: now,
+          ...(t.ownedBySubagent ? { ownedBySubagent: true } : {}),
+        });
+      } else if (t.ownedBySubagent) {
+        prev.ownedBySubagent = true;
+      }
     }
     for (const id of [...this.bgTaskMeta.keys()]) {
       if (!this.backgroundTasks.has(id)) this.bgTaskMeta.delete(id);
@@ -1075,6 +1109,7 @@ export class ClaudeSession extends EventEmitter {
                 id: t.task_id as string,
                 type: (t.task_type as string) ?? "",
                 description: (t.description as string) ?? "",
+                ownedBySubagent: t.owned_by_subagent === true,
               })),
           );
           if (had && this.backgroundTasks.size === 0) this.bgDrainedAt = Date.now();

@@ -6,11 +6,14 @@ import {
   ContextUsage,
   RunState,
   BackgroundTask,
+  BackgroundTaskCheck,
   ThinkingStats,
+  fenced,
 } from "../session/claude";
 import type { GitInfo, PrInfo } from "../repo/git";
 import { HostSessionHandle, HostRegistry } from "../session/host";
 import type { RateLimitSnapshot } from "../session/codex-rpc";
+import { DEFAULT_TASK_CHECK_MINUTES, taskCheckIntervals } from "../config/config";
 import {
   MODEL_OPTIONS,
   backendForModel,
@@ -208,6 +211,18 @@ export interface AgentEntry {
   // (the same record while nothing came after it).
   input?: TurnInput;
   delivered?: TurnInput;
+  taskChecks?: Map<string, TaskWatchState>;
+  taskCheckTimer?: ReturnType<typeof setTimeout>;
+  checkingTaskIds?: Set<string>;
+  // Exact task IDs of the last health-check prompt, so rate-limit retry only
+  // rechecks those tasks and restart teardown drops the retry cleanly.
+  retryTaskIds?: Set<string>;
+}
+
+interface TaskWatchState {
+  checks: number;
+  firstSeenAt: number;
+  lastCheckAt: number;
 }
 
 // A message an agent got and the turns it drove: their replies (a wake-up's
@@ -262,6 +277,9 @@ export interface WorkspaceCallbacks {
   // Credentials and provider settings a model runs with for an account (a
   // DeepSeek model talks to another endpoint than a Claude one).
   sessionEnv?: (model: string, account?: string) => Record<string, string> | undefined;
+  // Backoff schedule (ms) for periodic health checks on background shell/monitor
+  // tasks; [] disables. Accepts a getter so config hot-reload takes effect live.
+  taskCheckIntervalsMs?: number[] | (() => number[]);
 }
 
 // Persisted events from older versions may lack fields the renderer
@@ -602,7 +620,10 @@ export class Workspace {
     if (!entry.currentMsg) {
       // A turn the CLI started itself: no prompt of ours to retry, unless
       // one is still waiting for its retry.
-      if (!entry.retryPending) entry.lastPrompt = undefined;
+      if (!entry.retryPending) {
+        entry.lastPrompt = undefined;
+        entry.retryTaskIds = undefined;
+      }
       entry.currentMsg = this.makeAgentMsg(entry.info.id);
       if (entry.turnContext) {
         entry.currentMsg.context = entry.turnContext;
@@ -939,10 +960,12 @@ export class Workspace {
     session.on("backgroundTasks", () => {
       const entry = this.agents.get(agentId);
       if (entry) this.cb?.onAgentUpdated?.(this.id, this.agentInfo(entry), true);
+      this.syncTaskWatchdog(agentId);
     });
     session.on("wake", () => {
       const entry = this.agents.get(agentId);
       if (entry) this.cb?.onAgentUpdated?.(this.id, this.agentInfo(entry), true);
+      this.syncTaskWatchdog(agentId);
     });
     session.on("wakeDue", () => this.dequeueNext(agentId));
     session.on("runState", (state: RunState) => {
@@ -956,6 +979,10 @@ export class Workspace {
       this.cb?.onAgentState?.(this.id, agentId, state);
       // The pending wake-up (and its time) comes and goes with the state.
       if (entry) this.cb?.onAgentUpdated?.(this.id, this.agentInfo(entry), true);
+      if (entry && state !== "working" && !entry.session.isRunning) {
+        this.finishTaskCheck(entry);
+      }
+      this.syncTaskWatchdog(agentId);
       // A turn a session's abort ended has no terminal event; this is the
       // one signal that the queue may move.
       if (state === "idle") setTimeout(() => this.dequeueNext(agentId), 0);
@@ -1029,6 +1056,7 @@ export class Workspace {
   // Stopped first, detached after: stopping closes the agent's open cards
   // through its own events.
   private releaseSession(agentId: string, entry: AgentEntry): void {
+    this.clearTaskWatchdog(entry, true);
     const host = this.hostRegistry.get(this.hostId);
     if (host) host.destroySession(agentId);
     else entry.session.abort();
@@ -1323,7 +1351,7 @@ export class Workspace {
     // drains in order whenever the agent becomes idle. A pending rate-limit
     // retry goes first: the user writing is the cue to try now. A carry-on
     // would only hold their message up: it goes in its place.
-    if (!agent.lastPrompt) this.dropRetry(agent);
+    if (!agent.lastPrompt || agent.retryTaskIds) this.dropRetry(agent);
     const retried = agent.retryPending && !agent.session.isRunning && this.retryLast(agent.info.id);
     const busy = retried || agent.session.isRunning;
     const steering = busy && !retried && this.steerable(agent);
@@ -1341,7 +1369,10 @@ export class Workspace {
     };
     this.pushMessage(userMsg);
     if (steering) await this.steer(agent, userMsg);
-    if (busy) return;
+    if (busy) {
+      this.syncTaskWatchdog(agent.info.id);
+      return;
+    }
 
     await this.dispatchPrompt(agent, prompt, userMsg);
   }
@@ -1396,7 +1427,10 @@ export class Workspace {
     }
     // The model has seen every prompt so far: a usage limit from here on
     // is retried by carrying on, not by sending one of them again.
-    if (!entry.retryPending) entry.lastPrompt = undefined;
+    if (!entry.retryPending) {
+      entry.lastPrompt = undefined;
+      entry.retryTaskIds = undefined;
+    }
     entry.input = { id: msg.id, replies: [] };
     if (msg.from) entry.delivered = entry.input;
     entry.currentMsg = this.makeAgentMsg(agentId);
@@ -1455,6 +1489,7 @@ export class Workspace {
       void this.dispatchPrompt(agent, prompt, msg);
       return "sent";
     }
+    this.syncTaskWatchdog(agent.info.id);
     if (!steering) return "queued";
     void this.steer(agent, msg);
     return "steered";
@@ -1466,8 +1501,11 @@ export class Workspace {
     prompt: string,
     input?: Message,
     banner?: StreamEvent,
+    retryTaskIds?: Set<string>,
   ): Promise<void> {
+    this.clearTaskWatchdog(agent);
     agent.lastPrompt = prompt;
+    agent.retryTaskIds = retryTaskIds;
     if (input) {
       agent.input = { id: input.id, replies: [] };
       if (input.from) agent.delivered = agent.input;
@@ -1495,6 +1533,7 @@ export class Workspace {
   // process already up: the start slots space new ones (the server's timer).
   private afterTurn(agentId: string): void {
     const entry = this.agents.get(agentId);
+    if (entry) this.finishTaskCheck(entry);
     if (entry?.retryPending && Date.now() >= (entry.pausedUntil ?? 0) && this.retryLast(agentId)) {
       return;
     }
@@ -1506,7 +1545,10 @@ export class Workspace {
   dequeueNext(agentId: string): void {
     const entry = this.agents.get(agentId);
     if (this.disposed || !entry || entry.session.isRunning) return;
-    if (this.held(entry)) return;
+    if (this.held(entry)) {
+      this.syncTaskWatchdog(agentId);
+      return;
+    }
     const msg = this.messages.find(
       (m) => m.status === "queued" && m.queuedFor === agentId && !m.steering,
     );
@@ -1521,7 +1563,9 @@ export class Workspace {
             wake.banner ??
             "Scheduled wake-up fired — sent by the panel: the CLI process that held it is gone.",
         });
+        return;
       }
+      this.syncTaskWatchdog(agentId);
       return;
     }
     const prompt = msg.queuedPrompt ?? msg.content;
@@ -1532,6 +1576,217 @@ export class Workspace {
     void this.dispatchPrompt(entry, prompt, msg);
   }
 
+  private taskCheckIntervalsMs(): number[] {
+    const cfg = this.cb?.taskCheckIntervalsMs;
+    if (typeof cfg === "function") return cfg();
+    return cfg ?? DEFAULT_TASK_CHECK_INTERVALS_MS;
+  }
+
+  refreshTaskWatchdogs(): void {
+    for (const agentId of this.agents.keys()) this.syncTaskWatchdog(agentId);
+  }
+
+  private clearTaskWatchdog(entry: AgentEntry, reset = false): void {
+    if (entry.taskCheckTimer) {
+      clearTimeout(entry.taskCheckTimer);
+      entry.taskCheckTimer = undefined;
+    }
+    if (reset) {
+      entry.taskChecks?.clear();
+      entry.checkingTaskIds = undefined;
+      if (entry.retryTaskIds) {
+        this.dropRetry(entry);
+        entry.retryTaskIds = undefined;
+      }
+    }
+  }
+
+  private finishTaskCheck(entry: AgentEntry): void {
+    if (!entry.checkingTaskIds) return;
+    const now = Date.now();
+    for (const id of entry.checkingTaskIds) {
+      const state = entry.taskChecks?.get(id);
+      if (state) state.lastCheckAt = now;
+    }
+    entry.checkingTaskIds = undefined;
+  }
+
+  private checkableBackgroundTasks(
+    session: HostSessionHandle,
+    includeOutput = false,
+  ): Array<{ task: BackgroundTask; info: BackgroundTaskCheck | null }> {
+    const out: Array<{ task: BackgroundTask; info: BackgroundTaskCheck | null }> = [];
+    for (const task of session.backgroundTaskList ?? []) {
+      const info = session.backgroundTaskCheck?.(task.id, includeOutput) ?? null;
+      const checkable = info
+        ? info.checkable
+        : task.type === "local_bash" || task.type === "local_monitor" || task.type === "monitor";
+      if (checkable) out.push({ task, info });
+    }
+    return out;
+  }
+
+  private hasQueuedMessage(agentId: string): boolean {
+    return this.messages.some(
+      (m) => m.status === "queued" && m.queuedFor === agentId && !m.steering,
+    );
+  }
+
+  private syncTaskWatchdog(agentId: string): void {
+    const entry = this.agents.get(agentId);
+    if (!entry) return;
+    this.clearTaskWatchdog(entry);
+    const intervals = this.taskCheckIntervalsMs();
+    if (this.disposed || intervals.length === 0) return;
+
+    const checkable = this.checkableBackgroundTasks(entry.session, false);
+    const liveIds = new Set(checkable.map((c) => c.task.id));
+    if (entry.taskChecks) {
+      for (const id of [...entry.taskChecks.keys()]) {
+        if (!liveIds.has(id)) entry.taskChecks.delete(id);
+      }
+    }
+    if (checkable.length === 0) return;
+
+    const now = Date.now();
+    entry.taskChecks ??= new Map();
+    for (const { task } of checkable) {
+      if (!entry.taskChecks.has(task.id)) {
+        entry.taskChecks.set(task.id, {
+          checks: 0,
+          firstSeenAt: now,
+          lastCheckAt: now,
+        });
+      }
+    }
+
+    if (
+      entry.session.isRunning ||
+      entry.currentMsg?.status === "streaming" ||
+      this.held(entry) ||
+      entry.session.wakeDue ||
+      this.hasQueuedMessage(agentId)
+    ) {
+      return;
+    }
+
+    let dueAt = Infinity;
+    for (const { task } of checkable) {
+      const state = entry.taskChecks.get(task.id)!;
+      if (state.checks < intervals.length) {
+        const nextAt = state.lastCheckAt + intervals[state.checks];
+        if (nextAt < dueAt) dueAt = nextAt;
+      }
+    }
+    if (!Number.isFinite(dueAt)) return;
+
+    const graceMs = Math.min(30_000, intervals[0]);
+    let delay = dueAt <= now ? graceMs : dueAt - now;
+    const wakeWindow = Math.min(60_000, intervals[0]);
+    const wake = entry.session.wake;
+    if (wake && wake.at >= now && wake.at <= now + delay + wakeWindow) {
+      delay = Math.max(delay, wake.at - now + wakeWindow);
+    }
+
+    entry.taskCheckTimer = setTimeout(
+      () => {
+        entry.taskCheckTimer = undefined;
+        this.runTaskWatchdog(agentId);
+      },
+      Math.min(delay, MAX_TIMEOUT_MS),
+    );
+    entry.taskCheckTimer.unref?.();
+  }
+
+  private dispatchTaskHealthCheck(
+    entry: AgentEntry,
+    tasks: Array<{ task: BackgroundTask; info: BackgroundTaskCheck | null }>,
+    incrementChecks: boolean,
+  ): boolean {
+    const intervals = this.taskCheckIntervalsMs();
+    if (intervals.length === 0 || tasks.length === 0) return false;
+    const now = Date.now();
+    entry.taskChecks ??= new Map();
+    const checkingIds = new Set<string>();
+    const items: TaskHealthItem[] = [];
+    for (const { task } of tasks) {
+      let state = entry.taskChecks.get(task.id);
+      if (!state) {
+        state = { checks: 0, firstSeenAt: now, lastCheckAt: now };
+        entry.taskChecks.set(task.id, state);
+      }
+      if (incrementChecks) state.checks += 1;
+      state.lastCheckAt = now;
+      checkingIds.add(task.id);
+      const info = entry.session.backgroundTaskCheck?.(task.id, true) ?? null;
+      const startedAt = task.since > 0 ? task.since : state.firstSeenAt;
+      items.push({
+        task,
+        info,
+        checkNum: Math.max(1, state.checks),
+        maxChecks: intervals.length,
+        elapsedMs: Math.max(0, now - startedAt),
+      });
+    }
+    entry.checkingTaskIds = checkingIds;
+
+    const { banner, prompt } = formatTaskHealthCheck(items, now);
+    void this.dispatchPrompt(
+      entry,
+      prompt,
+      undefined,
+      {
+        kind: "notice",
+        level: "wakeup",
+        content: banner,
+      },
+      new Set(checkingIds),
+    );
+    return true;
+  }
+
+  private runTaskWatchdog(agentId: string): void {
+    const entry = this.agents.get(agentId);
+    const intervals = this.taskCheckIntervalsMs();
+    if (this.disposed || !entry || intervals.length === 0) return;
+    if (
+      entry.session.isRunning ||
+      entry.currentMsg?.status === "streaming" ||
+      this.held(entry) ||
+      entry.session.wakeDue ||
+      this.hasQueuedMessage(agentId)
+    ) {
+      this.syncTaskWatchdog(agentId);
+      return;
+    }
+
+    const now = Date.now();
+    const checkable = this.checkableBackgroundTasks(entry.session, false);
+    const liveIds = new Set(checkable.map((c) => c.task.id));
+    if (entry.taskChecks) {
+      for (const id of [...entry.taskChecks.keys()]) {
+        if (!liveIds.has(id)) entry.taskChecks.delete(id);
+      }
+    }
+    if (checkable.length === 0 || !entry.taskChecks) return;
+
+    const batchWindow = Math.min(5_000, Math.max(50, Math.floor(intervals[0] / 4)));
+    const due = checkable.filter(({ task }) => {
+      const state = entry.taskChecks!.get(task.id);
+      return (
+        state != null &&
+        state.checks < intervals.length &&
+        state.lastCheckAt + intervals[state.checks] <= now + batchWindow
+      );
+    });
+    if (due.length === 0) {
+      this.syncTaskWatchdog(agentId);
+      return;
+    }
+
+    this.dispatchTaskHealthCheck(entry, due, true);
+  }
+
   // Hold an agent's queue until `until`; with `retry`, a rate-limit backoff
   // that only retryLast ends.
   pauseAgent(agentId: string, until: number, retry = false): void {
@@ -1539,6 +1794,7 @@ export class Workspace {
     if (!entry) return;
     entry.pausedUntil = until;
     entry.retryPending = retry;
+    this.syncTaskWatchdog(agentId);
   }
 
   // A spacing pause is over: lift it and move the queue. Its timer can fire
@@ -1558,6 +1814,10 @@ export class Workspace {
     if (!entry.retryPending) return;
     entry.retryPending = false;
     entry.pausedUntil = undefined;
+    if (entry.retryTaskIds) {
+      entry.retryTaskIds = undefined;
+      entry.lastPrompt = undefined;
+    }
   }
 
   // Rate-limit recovery, if a retry is still pending (a stop or an archive
@@ -1569,6 +1829,18 @@ export class Workspace {
     if (!entry?.retryPending || entry.session.isRunning) return false;
     entry.pausedUntil = undefined;
     entry.retryPending = false;
+    if (entry.retryTaskIds) {
+      const ids = entry.retryTaskIds;
+      entry.retryTaskIds = undefined;
+      entry.lastPrompt = undefined;
+      const live = this.checkableBackgroundTasks(entry.session, false).filter(({ task }) =>
+        ids.has(task.id),
+      );
+      if (live.length === 0 || this.hasQueuedMessage(agentId) || entry.session.wakeDue) {
+        return false;
+      }
+      return this.dispatchTaskHealthCheck(entry, live, false);
+    }
     if (entry.lastPrompt) {
       void this.dispatchPrompt(entry, entry.lastPrompt);
       return true;
@@ -1600,7 +1872,9 @@ export class Workspace {
       (m) => m.id === messageId && m.status === "queued" && (evenSteered || !m.steering),
     );
     if (idx < 0) return false;
+    const targetAgent = this.messages[idx].queuedFor;
     this.messages.splice(idx, 1);
+    if (targetAgent) this.syncTaskWatchdog(targetAgent);
     return true;
   }
 
@@ -1622,7 +1896,7 @@ export class Workspace {
     };
 
     const prompt = `[Forwarded message from ${author.name}]:\n\n${original.content}`;
-    if (!agent.lastPrompt) this.dropRetry(agent);
+    if (!agent.lastPrompt || agent.retryTaskIds) this.dropRetry(agent);
     const retried = agent.retryPending && !agent.session.isRunning && this.retryLast(agent.info.id);
     const busy = retried || agent.session.isRunning;
     const userMsg: Message = {
@@ -1706,6 +1980,8 @@ export class Workspace {
   }
 
   private finalizeAbort(entry: AgentEntry, busy: boolean, by: "user" | "restart" = "user"): void {
+    if (by === "restart") this.clearTaskWatchdog(entry, true);
+    else this.finishTaskCheck(entry);
     if (busy && entry.input) entry.input.stopped = by;
     if (by === "user") this.dropRetry(entry);
     if (entry.currentMsg && entry.currentMsg.status === "streaming") {
@@ -1730,6 +2006,7 @@ export class Workspace {
     const entry = this.agents.get(agentId);
     if (!entry) return false;
     if (entry.session.isRunning) return false;
+    this.clearTaskWatchdog(entry, true);
     if (this.hasWork(entry) && entry.input) entry.input.stopped = "user";
     this.dropRetry(entry);
     entry.session.abort();
@@ -1825,7 +2102,8 @@ export class Workspace {
           ...(a.delivered && {
             delivered: { ...a.delivered, ...(a.input !== a.delivered && { since: true }) },
           }),
-          ...(a.retryPending && { pausedUntil: a.pausedUntil, lastPrompt: a.lastPrompt }),
+          ...(a.retryPending &&
+            !a.retryTaskIds && { pausedUntil: a.pausedUntil, lastPrompt: a.lastPrompt }),
         };
       }),
       ...(this.messagesLoaded && { messages: this.messages }),
@@ -2025,4 +2303,98 @@ function renderBar(pct: number): string {
 // A turn the user stopped keeps what it said, marked.
 function withInterrupted(content: string): string {
   return content ? `${content}\n\n*\\[interrupted\\]*` : "*\\[interrupted\\]*";
+}
+
+const DEFAULT_TASK_CHECK_INTERVALS_MS = taskCheckIntervals(DEFAULT_TASK_CHECK_MINUTES);
+const MAX_TIMEOUT_MS = 2_147_483_647;
+
+interface TaskHealthItem {
+  task: BackgroundTask;
+  info: BackgroundTaskCheck | null;
+  checkNum: number;
+  maxChecks: number;
+  elapsedMs: number;
+}
+
+function formatElapsed(ms: number): string {
+  const totalS = Math.max(0, Math.round(ms / 1000));
+  if (totalS < 60) return `${totalS}s`;
+  const totalM = Math.floor(totalS / 60);
+  const s = totalS % 60;
+  if (totalM < 60) return s ? `${totalM}m ${s}s` : `${totalM}m`;
+  const h = Math.floor(totalM / 60);
+  const m = totalM % 60;
+  return m ? `${h}h ${m}m` : `${h}h`;
+}
+
+function oneLine(text: string, max = 64): string {
+  const clean = text.replace(/\s+/g, " ").trim();
+  return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
+}
+
+function silenceLabel(info: BackgroundTaskCheck | null, now: number): string | null {
+  if (!info?.log) return null;
+  if (info.lastOutputAt == null) return "no output yet";
+  const quietMs = Math.max(0, now - info.lastOutputAt);
+  if (quietMs < 30_000) return `last output ${formatElapsed(quietMs)} ago`;
+  return `no new output for ${formatElapsed(quietMs)}`;
+}
+
+function formatTaskHealthCheck(
+  items: TaskHealthItem[],
+  now: number,
+): { banner: string; prompt: string } {
+  let banner: string;
+  if (items.length === 1) {
+    const item = items[0];
+    const label = oneLine(item.task.description || item.info?.command || item.task.id, 60);
+    const silence = silenceLabel(item.info, now);
+    const detail =
+      silence && !silence.startsWith("last output")
+        ? `${formatElapsed(item.elapsedMs)}, ${silence}`
+        : formatElapsed(item.elapsedMs);
+    banner = `Health check: \`${label}\` still running (${detail})`;
+  } else {
+    banner = `Health check: ${items.length} background tasks still running`;
+  }
+
+  const sections: string[] = [
+    "[agent-team panel] Periodic health check for long-running background task(s):",
+  ];
+  let anyFinal = false;
+  for (const item of items) {
+    if (item.checkNum >= item.maxChecks) anyFinal = true;
+    const desc = item.task.description || item.info?.command || item.task.id;
+    const kind = item.task.type || "background";
+    const lines = [
+      `- Task \`${item.task.id}\` (${kind}, running for ${formatElapsed(item.elapsedMs)}, check ${item.checkNum}/${item.maxChecks}): ${oneLine(desc, 200)}`,
+    ];
+    if (item.info?.command && item.info.command.trim() !== desc.trim()) {
+      lines.push(`  Command: ${oneLine(item.info.command, 500)}`);
+    }
+    if (item.info?.log) {
+      const silence = silenceLabel(item.info, now);
+      lines.push(`  Log: ${item.info.log}${silence ? ` (${silence})` : ""}`);
+      if (item.info.outputTail) {
+        lines.push("  Recent output:");
+        lines.push(fenced(item.info.outputTail, ""));
+      } else {
+        lines.push("  Recent output: (no output yet)");
+      }
+    }
+    sections.push(lines.join("\n"));
+  }
+
+  const instructions = [
+    "Verify whether each task is still making genuine progress or is stuck (for example, a wrong wait/match condition, a dead target process, a waiting prompt, or an infinite loop).",
+    "If recent output is not shown above, inspect it first (`TaskOutput`, `task_output`, or `manage_task`).",
+    "If a task is stuck or waiting on a broken condition, stop it (`TaskStop`, `task_stop`, or `manage_task`) and fix the issue. If it is genuinely healthy and still running, briefly note its status and end your turn to keep waiting.",
+  ];
+  if (anyFinal) {
+    instructions.push(
+      "Note: this is the final automatic health check for the task(s) at the check limit; stop them now if stuck, or leave them running if they are intentionally long-running.",
+    );
+  }
+  sections.push(instructions.join(" "));
+  return { banner, prompt: sections.join("\n\n") };
 }

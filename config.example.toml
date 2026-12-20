@@ -25,6 +25,9 @@ max_age_days = 30
 # (still on disk, restored when opened) and idle CLI processes are shut down.
 # Sending a message to an archived workspace restores it. 0 disables.
 archive_after_days = 14
+# Periodic health checks for non-daemon background shell/monitor tasks (minutes
+# until the first check; backs off 1x, 2x, 5x, max 3 checks per task). 0 disables.
+background_check_minutes = 3
 
 # Hosts — currently only "local" type is supported
 [hosts.local]

@@ -11,6 +11,7 @@ import {
   effectiveAccount,
   isVoiceEnabled,
   pickFailoverAccount,
+  taskCheckIntervals,
 } from "../../src/config/config";
 import { loadSettings, saveSettings } from "../../src/workspace/state";
 
@@ -166,6 +167,17 @@ describe("workspace housekeeping config", () => {
     expect(loadConfig(d).workspace.archive_after_days).toBe(0);
     const d2 = writeConfig(`[workspace]\narchive_after_days = 30\n`);
     expect(loadConfig(d2).workspace.archive_after_days).toBe(30);
+  });
+
+  it("defaults background_check_minutes to 3 and derives backoff intervals (0 disables)", () => {
+    expect(loadConfig(dir).workspace.background_check_minutes).toBe(3);
+    expect(taskCheckIntervals(3)).toEqual([180_000, 360_000, 900_000]);
+    const d0 = writeConfig(`[workspace]\nbackground_check_minutes = 0\n`);
+    expect(loadConfig(d0).workspace.background_check_minutes).toBe(0);
+    expect(taskCheckIntervals(0)).toEqual([]);
+    const d5 = writeConfig(`[workspace]\nbackground_check_minutes = 5\n`);
+    expect(loadConfig(d5).workspace.background_check_minutes).toBe(5);
+    expect(taskCheckIntervals(5)).toEqual([300_000, 600_000, 1_500_000]);
   });
 });
 

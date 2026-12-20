@@ -33,6 +33,7 @@ import {
   effectiveAccount,
   isVoiceEnabled,
   pickFailoverAccount,
+  taskCheckIntervals,
 } from "../config/config";
 import {
   AGENT_PRESETS,
@@ -866,6 +867,9 @@ export class Server {
       });
       this.quota.invalidate();
       this.refreshQuotaIfStale();
+      for (const ws of this.workspaces.values()) {
+        if (!ws.isArchived) ws.refreshTaskWatchdogs();
+      }
       this.broadcastUI({
         type: "config_update",
         accounts: Object.keys(this.config.accounts),
@@ -1449,6 +1453,8 @@ systemctl --user restart agent-team-server
         appendLog(this.baseDir, wsId, { timestamp: Date.now(), agentId, unhandled: msg });
       },
       sessionEnv: (model, account) => this.sessionEnv(model, account),
+      taskCheckIntervalsMs: () =>
+        taskCheckIntervals(this.config.workspace.background_check_minutes),
     };
   }
 

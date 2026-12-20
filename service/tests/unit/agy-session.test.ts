@@ -660,6 +660,203 @@ describe("AgySession", () => {
       expect(s.runState).toBe("idle");
       expect(s.backgroundTaskList).toEqual([]);
     });
+
+    it("tracks a revived subagent on a new card when send_message wakes a finished child, showing only new work", async () => {
+      const { s, events } = await started();
+      const round1 = [
+        agent("Starting."),
+        command("w1", "echo hi > hi.txt", "completed", "Command output:\n"),
+        report,
+        agent("Reported."),
+      ];
+      fake.children.set("child1", round1);
+      fake.update(agent("It is written."));
+      fake.update(used(20));
+      fake.end();
+      await flush();
+
+      events.length = 0;
+      const sendMsg = (status: string) => ({
+        sessionUpdate: "tool_call",
+        toolCallId: "sm1",
+        name: "send_message",
+        args: { Message: "Now check angle.", Recipient: "child1" },
+        status,
+      });
+      void s.send("adjust");
+      await flush();
+      fake.update(sendMsg("in_progress"));
+      fake.update(sendMsg("completed"));
+      fake.update(agent("Checking angle."));
+      fake.update(used(30));
+      s.checkHeld();
+      await flush();
+
+      expect(events.find((e) => e.kind === "subagent_start")).toMatchObject({
+        toolUseId: "sm1",
+        subagent: {
+          taskId: "sm1",
+          agentType: "teamwork",
+          description: "Team Coordinator",
+          prompt: "Now check angle.",
+          taskType: "local_agent",
+          status: "running",
+        },
+      });
+      expect(s.runState).toBe("waiting");
+      expect(s.backgroundTaskList).toMatchObject([
+        { id: "sm1", type: "local_agent", description: "Team Coordinator" },
+      ]);
+
+      const report2 = {
+        sessionUpdate: "tool_call",
+        toolCallId: "r2",
+        name: "send_message",
+        args: { Message: "Angle updated.", Recipient: "s1" },
+        status: "completed",
+      };
+      fake.children.set("child1", [
+        ...round1,
+        command("w2", "echo tilted", "completed", "Command output:\ntilted\n"),
+        report2,
+        agent("Done round 2."),
+      ]);
+
+      events.length = 0;
+      fake.update(agent("All fixed."));
+      fake.update(used(40));
+      fake.end();
+      await flush();
+
+      expect(events[0]).toMatchObject({ level: "wakeup", content: "A subagent reported back" });
+      expect(fake.sent("session/load").map((p) => p.sessionId)).toEqual(["child1", "child1"]);
+      expect(inner(events)).toEqual([
+        ["tool_use", "**Bash**\n```bash\necho tilted\n```"],
+        ["tool_result", "tilted"],
+        ["tool_use", "**SendMessage**\n\n> Angle updated."],
+        ["tool_result", "done"],
+        ["text", "Done round 2."],
+      ]);
+      expect(done(events)?.subagent).toMatchObject({
+        taskId: "sm1",
+        status: "completed",
+        summary: "Angle updated.",
+      });
+      expect(s.runState).toBe("idle");
+      expect(s.backgroundTaskList).toEqual([]);
+    });
+
+    it("does not duplicate a card for a still-running subagent, self-recipient, or failed send_message", async () => {
+      const { s, events } = await started();
+      events.length = 0;
+      // Messaging the already-running subagent keeps its existing card without adding another.
+      void s.send("steer");
+      await flush();
+      fake.update({
+        sessionUpdate: "tool_call",
+        toolCallId: "sm-dup",
+        name: "send_message",
+        args: { Message: "Extra detail", Recipient: "child1" },
+        status: "completed",
+      });
+      fake.update({
+        sessionUpdate: "tool_call",
+        toolCallId: "sm-self",
+        name: "send_message",
+        args: { Message: "Loopback", Recipient: "s1" },
+        status: "completed",
+      });
+      fake.update({
+        sessionUpdate: "tool_call",
+        toolCallId: "sm-fail0",
+        name: "send_message",
+        args: { Message: "Bad", Recipient: "child-missing" },
+        status: "failed",
+      });
+      fake.update(agent("Noted."));
+      fake.update(used(25));
+      s.checkHeld();
+      await flush();
+      expect(events.filter((e) => e.kind === "subagent_start")).toEqual([]);
+      expect(s.backgroundTaskList.map((t) => t.id)).toEqual(["sa1"]);
+
+      // Finish sa1, then verify a send_message that fails on update closes its card as failed.
+      fake.end();
+      await flush();
+      events.length = 0;
+      void s.send("retry bad");
+      await flush();
+      fake.turn([
+        {
+          sessionUpdate: "tool_call",
+          toolCallId: "sm-fail1",
+          name: "send_message",
+          args: { Message: "Hi", Recipient: "child-dead" },
+          status: "in_progress",
+        },
+        {
+          sessionUpdate: "tool_call_update",
+          toolCallId: "sm-fail1",
+          name: "send_message",
+          status: "failed",
+        },
+        agent("Failed."),
+      ]);
+      await flush();
+      expect(events.find((e) => e.kind === "subagent_start")?.subagent?.taskId).toBe("sm-fail1");
+      expect(done(events)?.subagent).toMatchObject({ taskId: "sm-fail1", status: "failed" });
+      expect(s.backgroundTaskList).toEqual([]);
+    });
+
+    it("tracks send_message to a prior subagent conversation not seen in this process", async () => {
+      const { s, events } = session();
+      void s.send("continue old child");
+      await flush();
+      fake.update({
+        sessionUpdate: "tool_call",
+        toolCallId: "sm-old",
+        name: "send_message",
+        args: { Message: "Resume audit", Recipient: "child-before-restart" },
+        status: "completed",
+      });
+      fake.update(agent("Resumed."));
+      fake.update(used(15));
+      s.checkHeld();
+      await flush();
+
+      expect(events.find((e) => e.kind === "subagent_start")).toMatchObject({
+        toolUseId: "sm-old",
+        subagent: {
+          taskId: "sm-old",
+          description: "subagent",
+          agentType: "subagent",
+          prompt: "Resume audit",
+          status: "running",
+        },
+      });
+      expect(s.runState).toBe("waiting");
+      fake.children.set("child-before-restart", [
+        {
+          sessionUpdate: "tool_call",
+          toolCallId: "r-old",
+          name: "send_message",
+          args: { Message: "Audit passed.", Recipient: "s1" },
+          status: "completed",
+        },
+      ]);
+      events.length = 0;
+      fake.update(agent("Passed."));
+      fake.update(used(20));
+      fake.end();
+      await flush();
+      expect(fake.sent("session/load").map((p) => p.sessionId)).toEqual(["child-before-restart"]);
+      expect(done(events)?.subagent).toMatchObject({
+        taskId: "sm-old",
+        status: "completed",
+        summary: "Audit passed.",
+      });
+      expect(s.runState).toBe("idle");
+    });
   });
 
   it("shows agy's questions with their options, and sends the answer to a new agy process", async () => {
@@ -3006,5 +3203,107 @@ describe("agy 1.5.27+ adaptations", () => {
     await flush();
     expect(s2.getState().pendingTaskNotes).toBeUndefined();
     s2.abort();
+  });
+
+  it("emits a compact banner on silent /compact so Workspace does not show a no-output error", async () => {
+    const sizes = new Map<string, number>([["/tmp/a.mp4", 12 * 1024 * 1024]]);
+    AgySession.hooks = { ...AgySession.hooks, statSize: (p) => sizes.get(p) ?? null };
+    const registry = new HostRegistry();
+    registry.register(new LocalHost("local", "Local"));
+    const ws = new Workspace("ws-compact", "t", "p", "local", "/tmp", registry, {
+      onNewMessage: () => {},
+      onStreamEvent: () => {},
+      onMessageDone: () => {},
+    });
+    const info = ws.addAgent("A", "agy/gemini-4-neon", "a", "#888", {
+      backend: "agy",
+      effort: "high",
+    });
+
+    // 1) Normal silent /compact: emits compact banner, no false "(no output ...)" error.
+    void ws.sendMessage("/compact");
+    await flush();
+    fake.end("end_turn");
+    await flush();
+    const compactedMsg = ws.getMessages().at(-1)!;
+    expect(compactedMsg.status).toBe("done");
+    expect(compactedMsg.content).toBe("");
+    expect(compactedMsg.events).toContainEqual(
+      expect.objectContaining({ kind: "compact", content: "Context compacted" }),
+    );
+
+    // 2) Cancelled /compact: interrupted, no compact banner.
+    void ws.sendMessage("/compact");
+    await flush();
+    await ws.interruptAgent(info.id);
+    fake.end("cancelled");
+    await flush();
+    const cancelledMsg = ws.getMessages().at(-1)!;
+    expect(cancelledMsg.events?.some((e) => e.kind === "compact")).toBe(false);
+
+    // 3) Refused /compact: error banner, no compact banner.
+    void ws.sendMessage("/compact");
+    await flush();
+    fake.end("refusal");
+    await flush();
+    const refusedMsg = ws.getMessages().at(-1)!;
+    expect(refusedMsg.status).toBe("error");
+    expect(refusedMsg.events?.some((e) => e.kind === "compact")).toBe(false);
+
+    // 4) /compact that streams prose keeps agy's own text without synthesizing a duplicate banner.
+    void ws.sendMessage("/compact");
+    await flush();
+    fake.turn([agent("Nothing to compact.")]);
+    await flush();
+    const proseMsg = ws.getMessages().at(-1)!;
+    expect(proseMsg.content).toBe("Nothing to compact.");
+    expect(proseMsg.events?.some((e) => e.kind === "compact")).toBe(false);
+
+    ws.dispose();
+  });
+
+  it("backgroundTaskCheck reports output tail for regular panel run tasks and skips daemon tasks", async () => {
+    const s = new AgySession({ model: "agy/gemini-4-neon", cwd: "/tmp", backend: "agy" });
+    const runTool = s.toolset.tools.find((t) => t.name === "run")!;
+    void s.send("run both");
+    await flush();
+
+    const regularArgs = { command: "echo waiting-line; sleep 30", wait_seconds: 0 };
+    const daemonArgs = { command: "sleep 30", wait_seconds: 0, daemon: true };
+    fake.update({
+      sessionUpdate: "tool_call",
+      toolCallId: "r-reg",
+      name: "mcp_panel_run",
+      args: regularArgs,
+      status: "in_progress",
+    });
+    fake.update({
+      sessionUpdate: "tool_call",
+      toolCallId: "r-dae",
+      name: "mcp_panel_run",
+      args: daemonArgs,
+      status: "in_progress",
+    });
+    const regRes = await runTool.handler(regularArgs);
+    const daeRes = await runTool.handler(daemonArgs);
+    const regId = /as task (\S+),/.exec(regRes)![1];
+    const daeId = /as task (\S+),/.exec(daeRes)![1];
+    fake.end("end_turn");
+    await flush();
+
+    await until(() =>
+      Boolean(s.backgroundTaskCheck(regId, true)?.outputTail?.includes("waiting-line")),
+    );
+    const regInfo = s.backgroundTaskCheck(regId, true)!;
+    expect(regInfo.checkable).toBe(true);
+    expect(regInfo.command).toBe(regularArgs.command);
+    expect(regInfo.log).toContain(regId);
+    expect(regInfo.lastOutputAt).toBeGreaterThan(0);
+    expect(regInfo.outputTail).toContain("waiting-line");
+    expect(s.backgroundTaskCheck(regId, false)?.outputTail).toBeUndefined();
+
+    expect(s.backgroundTaskCheck(daeId, true)).toEqual({ checkable: false });
+    expect(s.backgroundTaskCheck("missing")).toBeNull();
+    s.abort();
   });
 });

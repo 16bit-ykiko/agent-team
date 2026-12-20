@@ -6,7 +6,9 @@ import {
   SessionState,
   UsageStats,
   BackgroundTask,
+  BackgroundTaskCheck,
 } from "./claude";
+export type { BackgroundTaskCheck };
 import { CodexSession } from "./codex";
 import { CursorSession } from "./cursor";
 import { AgySession } from "./agy";
@@ -22,6 +24,8 @@ export interface HostSessionHandle extends EventEmitter {
   readonly effectiveEffort?: string | null;
   // Live background tasks (Claude: background Bash, subagents, Monitor).
   readonly backgroundTaskList?: BackgroundTask[];
+  // Health-check details for a background task (omits output unless requested).
+  backgroundTaskCheck?(taskId: string, includeOutput?: boolean): BackgroundTaskCheck | null;
   // Claude: effort/fast the next turn runs with, and whether a changed one
   // waits for the process to become idle.
   readonly nextTurnOptions?: { model?: string; effort?: string; fast?: boolean };

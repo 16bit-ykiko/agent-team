@@ -11,9 +11,19 @@ export interface WorkspaceConfig {
   // leave memory, idle CLI processes are shut down and the sidebar folds them
   // into an "Archived" section. 0 disables the sweep.
   archive_after_days: number;
+  // First periodic health check (in minutes) for non-daemon background shell
+  // and monitor tasks (backs off 1x, 2x, 5x, max 3 checks per task). 0 disables.
+  background_check_minutes: number;
 }
 
 export const DEFAULT_ARCHIVE_AFTER_DAYS = 14;
+export const DEFAULT_TASK_CHECK_MINUTES = 3;
+
+export function taskCheckIntervals(minutes: number): number[] {
+  if (!Number.isFinite(minutes) || minutes <= 0) return [];
+  const base = Math.round(minutes * 60_000);
+  return base > 0 ? [base, base * 2, base * 5] : [];
+}
 
 export interface AuthConfig {
   username: string;
@@ -140,11 +150,16 @@ export function loadConfig(baseDir: string, env: NodeJS.ProcessEnv = process.env
 
   const wsSection = parsed.workspace as Record<string, unknown> | undefined;
   const archiveDays = wsSection?.archive_after_days;
+  const checkMins = wsSection?.background_check_minutes;
   const workspace: WorkspaceConfig = {
     archive_after_days:
       typeof archiveDays === "number" && archiveDays >= 0
         ? archiveDays
         : DEFAULT_ARCHIVE_AFTER_DAYS,
+    background_check_minutes:
+      typeof checkMins === "number" && Number.isFinite(checkMins) && checkMins >= 0
+        ? checkMins
+        : DEFAULT_TASK_CHECK_MINUTES,
   };
 
   const hosts: Record<string, HostConfig> = {};
