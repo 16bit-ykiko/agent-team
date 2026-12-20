@@ -5,6 +5,9 @@ export default defineConfig({
   plugins: [react()],
   test: {
     environment: "jsdom",
+    // Use jsdom's origin-scoped Storage instead of Node's process-wide globals.
+    execArgv: ["--no-experimental-webstorage"],
+    setupFiles: ["./tests/storage.ts"],
     // Required for @testing-library/react's automatic DOM cleanup between tests.
     globals: true,
     include: ["tests/**/*.test.{ts,tsx}"],
