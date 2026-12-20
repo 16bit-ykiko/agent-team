@@ -277,8 +277,8 @@
     border-radius: 22px;
     padding: 0 5px 5px;
     gap: 0;
-    background: #323842;
-    border-color: #505967;
+    background: #2e333c;
+    border-color: rgba(255, 255, 255, 0.09);
   }
   .input-row .chat-input {
     font-size: 16px;
@@ -292,7 +292,7 @@
   }
   .input-row .chat-input::placeholder {
     font-size: inherit;
-    color: #9da8ba;
+    color: #7e8796;
   }
   .composer-icon-btn {
     width: 44px;
@@ -338,7 +338,8 @@
     position: absolute;
     inset: 4px;
     border-radius: 50%;
-    background: var(--action-top);
+    background: linear-gradient(180deg, #a6baf0, #8ca5e3);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24);
     z-index: -1;
     transition: background 0.12s;
   }
@@ -347,13 +348,15 @@
   }
   .btn-primary-slot:active:not(:disabled)::before {
     background: var(--action-pressed);
+    box-shadow: none;
   }
   .btn-primary-slot:disabled {
     background: transparent;
-    color: #9da8ba;
+    color: #7d8696;
   }
   .btn-primary-slot:disabled::before {
-    background: #414d60;
+    background: rgba(255, 255, 255, 0.07);
+    box-shadow: none;
   }
   .btn-primary-slot .icon {
     width: 24px;

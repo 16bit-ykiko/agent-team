@@ -8,10 +8,10 @@
   position: relative;
 }
 .btn-pick-toggle.is-active {
-  color: #b7ccfe;
+  color: #b4c9fa;
 }
 .btn-pick-toggle.is-active::before {
-  background: #40506a;
+  background: rgba(156, 180, 237, 0.16);
 }
 .btn-pick-toggle.has-picks:not(.is-active) {
   color: var(--warning);
