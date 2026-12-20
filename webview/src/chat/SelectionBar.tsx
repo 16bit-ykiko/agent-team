@@ -164,6 +164,7 @@ export function SelectionBar({
   annotationNote?: string;
   onClearNote?: () => void;
 }) {
+  const shellRef = useRef<HTMLDivElement>(null);
   const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 });
   const [dockBottom, setDockBottom] = useState<number | null>(null);
   useEffect(() => {
@@ -218,7 +219,19 @@ export function SelectionBar({
     const vh = window.innerHeight || 844;
     const maxDx = Math.max(0, vw / 2 - 40);
     const nextX = Math.max(-maxDx, Math.min(maxDx, drag.origX + (e.clientX - drag.startX)));
-    const nextY = Math.max(-(vh - 140), Math.min(56, drag.origY + (e.clientY - drag.startY)));
+    const headerRect = document
+      .querySelector(".panel-header, .empty-header")
+      ?.getBoundingClientRect();
+    const composerRect = document.querySelector(".input-area")?.getBoundingClientRect();
+    const dockHeight = shellRef.current?.getBoundingClientRect().height || 52;
+    const baseBottom = dockBottom ?? 72;
+    const baseTop = vh - baseBottom - dockHeight;
+    const minTop = (headerRect && headerRect.height > 0 ? headerRect.bottom : 0) + 8;
+    const maxBottom = (composerRect && composerRect.height > 0 ? composerRect.top : vh) - 8;
+    const maxTop = Math.max(minTop, maxBottom - dockHeight);
+    const minDy = Math.min(0, minTop - baseTop);
+    const maxDy = Math.max(0, maxTop - baseTop);
+    const nextY = Math.max(minDy, Math.min(maxDy, drag.origY + (e.clientY - drag.startY)));
     setDragOffset({ x: Math.round(nextX), y: Math.round(nextY) });
   };
 
@@ -276,6 +289,7 @@ export function SelectionBar({
       )}
 
       <div
+        ref={shellRef}
         className={`pick-shell is-floating${boxArmed ? " is-box-armed" : ""}`}
         role="region"
         aria-label="选择模式操作栏"

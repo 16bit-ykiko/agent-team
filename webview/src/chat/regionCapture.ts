@@ -113,7 +113,11 @@ const SEMANTIC_UNIT_SELECTOR = [
   ".ws-group-header",
   ".task-item",
   ".sidebar-header",
-  ".ui-previews-entry",
+  ".sidebar-footer",
+  ".status-footer-trigger",
+  ".status-footer-preview",
+  ".preview-split",
+  ".task-preview-btn",
   ".status-chip",
   ".message-header",
   ".step-header",
@@ -300,6 +304,7 @@ function surfaceLabelOf(el: Element | null): string {
   if (el.closest(".sidebar")) return "会话栏";
   if (el.closest(".panel-header, .empty-header")) return "工作区顶栏";
   if (el.closest(".agent-popover")) return "Agent 面板";
+  if (el.closest(".status-popover")) return "系统状态";
   if (el.closest(".step-group, .subagent-item")) return "工具步骤";
   if (el.closest(".message")) return "对话消息";
   return "页面区域";
@@ -515,7 +520,7 @@ function collectIntersectingContent(
 
   // Check major containers directly so even empty padding areas of header/sidebar/composer resolve.
   for (const container of root.querySelectorAll(
-    ".panel-header, .sidebar, .input-row, .input-area, .board-page, .side-panel, .agent-popover",
+    ".panel-header, .sidebar, .sidebar-footer, .input-row, .input-area, .board-page, .side-panel, .agent-popover, .status-popover",
   )) {
     if (isHiddenElement(container)) continue;
     const r = container.getBoundingClientRect();

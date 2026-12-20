@@ -3,7 +3,8 @@ import { useServer } from "./state/useServer";
 import { SidePanel } from "./panels/SidePanel";
 import { Rail } from "./panels/Rail";
 import { Icon } from "./panels/Icon";
-import { UiBuilds } from "./shell/UiBuilds";
+import { UiBuilds, useUiBuilds } from "./shell/UiBuilds";
+import { PreviewHeaderControl, PreviewsList } from "./shell/PreviewControl";
 import { StatusPopover, type StatusPopoverTab } from "./shell/StatusPopover";
 import { StatusDetails } from "./sidebar/SystemStatusPanel";
 import { LazyView } from "./shell/LazyView";
@@ -33,10 +34,9 @@ const FilesPanel = lazy(async () => ({
 
 export function App() {
   const server = useServer();
-  const [picker, setPicker] = useState(false);
-  const openPreviews = useCallback(() => setPicker(true), []);
-  const closePreviews = useCallback(() => setPicker(false), []);
   const statusButtonRef = useRef<HTMLButtonElement>(null);
+  const footerPreviewButtonRef = useRef<HTMLButtonElement>(null);
+  const headerPreviewButtonRef = useRef<HTMLButtonElement>(null);
   const [statusSurface, setStatusSurface] = useState<{
     tab: StatusPopoverTab;
     anchor: HTMLElement | null;
@@ -74,6 +74,22 @@ export function App() {
       cur && cur.placement === "sidebar" && cur.tab === "status"
         ? null
         : { tab: "status", anchor: statusButtonRef.current, placement: "sidebar" },
+    );
+  }, [closeAgentPopover]);
+  const toggleFooterPreviews = useCallback(() => {
+    closeAgentPopover();
+    setStatusSurface((cur) =>
+      cur && cur.placement === "sidebar" && cur.tab === "previews"
+        ? null
+        : { tab: "previews", anchor: footerPreviewButtonRef.current, placement: "sidebar" },
+    );
+  }, [closeAgentPopover]);
+  const toggleHeaderPreviews = useCallback(() => {
+    closeAgentPopover();
+    setStatusSurface((cur) =>
+      cur && cur.placement === "header" && cur.tab === "previews"
+        ? null
+        : { tab: "previews", anchor: headerPreviewButtonRef.current, placement: "header" },
     );
   }, [closeAgentPopover]);
   useEffect(() => {
@@ -135,6 +151,69 @@ export function App() {
   const composer = useComposer(activeWsId, server, textareaRef);
   const { insertText, getText, handleQuote } = composer;
   const picks = useMessagePicks(activeWs, composer, messagesContainerRef, isPaintingRef);
+  const hasOpenOverlay = Boolean(
+    statusSurface ||
+    overlays.agentPopover ||
+    boardProjectId ||
+    overlays.showCreate ||
+    overlays.purgeScope ||
+    overlays.deletingProjectId ||
+    overlays.addAgentFor,
+  );
+  const builds = useUiBuilds({
+    build: server.build,
+    pendingWork: server.pendingWork,
+    activeWsId,
+    popoverOpen: statusSurface?.tab === "previews",
+    guards: {
+      connected,
+      pickMode: picks.pickMode,
+      boxArmed: picks.boxArmed,
+      isPaintingRef,
+      hasOpenOverlay,
+      hasActiveSearch: Boolean(searchQuery.trim()),
+      hasActiveJump: Boolean(search.pendingJump),
+      messagesContainerRef,
+    },
+  });
+  const workspacePreviews = useMemo(() => {
+    const map = new Map<string, { id: string; label: string; branch: string; active: boolean }>();
+    const targets = [...builds.distinctPreviews];
+    if (
+      builds.currentPreview &&
+      !targets.some((p) => p.id === builds.currentPreview!.id) &&
+      builds.failure !== "Preview removed"
+    ) {
+      targets.push(builds.currentPreview);
+    }
+    for (const preview of targets) {
+      if (!preview.workspaceIds?.length) continue;
+      const active = builds.isPreview && preview.id === builds.currentTargetId;
+      for (const wsId of preview.workspaceIds) {
+        if (!map.has(wsId) || active) {
+          map.set(wsId, {
+            id: preview.id,
+            label: preview.label,
+            branch: preview.branch,
+            active,
+          });
+        }
+      }
+    }
+    return map;
+  }, [
+    builds.distinctPreviews,
+    builds.currentPreview,
+    builds.failure,
+    builds.isPreview,
+    builds.currentTargetId,
+  ]);
+  const onOpenWorkspacePreview = useCallback(
+    (previewId: string, wsId: string) => {
+      builds.navigate(previewId, wsId);
+    },
+    [builds],
+  );
   // Sessions and projects named in the chat, by their names as they are now;
   // recomputed only when one of those names changes.
   const namesKey = [...workspaces, ...projects].map((x) => `${x.id}\t${x.name}`).join("\n");
@@ -175,13 +254,7 @@ export function App() {
   return (
     <SessionLinkContext.Provider value={sessionLinks}>
       <div className="app" ref={appRef}>
-        <UiBuilds
-          build={server.build}
-          pendingWork={server.pendingWork}
-          activeWsId={activeWsId}
-          open={picker}
-          close={closePreviews}
-        />
+        <UiBuilds builds={builds} />
         <Notices overlays={overlays} server={server} />
         {(sidebarOpen || sidebarShield) && (
           <div
@@ -209,6 +282,16 @@ export function App() {
             statusOpen={statusSurface?.tab === "status"}
             statusButtonRef={statusButtonRef}
             onOpenStatus={toggleStatusSurface}
+            previewCount={import.meta.env.DEV ? 0 : builds.distinctPreviews.length}
+            previewActive={builds.isPreview}
+            previewPending={builds.pendingPreviewIndicator}
+            previewsOpen={
+              statusSurface?.placement === "sidebar" && statusSurface.tab === "previews"
+            }
+            previewButtonRef={footerPreviewButtonRef}
+            onOpenPreviews={import.meta.env.DEV ? undefined : toggleFooterPreviews}
+            workspacePreviews={import.meta.env.DEV ? undefined : workspacePreviews}
+            onOpenWorkspacePreview={import.meta.env.DEV ? undefined : onOpenWorkspacePreview}
             onSelect={onSelectWorkspace}
             onDelete={onDeleteWorkspace}
             onDeleteProject={askDeleteProject}
@@ -217,7 +300,6 @@ export function App() {
             onJump={jumpToMessage}
             onCreate={onCreateWorkspace}
             onCreateIn={onCreateWorkspaceIn}
-            onPreviews={import.meta.env.DEV ? undefined : openPreviews}
             onReplayDemo={onReplayDemo}
             onPurgeArchived={onPurgeArchived}
             onArchiveProject={onArchiveProject}
@@ -240,6 +322,12 @@ export function App() {
                 setSidebarOpen={setSidebarOpen}
                 overlays={overlays}
                 railItems={railItems}
+                builds={builds}
+                previewSwitcherOpen={
+                  statusSurface?.placement === "header" && statusSurface.tab === "previews"
+                }
+                previewTriggerRef={headerPreviewButtonRef}
+                onOpenPreviewSwitcher={toggleHeaderPreviews}
               />
               <Transcript
                 activeWs={activeWs}
@@ -255,7 +343,9 @@ export function App() {
             </>
           ) : (
             <>
-              <div className="empty-header mobile-only">
+              <div
+                className={`empty-header${builds.isPreview ? " is-preview-mode" : " mobile-only"}`}
+              >
                 <button
                   type="button"
                   className="mobile-menu-btn"
@@ -264,7 +354,17 @@ export function App() {
                 >
                   <Icon name="menu" />
                 </button>
-                <span>Agent Team</span>
+                <span className="empty-header-title">Agent Team</span>
+                {builds.isPreview && (
+                  <PreviewHeaderControl
+                    builds={builds}
+                    switcherOpen={
+                      statusSurface?.placement === "header" && statusSurface.tab === "previews"
+                    }
+                    triggerRef={headerPreviewButtonRef}
+                    onOpenSwitcher={toggleHeaderPreviews}
+                  />
+                )}
               </div>
               <div className="empty-state">
                 {workspaces.length === 0
@@ -344,10 +444,12 @@ export function App() {
           open={statusSurface !== null}
           tab={statusSurface?.tab ?? "status"}
           onTabChange={(tab) => setStatusSurface((cur) => (cur ? { ...cur, tab } : null))}
-          hasPreviewsTab={false}
+          hasPreviewsTab={!import.meta.env.DEV && builds.hasPreviewsSurface}
+          previewCount={builds.distinctPreviews.length}
           anchor={statusSurface?.anchor ?? null}
           placement={statusSurface?.placement ?? "sidebar"}
           onClose={closeStatusSurface}
+          onRefreshPreviews={() => void builds.refresh()}
           statusContent={
             <StatusDetails
               status={systemStatus}
@@ -355,6 +457,14 @@ export function App() {
               accounts={accounts}
               defaultAccount={defaultAccount}
               onSetDefault={setDefaultAccount}
+            />
+          }
+          previewsContent={
+            <PreviewsList
+              builds={builds}
+              workspaces={workspaces}
+              projects={projects}
+              onClose={closeStatusSurface}
             />
           }
         />

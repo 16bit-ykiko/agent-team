@@ -170,8 +170,18 @@ afterEach(() => {
 it("applies a new init and guards preview switches with an inactive draft", async () => {
   vi.stubEnv("DEV", false);
   const info = {
+    productionBuildId: "b",
     current: { id: "production", buildId: "b" },
-    previews: [{ id: "abcd1234", label: "Preview", branch: "demo", publishedAt: 1, buildId: "p" }],
+    previews: [
+      {
+        id: "abcd1234",
+        label: "Preview",
+        branch: "demo",
+        publishedAt: 1,
+        buildId: "p",
+        workspaceIds: ["w1"],
+      },
+    ],
   };
   vi.stubGlobal(
     "fetch",
@@ -180,6 +190,9 @@ it("applies a new init and guards preview switches with an inactive draft", asyn
   const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
   try {
     render(<App />);
+    await act(async () => {
+      await Promise.resolve();
+    });
     const sock = FakeSocket.instances.at(-1)!;
     openSocket(sock, [AGENT], ["w2"], "a");
     fireEvent.change(composer(), { target: { value: "pending" } });
@@ -192,15 +205,47 @@ it("applies a new init and guards preview switches with an inactive draft", asyn
     expect(document.querySelector(".ui-update")?.textContent).toContain("New UI available");
     expect(document.querySelector(".sidebar")?.textContent).toContain("w3");
     expect(sessionStorage.getItem(AUTO_RELOAD)).toBeNull();
+    // Contextual preview button on matching session w1 and conditional footer badge exist.
+    expect(document.querySelector(".task-preview-btn")).not.toBeNull();
     await act(async () => {
-      fireEvent.click(document.querySelector(".ui-previews-entry")!);
+      fireEvent.click(document.querySelector(".status-footer-preview")!);
       await Promise.resolve();
     });
-    fireEvent.click(document.querySelectorAll(".ui-target")[1]);
+    fireEvent.click(document.querySelectorAll(".preview-target")[1]);
     expect(confirm).toHaveBeenCalledOnce();
-    fireEvent.click(document.querySelector(".ui-picker [aria-label=Close]")!);
+    fireEvent.click(document.querySelector(".status-popover [aria-label=Close]")!);
     selectWorkspace("w");
     expect(composer().value).toBe("pending");
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+it("hides all preview controls in production when no distinct previews exist", async () => {
+  vi.stubEnv("DEV", false);
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(() =>
+      Promise.resolve(
+        Response.json({
+          productionBuildId: "a",
+          current: { id: "production", buildId: "a" },
+          previews: [],
+        }),
+      ),
+    ),
+  );
+  try {
+    render(<App />);
+    const sock = FakeSocket.instances.at(-1)!;
+    openSocket(sock, [AGENT], [], "a");
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(document.querySelector(".ui-previews-entry")).toBeNull();
+    expect(document.querySelector(".status-footer-preview")).toBeNull();
+    expect(document.querySelector(".preview-split")).toBeNull();
+    expect(document.querySelector(".task-preview-btn")).toBeNull();
   } finally {
     vi.unstubAllEnvs();
   }

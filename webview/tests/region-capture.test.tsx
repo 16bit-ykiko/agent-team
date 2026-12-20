@@ -192,9 +192,13 @@ describe("regionCapture unit tests", () => {
         <div class="sidebar">
           <div class="sidebar-header">Workspaces</div>
           <div class="task-item"><span class="task-name-text">ws-alpha</span></div>
+          <div class="sidebar-footer">
+            <button class="status-footer-trigger">Codex 7d 84% left</button>
+          </div>
         </div>
         <div class="panel-header">
           <span class="panel-title">agent-team — main</span>
+          <div class="preview-split"><button class="preview-split-main">Preview · demo</button></div>
           <button class="agents-chip">Alice · idle</button>
         </div>
         <div class="input-area">
@@ -210,8 +214,12 @@ describe("regionCapture unit tests", () => {
     const app = document.querySelector(".app")!;
     const sidebar = document.querySelector(".sidebar")!;
     const wsItem = document.querySelector(".task-item")!;
+    const footer = document.querySelector(".sidebar-footer")!;
+    const footerBtn = document.querySelector(".status-footer-trigger")!;
     const header = document.querySelector(".panel-header")!;
     const title = document.querySelector(".panel-title")!;
+    const previewSplit = document.querySelector(".preview-split")!;
+    const previewBtn = document.querySelector(".preview-split-main")!;
     const chip = document.querySelector(".agents-chip")!;
     const inputRow = document.querySelector(".input-row")!;
     const draft = document.querySelector("textarea")!;
@@ -221,9 +229,13 @@ describe("regionCapture unit tests", () => {
     vi.spyOn(app, "getBoundingClientRect").mockReturnValue(rect(0, 0, 800, 800));
     vi.spyOn(sidebar, "getBoundingClientRect").mockReturnValue(rect(0, 0, 200, 800));
     vi.spyOn(wsItem, "getBoundingClientRect").mockReturnValue(rect(10, 50, 160, 24));
+    vi.spyOn(footer, "getBoundingClientRect").mockReturnValue(rect(0, 744, 200, 56));
+    vi.spyOn(footerBtn, "getBoundingClientRect").mockReturnValue(rect(12, 750, 176, 40));
     vi.spyOn(header, "getBoundingClientRect").mockReturnValue(rect(200, 0, 600, 50));
     vi.spyOn(title, "getBoundingClientRect").mockReturnValue(rect(210, 10, 150, 24));
-    vi.spyOn(chip, "getBoundingClientRect").mockReturnValue(rect(400, 10, 120, 24));
+    vi.spyOn(previewSplit, "getBoundingClientRect").mockReturnValue(rect(365, 10, 130, 30));
+    vi.spyOn(previewBtn, "getBoundingClientRect").mockReturnValue(rect(365, 10, 90, 30));
+    vi.spyOn(chip, "getBoundingClientRect").mockReturnValue(rect(510, 10, 120, 24));
     vi.spyOn(inputRow, "getBoundingClientRect").mockReturnValue(rect(200, 740, 600, 52));
     vi.spyOn(draft, "getBoundingClientRect").mockReturnValue(rect(250, 748, 400, 36));
     vi.spyOn(sendBtn, "getBoundingClientRect").mockReturnValue(rect(700, 748, 78, 34));
@@ -245,6 +257,8 @@ describe("regionCapture unit tests", () => {
     expect(res!.region?.surface).toContain("输入栏");
     expect(res!.region?.viewportRect).toEqual({ left: 0, top: 0, width: 790, height: 795 });
     expect(res!.markdown).toContain("ws-alpha");
+    expect(res!.markdown).toContain("Codex 7d 84% left");
+    expect(res!.markdown).toContain("Preview · demo");
     expect(res!.markdown).toContain("agent-team — main");
     expect(res!.markdown).toContain("Alice · idle");
     expect(res!.markdown).toContain("Send");

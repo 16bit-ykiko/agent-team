@@ -110,6 +110,61 @@
     gap: 8px;
     min-height: 44px;
   }
+  .panel-header.is-preview-mode .panel-header-top {
+    gap: 6px;
+  }
+  /* Integrated mobile preview split control: 116px total (72px switcher + 44px Prod),
+     visually inset 30px control inside 44px touch area. */
+  .preview-split {
+    height: 44px;
+    width: 116px;
+    border: 0;
+    background: transparent;
+    border-radius: 0;
+    position: relative;
+    z-index: 0;
+  }
+  .preview-split::before {
+    content: "";
+    position: absolute;
+    inset: 7px 0;
+    border-radius: var(--radius-control);
+    background: var(--control-bg);
+    border: 1px solid var(--control-edge);
+    z-index: -1;
+  }
+  .preview-split-main {
+    width: 72px;
+    padding: 0 5px 0 7px;
+    gap: 3px;
+  }
+  .preview-split-icon,
+  .preview-split-branch,
+  .preview-split-exit-full {
+    display: none;
+  }
+  .preview-split-exit {
+    width: 44px;
+    padding: 0;
+  }
+  .preview-split-exit-mobile {
+    display: inline;
+  }
+  .preview-split-sep {
+    margin: 7px 0;
+  }
+  .panel-header.is-preview-mode .agents-chip {
+    max-width: none;
+    padding: 0 6px 0 4px;
+    gap: 4px;
+  }
+  .panel-header.is-preview-mode .agents-chip-avatars > :nth-child(n + 2),
+  .panel-header.is-preview-mode .agents-chip-label {
+    display: none;
+  }
+  .panel-header.is-preview-mode .agents-chip-compact-count {
+    display: inline;
+  }
   .agents-chip {
     max-width: 42vw;
   }
@@ -515,6 +570,28 @@
   }
   .status-account-select {
     height: 44px;
+  }
+  .previews-banner-btn {
+    min-height: 36px;
+  }
+  .preview-target {
+    min-height: 48px;
+  }
+  .task-item.has-preview {
+    padding-right: 44px;
+  }
+  .task-item.has-preview .task-hover {
+    right: 44px;
+  }
+  .task-item.active .task-preview-btn {
+    width: 40px;
+    height: 40px;
+    right: 2px;
+  }
+  .task-item:not(.active) .task-preview-btn {
+    width: 28px;
+    height: 28px;
+    opacity: 0.72;
   }
 }
 

@@ -1,3 +1,4 @@
+import { useCallback, useEffect, useRef, useState, type Ref } from "react";
 import { type Workspace } from "../state/useServer";
 import { agentState, isAgentActive, pillLabel } from "../workspace/agents";
 import { Rail, type RailItem } from "../panels/Rail";
@@ -10,6 +11,12 @@ import { GitBar } from "../workspace/GitBar";
 import { ReportSwitch } from "../workspace/ReportSwitch";
 import type { Server } from "../state/useServer";
 import type { Overlays } from "./AppOverlays";
+import type { UiBuildsController } from "./useUiBuilds";
+import {
+  PreviewHeaderControl,
+  previewCompactionFor,
+  type HeaderPreviewCompaction,
+} from "./PreviewControl";
 
 export function WorkspaceHeader({
   activeWs,
@@ -18,6 +25,10 @@ export function WorkspaceHeader({
   setSidebarOpen,
   overlays,
   railItems,
+  builds,
+  previewSwitcherOpen = false,
+  previewTriggerRef,
+  onOpenPreviewSwitcher,
 }: {
   activeWs: Workspace;
   server: Server;
@@ -25,14 +36,50 @@ export function WorkspaceHeader({
   setSidebarOpen: (open: boolean) => void;
   overlays: Overlays;
   railItems: RailItem[];
+  builds?: UiBuildsController;
+  previewSwitcherOpen?: boolean;
+  previewTriggerRef?: Ref<HTMLButtonElement>;
+  onOpenPreviewSwitcher?: () => void;
 }) {
   const { connected, setReporting, archiveWorkspace, archiveAfterDays, unarchiveWorkspace } =
     server;
   const { agentsChipRef, agentPopover, toggleAgentsPopover } = overlays;
   const activeWorkCount = workCount([activeWs]);
   const isAnyRunning = activeWs.agents.some(isAgentActive);
+  const localHeaderRef = useRef<HTMLDivElement | null>(null);
+  const [compaction, setCompaction] = useState<HeaderPreviewCompaction>("full");
+
+  const setCombinedHeaderRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      localHeaderRef.current = node;
+      if (typeof headerRef === "function") headerRef(node);
+      else if (headerRef && "current" in headerRef) headerRef.current = node;
+    },
+    [headerRef],
+  );
+
+  useEffect(() => {
+    const el = localHeaderRef.current;
+    if (!el || !builds?.isPreview) return;
+    const update = () => {
+      const w = el.getBoundingClientRect().width;
+      if (w > 0) setCompaction(previewCompactionFor(w));
+    };
+    update();
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(update) : null;
+    ro?.observe(el);
+    window.addEventListener("resize", update);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener("resize", update);
+    };
+  }, [builds?.isPreview]);
+
   return (
-    <div className="panel-header" ref={headerRef}>
+    <div
+      className={`panel-header${builds?.isPreview ? " is-preview-mode" : ""}`}
+      ref={setCombinedHeaderRef}
+    >
       <div className="panel-header-top">
         <button
           type="button"
@@ -45,6 +92,15 @@ export function WorkspaceHeader({
         <span className="panel-title" title={headerTitle(activeWs)}>
           {headerTitle(activeWs)}
         </span>
+        {builds?.isPreview && onOpenPreviewSwitcher && (
+          <PreviewHeaderControl
+            builds={builds}
+            compaction={compaction}
+            switcherOpen={previewSwitcherOpen}
+            triggerRef={previewTriggerRef}
+            onOpenSwitcher={onOpenPreviewSwitcher}
+          />
+        )}
         <button
           ref={agentsChipRef}
           className="agents-chip"
@@ -60,6 +116,11 @@ export function WorkspaceHeader({
           </span>
           <span className={`agent-status-dot agent-status-${chipDot(activeWs, connected)}`} />
           <span className="agents-chip-label">{chipLabel(activeWs, connected)}</span>
+          {builds?.isPreview && activeWs.agents.length > 0 && (
+            <span className="agents-chip-compact-count" aria-hidden="true">
+              {activeWs.agents.length}
+            </span>
+          )}
           {activeWorkCount > 0 && (
             <span className="agents-chip-count" title={`${activeWorkCount} background item(s)`}>
               {activeWorkCount}

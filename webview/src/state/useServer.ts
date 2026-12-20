@@ -15,7 +15,7 @@ import { workspaceReducer, type DetailRequests } from "./workspaceReducer";
 import { projectReducer } from "./projectReducer";
 import { useServerActions } from "./serverActions";
 import { useStreamScheduler } from "./streamScheduler";
-import { AUTO_RELOAD, useConnection } from "./connection";
+import { useConnection } from "./connection";
 export { AUTO_RELOAD, HEARTBEAT_MS, PROBE_TIMEOUT_MS } from "./connection";
 export { HIDDEN_FLUSH_MS } from "./streamScheduler";
 export type * from "./types";
@@ -54,14 +54,16 @@ export function useServer() {
     dirs: [],
   });
   const pendingWork = useRef<() => "busy" | "draft" | null>(() => null);
-  const [build, setBuild] = useState(() => {
+  const [build, setBuild] = useState<
+    { loaded: string; current: string; initSeq: number } | undefined
+  >(() => {
     const id =
       !import.meta.env.DEV &&
       document.querySelector<HTMLMetaElement>('meta[name="agent-team-build"]')?.content;
-    return id ? { loaded: id, current: id } : undefined;
+    return id ? { loaded: id, current: id, initSeq: 0 } : undefined;
   });
   const loaded = useRef(build?.loaded);
-  const reloading = useRef(false);
+  const initSeq = useRef(0);
   const handleServerMessage = useCallback(
     (msg: Record<string, unknown>) => {
       switch (msg.type) {
@@ -69,15 +71,8 @@ export function useServer() {
           const buildId = msg.buildId as string | undefined;
           if (buildId && !import.meta.env.DEV) {
             loaded.current ||= buildId;
-            setBuild({ loaded: loaded.current, current: buildId });
-            if (loaded.current !== buildId && !pendingWork.current() && !reloading.current) {
-              reloading.current = true;
-              try {
-                sessionStorage.setItem(AUTO_RELOAD, "1");
-              } catch {}
-              window.location.reload();
-              return;
-            }
+            initSeq.current += 1;
+            setBuild({ loaded: loaded.current, current: buildId, initSeq: initSeq.current });
           }
 
           scheduler.flush();

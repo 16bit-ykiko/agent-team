@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { StrictMode, type ReactNode } from "react";
 import { renderHook, act, waitFor } from "@testing-library/react";
 import { useServer, PROBE_TIMEOUT_MS, HEARTBEAT_MS, HIDDEN_FLUSH_MS } from "../src/state/useServer";
+import { useUiBuilds } from "../src/shell/useUiBuilds";
 import { FakeSocket } from "./fakeSocket";
 
 const mockLoaded = vi.hoisted(() => vi.fn());
@@ -82,11 +83,11 @@ describe("connection liveness", () => {
       result.current.pendingWork.current = () => "draft";
       const first = FakeSocket.instances.at(-1)!;
       first.receive({ ...init, buildId: "new", workspaces: [W] });
-      expect(result.current.build).toEqual({ loaded: "loaded", current: "new" });
+      expect(result.current.build).toEqual({ loaded: "loaded", current: "new", initSeq: 1 });
       expect(result.current.workspaces[0].id).toBe("w");
       first.receive({ ...init, buildId: "newer", config: { ...init.config, voiceEnabled: true } });
       expect(result.current.voiceEnabled).toBe(true);
-      expect(result.current.build?.loaded).toBe("loaded");
+      expect(result.current.build).toEqual({ loaded: "loaded", current: "newer", initSeq: 2 });
       expect(sessionStorage.getItem("agentTeamAutoReload")).toBeNull();
     } finally {
       meta.remove();
@@ -94,27 +95,55 @@ describe("connection liveness", () => {
     }
   });
 
-  it("reloads once on a clean reconnect and leaves the attendance flag", () => {
+  it("reloads once on a clean reconnect through the build controller and leaves the attendance flag", () => {
     vi.stubEnv("DEV", false);
+    sessionStorage.clear();
     const reload = vi.fn();
-    const { ws } = connected();
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() =>
+        Promise.resolve(
+          Response.json({ current: { id: "production", buildId: "a" }, previews: [] }),
+        ),
+      ),
+    );
+    const { unmount } = renderHook(() => {
+      const server = useServer();
+      useUiBuilds({
+        build: server.build,
+        pendingWork: server.pendingWork,
+        activeWsId: "w",
+        reloadFn: reload,
+        guards: {
+          connected: server.connected,
+          pickMode: false,
+          boxArmed: false,
+          isPaintingRef: { current: false },
+          hasOpenOverlay: false,
+          hasActiveSearch: false,
+          hasActiveJump: false,
+          messagesContainerRef: { current: null },
+        },
+      });
+      return server;
+    });
+    const ws = FakeSocket.instances.at(-1)!;
     try {
-      ws.receive({ ...init, buildId: "a" });
-      const original = window;
-      vi.stubGlobal(
-        "window",
-        Object.create(original, {
-          location: { value: { href: original.location.href, reload } },
-        }) as Window,
-      );
+      act(() => {
+        ws.open();
+        ws.receive({ ...init, buildId: "a", workspaces: [{ ...W, createdAt: 0 }] });
+      });
       ws.receive({ ...init, buildId: "b" });
       ws.receive({ ...init, buildId: "b" });
       expect(reload).toHaveBeenCalledOnce();
       expect(sessionStorage.getItem("agentTeamAutoReload")).toBe("1");
     } finally {
-      sessionStorage.removeItem("agentTeamAutoReload");
+      unmount();
+      sessionStorage.clear();
       vi.unstubAllEnvs();
       vi.unstubAllGlobals();
+      vi.restoreAllMocks();
     }
   });
 

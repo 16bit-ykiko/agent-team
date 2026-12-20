@@ -1,49 +1,131 @@
 import { deferred } from "./deferred";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { UiBuilds, uiUrl } from "../src/shell/UiBuilds";
+import {
+  UiBuilds,
+  uiUrl,
+  useUiBuilds,
+  type AutoReloadGuards,
+  type PreviewTarget,
+} from "../src/shell/UiBuilds";
+import {
+  PreviewHeaderControl,
+  PreviewsList,
+  previewDisplayMeta,
+} from "../src/shell/PreviewControl";
+import { AUTO_RELOAD, type Project, type Workspace } from "../src/state/useServer";
 import { resolveWsUrl } from "../src/state/connection";
 
-const preview = {
+const preview: PreviewTarget = {
   id: "1234abcd",
-  label: "Feature",
+  label: "agent-team-demo",
   branch: "feat/demo",
   publishedAt: 1,
   buildId: "p",
+  workspaceIds: ["w1"],
 };
-const info = (buildId: string) =>
-  Response.json({ current: { id: "production", buildId }, previews: [preview] });
-const props = {
-  open: false,
-  close: vi.fn(),
-  pendingWork: { current: vi.fn<() => "busy" | "draft" | null>(() => null) },
-  build: { loaded: "a", current: "a" },
-  activeWsId: "w",
-};
+
+const prodInfo = (buildId: string, previews: PreviewTarget[] = [preview]) =>
+  Response.json({
+    productionBuildId: buildId,
+    current: { id: "production", buildId },
+    previews,
+  });
+
+const previewInfo = (
+  buildId: string,
+  productionBuildId = "prod",
+  previews: PreviewTarget[] = [{ ...preview, buildId }],
+) =>
+  Response.json({
+    productionBuildId,
+    current: { id: preview.id, buildId },
+    previews,
+  });
+
 const visible = (state: string) => {
   Object.defineProperty(document, "visibilityState", { value: state, configurable: true });
   fireEvent(document, new Event("visibilitychange"));
 };
+
 const tick = async (ms = 0) => {
   await act(async () => {
     await vi.advanceTimersByTimeAsync(ms);
   });
 };
+
+function defaultGuards(over: Partial<AutoReloadGuards> = {}): AutoReloadGuards {
+  return {
+    connected: true,
+    pickMode: false,
+    boxArmed: false,
+    isPaintingRef: { current: false },
+    hasOpenOverlay: false,
+    hasActiveSearch: false,
+    hasActiveJump: false,
+    messagesContainerRef: { current: null },
+    ...over,
+  };
+}
+
+function TestShell({
+  build = { loaded: "a", current: "a", initSeq: 0 },
+  pendingWork = { current: () => null as "busy" | "draft" | null },
+  activeWsId = "w",
+  popoverOpen = false,
+  guards = defaultGuards(),
+  reloadFn,
+  assignFn,
+}: {
+  build?: { loaded: string; current: string; initSeq: number };
+  pendingWork?: { current: () => "busy" | "draft" | null };
+  activeWsId?: string | null;
+  popoverOpen?: boolean;
+  guards?: AutoReloadGuards;
+  reloadFn?: () => void;
+  assignFn?: (url: string) => void;
+}) {
+  const builds = useUiBuilds({
+    build,
+    pendingWork,
+    activeWsId,
+    popoverOpen,
+    guards,
+    reloadFn,
+    assignFn,
+  });
+  return (
+    <div>
+      <UiBuilds builds={builds} />
+      <PreviewHeaderControl builds={builds} switcherOpen={popoverOpen} onOpenSwitcher={() => {}} />
+      {popoverOpen && (
+        <PreviewsList builds={builds} workspaces={[]} projects={[]} onClose={() => {}} />
+      )}
+    </div>
+  );
+}
+
 beforeEach(() => {
   vi.useFakeTimers();
   vi.stubEnv("DEV", false);
+  sessionStorage.clear();
   visible("visible");
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
   vi.stubGlobal(
     "fetch",
-    vi.fn(() => Promise.resolve(info("b"))),
+    vi.fn(() => Promise.resolve(prodInfo("b"))),
   );
 });
+
 afterEach(() => {
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   vi.useRealTimers();
+  sessionStorage.clear();
   document.getElementById("ui-preview")?.remove();
+  delete document.documentElement.dataset.uiReady;
+  history.replaceState(null, "", "/");
 });
 
 it("uses sibling sockets and carries workspace IDs across targets", () => {
@@ -57,44 +139,44 @@ it("uses sibling sockets and carries workspace IDs across targets", () => {
     expect(resolveWsUrl(`http://localhost:${port}/`)).toBe(`ws://localhost:${port}/ws`);
 });
 
-it("polls only when visible, coalesces refreshes and checks the picker immediately", async () => {
+it("polls only when visible, coalesces refreshes, and checks the switcher immediately", async () => {
   visible("hidden");
   const first = deferred<Response>();
   vi.mocked(fetch).mockReturnValueOnce(first.promise);
-  const view = render(<UiBuilds {...props} />);
+  const view = render(<TestShell />);
   await tick(8000);
   expect(fetch).not.toHaveBeenCalled();
   visible("visible");
   fireEvent(window, new Event("online"));
   await tick(4000);
   expect(fetch).toHaveBeenCalledTimes(1);
-  first.resolve(info("a"));
+  first.resolve(prodInfo("a"));
   await tick();
-  view.rerender(<UiBuilds {...props} open />);
+  view.rerender(<TestShell popoverOpen />);
   await tick();
   expect(fetch).toHaveBeenCalledTimes(2);
-  expect(screen.getByLabelText("Active")).toBeTruthy();
-  expect(screen.getByText("Uses live workspace data")).toBeTruthy();
+  expect(screen.getByText("Changes use live workspace data.")).toBeTruthy();
   expect(screen.getByText(/feat\/demo/)).toBeTruthy();
   fireEvent(window, new Event("pageshow"));
   await tick();
-  fireEvent.click(screen.getByLabelText("Refresh"));
-  await tick();
-  expect(fetch).toHaveBeenCalledTimes(4);
+  expect(fetch).toHaveBeenCalledTimes(3);
 });
 
-it("dismisses one build and protects manual reload after a failed lazy import", async () => {
-  props.pendingWork.current.mockReturnValueOnce("draft").mockReturnValueOnce("busy");
+it("dismisses one production build and protects manual reload after a failed lazy import", async () => {
+  const pending = vi
+    .fn<() => "busy" | "draft" | null>()
+    .mockReturnValueOnce("draft")
+    .mockReturnValueOnce("busy");
   const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
   const alert = vi.spyOn(window, "alert").mockImplementation(() => {});
-  render(<UiBuilds {...props} />);
+  render(<TestShell pendingWork={{ current: pending }} />);
   await tick();
   fireEvent.click(screen.getByText("Reload"));
   expect(confirm).toHaveBeenCalledOnce();
   fireEvent.click(screen.getByLabelText("Dismiss update"));
   await tick(4000);
   expect(screen.queryByText("Reload")).toBeNull();
-  vi.mocked(fetch).mockResolvedValueOnce(info("c"));
+  vi.mocked(fetch).mockResolvedValueOnce(prodInfo("c"));
   await tick(4000);
   fireEvent.click(screen.getByLabelText("Dismiss update"));
   fireEvent(window, new Event("vite:preloadError"));
@@ -102,27 +184,32 @@ it("dismisses one build and protects manual reload after a failed lazy import", 
   expect(alert).toHaveBeenCalledOnce();
 });
 
-it("enhances the native escape controls and releases them on unmount", async () => {
+it("signals ui:ready on mount, enhances legacy escape controls, and releases them on unmount", async () => {
+  const ready = vi.fn();
+  window.addEventListener("ui:ready", ready);
   document.body.insertAdjacentHTML(
     "afterbegin",
     '<nav id="ui-preview"><span></span><button>Reload</button><a href="../../">Exit</a></nav>',
   );
   const bar = document.getElementById("ui-preview")!;
-  props.pendingWork.current.mockReturnValueOnce("busy").mockReturnValueOnce("busy");
+  const pending = vi.fn<() => "busy" | "draft" | null>().mockReturnValue("busy");
   const alert = vi.spyOn(window, "alert").mockImplementation(() => {});
-  const view = render(<UiBuilds {...props} />);
+  const view = render(<TestShell pendingWork={{ current: pending }} />);
   await tick();
+  expect(ready).toHaveBeenCalledOnce();
+  expect(document.documentElement.dataset.uiReady).toBe("1");
   expect(screen.getByText("Updated")).toBeTruthy();
   fireEvent.click(screen.getByText("Reload"));
   fireEvent.click(screen.getByText("Exit"));
   expect(alert).toHaveBeenCalledTimes(2);
   view.unmount();
   expect(bar.dataset.managed).toBeUndefined();
+  window.removeEventListener("ui:ready", ready);
 });
 
 it("leaves development updates to Vite", async () => {
   vi.stubEnv("DEV", true);
-  render(<UiBuilds {...props} />);
+  render(<TestShell />);
   await tick(8000);
   expect(fetch).not.toHaveBeenCalled();
 });
@@ -130,9 +217,176 @@ it("leaves development updates to Vite", async () => {
 it("keeps a reconnect update when an earlier poll resolves late", async () => {
   const first = deferred<Response>();
   vi.mocked(fetch).mockReturnValueOnce(first.promise);
-  const view = render(<UiBuilds {...props} />);
-  view.rerender(<UiBuilds {...props} build={{ loaded: "a", current: "b" }} />);
-  first.resolve(info("a"));
+  const pending = { current: () => "draft" as const };
+  const view = render(<TestShell pendingWork={pending} />);
+  view.rerender(
+    <TestShell build={{ loaded: "a", current: "b", initSeq: 1 }} pendingWork={pending} />,
+  );
+  first.resolve(prodInfo("a"));
   await tick();
   expect(screen.getByText("Reload")).toBeTruthy();
+});
+
+describe("preview idle auto-reload policy", () => {
+  beforeEach(() => {
+    history.replaceState(null, "", "/preview/1234abcd/");
+  });
+
+  it("auto-reloads after 1s stability when idle, sets attendance flag, and guards against reload loops", async () => {
+    const reload = vi.fn();
+    vi.mocked(fetch).mockImplementation(() => Promise.resolve(previewInfo("b")));
+    const view = render(<TestShell reloadFn={reload} />);
+    await tick(500);
+    expect(reload).not.toHaveBeenCalled();
+    await tick(600);
+    expect(reload).toHaveBeenCalledOnce();
+    expect(sessionStorage.getItem(AUTO_RELOAD)).toBe("1");
+
+    // Remounting with the same old loaded build "a" when server still reports "b" must NOT loop!
+    view.unmount();
+    reload.mockClear();
+    render(<TestShell popoverOpen={false} reloadFn={reload} />);
+    await tick(3000);
+    expect(reload).not.toHaveBeenCalled();
+    // Amber dot appears in header split control so user can manually reload.
+    expect(screen.getByLabelText("Update ready")).toBeTruthy();
+  });
+
+  it("defers auto-reload during pending work, highlighter pick/box/paint, scroll-up, overlay, or recent interaction", async () => {
+    const reload = vi.fn();
+    vi.mocked(fetch).mockImplementation(() => Promise.resolve(previewInfo("b")));
+    const pending = { current: () => "draft" as "busy" | "draft" | null };
+
+    const view = render(<TestShell pendingWork={pending} reloadFn={reload} popoverOpen />);
+    await tick(2500);
+    expect(reload).not.toHaveBeenCalled();
+    expect(screen.getByText("Waiting for your draft.")).toBeTruthy();
+
+    // Clear draft, but pickMode is active -> still deferred!
+    pending.current = () => null;
+    view.rerender(
+      <TestShell
+        pendingWork={pending}
+        guards={defaultGuards({ pickMode: true })}
+        reloadFn={reload}
+        popoverOpen
+      />,
+    );
+    await tick(2500);
+    expect(reload).not.toHaveBeenCalled();
+    expect(screen.getByText("Waiting while annotating.")).toBeTruthy();
+
+    // Box armed -> still deferred!
+    view.rerender(
+      <TestShell
+        pendingWork={pending}
+        guards={defaultGuards({ boxArmed: true })}
+        reloadFn={reload}
+        popoverOpen
+      />,
+    );
+    await tick(2500);
+    expect(reload).not.toHaveBeenCalled();
+
+    // Scrolled up in transcript -> still deferred!
+    const scroller = document.createElement("div");
+    Object.defineProperty(scroller, "scrollHeight", { value: 2000, configurable: true });
+    Object.defineProperty(scroller, "clientHeight", { value: 500, configurable: true });
+    Object.defineProperty(scroller, "scrollTop", { value: 200, configurable: true });
+    view.rerender(
+      <TestShell
+        pendingWork={pending}
+        guards={defaultGuards({ messagesContainerRef: { current: scroller } })}
+        reloadFn={reload}
+      />,
+    );
+    await tick(2500);
+    expect(reload).not.toHaveBeenCalled();
+
+    // Scroll back to bottom and wait -> now reloads cleanly!
+    Object.defineProperty(scroller, "scrollTop", { value: 1500, configurable: true });
+    view.rerender(
+      <TestShell
+        pendingWork={pending}
+        guards={defaultGuards({ messagesContainerRef: { current: scroller } })}
+        reloadFn={reload}
+      />,
+    );
+    await tick(1200);
+    expect(reload).toHaveBeenCalledOnce();
+  });
+
+  it("falls back to manual reload if sessionStorage throws", async () => {
+    const reload = vi.fn();
+    vi.mocked(fetch).mockImplementation(() => Promise.resolve(previewInfo("b")));
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+      throw new Error("blocked");
+    });
+    render(<TestShell popoverOpen={false} reloadFn={reload} />);
+    await tick(3000);
+    expect(reload).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("Update ready")).toBeTruthy();
+  });
+
+  it("surfaces preview removal and production-match state cleanly", async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(new Response("not found", { status: 404 }));
+    const view = render(<TestShell popoverOpen />);
+    await tick();
+    expect(screen.getByText("Preview removed")).toBeTruthy();
+
+    vi.mocked(fetch).mockResolvedValueOnce(previewInfo("a", "a"));
+    view.rerender(<TestShell build={{ loaded: "a", current: "a", initSeq: 0 }} popoverOpen />);
+    await tick(4000);
+    expect(screen.getByText("Latest build matches production.")).toBeTruthy();
+  });
+});
+
+describe("previewDisplayMeta naming priority", () => {
+  const ws = (id: string, name: string, project = "agent-team"): Workspace => ({
+    id,
+    name,
+    project,
+    hostId: "local",
+    cwd: "/tmp",
+    agents: [],
+    messages: [],
+    createdAt: 1,
+  });
+
+  it("prioritizes unique session name, then shared branch, then project+branch, then branch/label", () => {
+    const projects: Project[] = [
+      {
+        id: "p1",
+        name: "agent-team",
+        root: "/tmp/agent-team",
+        leadWorkspaceId: "lead",
+        createdAt: 1,
+        objectives: [],
+      },
+    ];
+    expect(previewDisplayMeta(preview, [ws("w1", "Neon Phase A")], projects)).toEqual({
+      title: "Neon Phase A",
+      detail: "feat/demo",
+    });
+    expect(
+      previewDisplayMeta(
+        { ...preview, workspaceIds: ["w1", "w2"] },
+        [ws("w1", "A"), ws("w2", "B")],
+        projects,
+      ),
+    ).toEqual({
+      title: "feat/demo",
+      detail: "agent-team · 2 sessions",
+    });
+    expect(previewDisplayMeta({ ...preview, workspaceIds: [] }, [], projects)).toEqual({
+      title: "feat/demo",
+      detail: "agent-team-demo",
+    });
+    expect(
+      previewDisplayMeta({ ...preview, branch: "HEAD", workspaceIds: [] }, [], projects),
+    ).toEqual({
+      title: "agent-team-demo",
+      detail: "",
+    });
+  });
 });

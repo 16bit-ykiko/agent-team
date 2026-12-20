@@ -394,7 +394,7 @@ describe("the transcript's rules", () => {
     expect(userMsg.querySelector(".message-head .avatar-user-img img")).not.toBeNull();
   });
 
-  it("keeps the 52px frosted pen dock single-row, strips metadata borders, and preserves 44px preview bar height", () => {
+  it("keeps the 52px frosted pen dock single-row, strips metadata borders, and integrates header preview chrome with zero layout offset", () => {
     const phone = "@media (max-width: 768px), (max-height: 500px)";
     const dock = rule(".pick-bar");
     expect(dock.body).toMatch(/flex-wrap:\s*nowrap/);
@@ -415,7 +415,11 @@ describe("the transcript's rules", () => {
     expect(rule(".input-area").body).toMatch(/background:\s*transparent/);
     expect(rule(".input-row").body).toMatch(/flex-wrap:\s*wrap/);
 
-    const previewBar = rule('nav#ui-preview[data-managed="true"]');
-    expect(previewBar.body).toMatch(/min-height:\s*44px/);
+    // Permanent 44px preview bar styling is gone; header split control is integrated at 30px desktop / 44px mobile inset.
+    expect(css).not.toContain('nav#ui-preview[data-managed="true"]');
+    expect(css).not.toContain(".ui-previews-entry");
+    expect(rule(".preview-split").body).toMatch(/height:\s*30px/);
+    expect(rule(".preview-split", phone).body).toMatch(/height:\s*44px/);
+    expect(rule(".preview-split", phone).body).toMatch(/width:\s*116px/);
   });
 });

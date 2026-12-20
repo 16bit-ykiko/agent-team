@@ -34,6 +34,14 @@ export interface SidebarProps {
   statusOpen?: boolean;
   statusButtonRef?: Ref<HTMLButtonElement>;
   onOpenStatus?: () => void;
+  previewCount?: number;
+  previewActive?: boolean;
+  previewPending?: boolean;
+  previewsOpen?: boolean;
+  previewButtonRef?: Ref<HTMLButtonElement>;
+  onOpenPreviews?: () => void;
+  workspacePreviews?: Map<string, { id: string; label: string; branch: string; active: boolean }>;
+  onOpenWorkspacePreview?: (previewId: string, wsId: string) => void;
   now?: number;
   onSelect: (wsId: string) => void;
   onDelete: (wsId: string) => void;
@@ -45,7 +53,6 @@ export interface SidebarProps {
   onCreate: () => void;
   // Create a workspace in a group's folder (the "+" on the group header).
   onCreateIn: (cwd: string) => void;
-  onPreviews?: () => void;
   onReplayDemo: () => void;
   // Save a layout snapshot on the server (see debugSnapshot.ts).
   onDebugSnapshot: () => void;
@@ -202,6 +209,25 @@ export const Sidebar = memo(function Sidebar(p: SidebarProps) {
               Restore
             </button>
           )}
+          {lead &&
+            (() => {
+              const lp = p.workspacePreviews?.get(lead.id);
+              if (!lp || !p.onOpenWorkspacePreview) return null;
+              return (
+                <button
+                  type="button"
+                  className={`task-preview-btn ws-group-preview${lp.active ? " is-active" : ""}`}
+                  title={`Open preview · ${lp.branch || lp.label}`}
+                  aria-label={`Open preview for ${g.label}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    p.onOpenWorkspacePreview!(lp.id, lead.id);
+                  }}
+                >
+                  <Icon name="preview" />
+                </button>
+              );
+            })()}
           {lead && deleteButton(lead)}
         </div>
         {expanded && hasContent && (
@@ -210,10 +236,11 @@ export const Sidebar = memo(function Sidebar(p: SidebarProps) {
               const running = ws.agents.some(isAgentActive);
               const unread = ws.unread ?? 0;
               const awaits = ws.awaitsUser && !running && ws.id !== p.activeWsId;
+              const wp = p.workspacePreviews?.get(ws.id);
               return (
                 <div
                   key={ws.id}
-                  className={`task-item ${ws.id === p.activeWsId ? "active" : ""}${running ? " task-item-active" : ""}`}
+                  className={`task-item ${ws.id === p.activeWsId ? "active" : ""}${running ? " task-item-active" : ""}${wp ? " has-preview" : ""}`}
                   onClick={() => p.onSelect(ws.id)}
                 >
                   <div
@@ -243,6 +270,20 @@ export const Sidebar = memo(function Sidebar(p: SidebarProps) {
                     </span>
                     {deleteButton(ws)}
                   </span>
+                  {wp && p.onOpenWorkspacePreview && (
+                    <button
+                      type="button"
+                      className={`task-preview-btn${wp.active ? " is-active" : ""}`}
+                      title={`Open preview · ${wp.branch || wp.label}`}
+                      aria-label={`Open preview for ${ws.name}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        p.onOpenWorkspacePreview!(wp.id, ws.id);
+                      }}
+                    >
+                      <Icon name="preview" />
+                    </button>
+                  )}
                 </div>
               );
             })}
@@ -328,13 +369,6 @@ export const Sidebar = memo(function Sidebar(p: SidebarProps) {
           {renderArchives(renderGroup)}
         </div>
       )}
-      {p.onPreviews && (
-        <button type="button" className="ui-previews-entry" onClick={p.onPreviews}>
-          <Icon name="preview" />
-          <span className="ui-previews-entry-label">UI Previews</span>
-          <Icon name="chevron" className="ui-previews-entry-chevron" />
-        </button>
-      )}
       <SystemStatusPanel
         status={p.systemStatus}
         connected={p.connected}
@@ -345,6 +379,12 @@ export const Sidebar = memo(function Sidebar(p: SidebarProps) {
         statusOpen={p.statusOpen}
         statusButtonRef={p.statusButtonRef}
         onOpenStatus={p.onOpenStatus}
+        previewCount={p.previewCount}
+        previewActive={p.previewActive}
+        previewPending={p.previewPending}
+        previewsOpen={p.previewsOpen}
+        previewButtonRef={p.previewButtonRef}
+        onOpenPreviews={p.onOpenPreviews}
       />
     </>
   );
