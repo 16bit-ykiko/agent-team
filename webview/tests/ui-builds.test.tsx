@@ -184,7 +184,7 @@ it("dismisses one production build and protects manual reload after a failed laz
   expect(alert).toHaveBeenCalledOnce();
 });
 
-it("signals ui:ready on mount, enhances legacy escape controls, and releases them on unmount", async () => {
+it("signals ui:ready on mount, detaches legacy #ui-preview bar cleanly, and restores it on ui:fatal", async () => {
   const ready = vi.fn();
   window.addEventListener("ui:ready", ready);
   document.body.insertAdjacentHTML(
@@ -192,18 +192,19 @@ it("signals ui:ready on mount, enhances legacy escape controls, and releases the
     '<nav id="ui-preview"><span></span><button>Reload</button><a href="../../">Exit</a></nav>',
   );
   const bar = document.getElementById("ui-preview")!;
-  const pending = vi.fn<() => "busy" | "draft" | null>().mockReturnValue("busy");
-  const alert = vi.spyOn(window, "alert").mockImplementation(() => {});
-  const view = render(<TestShell pendingWork={{ current: pending }} />);
+  const view = render(<TestShell />);
   await tick();
   expect(ready).toHaveBeenCalledOnce();
   expect(document.documentElement.dataset.uiReady).toBe("1");
-  expect(screen.getByText("Updated")).toBeTruthy();
-  fireEvent.click(screen.getByText("Reload"));
-  fireEvent.click(screen.getByText("Exit"));
-  expect(alert).toHaveBeenCalledTimes(2);
+  expect(document.getElementById("ui-preview")).toBeNull();
+  expect(bar.isConnected).toBe(false);
+
+  // Fatal post-mount crash restores the legacy escape bar.
+  fireEvent(window, new CustomEvent("ui:fatal"));
+  expect(document.getElementById("ui-preview")).toBe(bar);
+  expect(bar.isConnected).toBe(true);
+
   view.unmount();
-  expect(bar.dataset.managed).toBeUndefined();
   window.removeEventListener("ui:ready", ready);
 });
 

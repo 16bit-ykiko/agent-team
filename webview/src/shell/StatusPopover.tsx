@@ -73,10 +73,10 @@ export function StatusPopover({
         return;
       }
       const margin = 12;
-      const width = Math.min(352, window.innerWidth - margin * 2);
+      const width = Math.min(304, window.innerWidth - margin * 2);
       const maxH = Math.max(
         180,
-        Math.min(effectiveTab === "previews" ? 460 : 560, window.innerHeight - margin * 2),
+        Math.min(effectiveTab === "previews" ? 420 : 500, window.innerHeight - margin * 2),
       );
       const el = anchor;
       if (!el || !el.isConnected) {

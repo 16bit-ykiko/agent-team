@@ -512,7 +512,8 @@
     line-height: 18px;
   }
   .sidebar-footer .status-footer-preview {
-    width: 56px;
+    width: 52px;
+    height: 36px;
     padding: 0 6px;
   }
 
@@ -557,8 +558,12 @@
     padding: 4px 6px 6px 16px;
   }
   .status-popover-tab {
-    min-height: 36px;
+    height: 32px;
     padding: 0 12px;
+    font-size: var(--fs-meta);
+  }
+  .preview-target-title {
+    font-size: var(--fs-text);
   }
   .status-popover-icon-btn {
     width: 44px;

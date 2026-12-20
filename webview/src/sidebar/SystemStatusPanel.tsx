@@ -79,7 +79,14 @@ export function SystemStatusPanel({
           </span>
           {summary.pctText && (
             <span className="status-footer-pct" data-severity={summary.severity}>
-              {summary.pctText}
+              {summary.pctText.endsWith(" left") ? (
+                <>
+                  <span className="status-footer-pct-num">{summary.pctText.slice(0, -5)}</span>
+                  <span className="status-footer-pct-unit"> left</span>
+                </>
+              ) : (
+                summary.pctText
+              )}
             </span>
           )}
         </span>

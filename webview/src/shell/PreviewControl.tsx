@@ -222,12 +222,11 @@ export function PreviewsList({
             aria-current={!builds.isPreview ? "true" : undefined}
             onClick={() => (!builds.isPreview ? onClose() : builds.navigate("production"))}
           >
-            <span className="preview-target-icon" aria-hidden="true">
-              {!builds.isPreview ? (
-                <Icon name="check" />
-              ) : (
-                <span className="preview-target-spacer" />
-              )}
+            <span
+              className={`preview-target-icon${!builds.isPreview ? " is-active" : " is-prod"}`}
+              aria-hidden="true"
+            >
+              {!builds.isPreview ? <Icon name="check" /> : <span className="preview-target-dot" />}
             </span>
             <span className="preview-target-body">
               <span className="preview-target-title clip">Production</span>

@@ -657,30 +657,26 @@ export function useUiBuilds({
       navigate();
     };
     window.addEventListener("ui:reload", reload);
-    const click = (event: MouseEvent) => {
-      const control = event.target instanceof Element && event.target.closest("button,a");
-      if (!control) return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      navigate(control.tagName === "A" ? "production" : undefined);
+    // Once React mounts its header preview chrome, detach any legacy server-injected
+    // `#ui-preview` bar so old backends don't force a 44px purple strip above `#root`.
+    // Keep a reference and re-attach before `#root` if a post-mount fatal error occurs.
+    const restoreLegacyBar = () => {
+      if (legacyBar && !legacyBar.isConnected) {
+        const rootEl = document.getElementById("root");
+        document.body.insertBefore(legacyBar, rootEl ?? document.body.firstChild);
+      }
     };
     if (legacyBar) {
-      legacyBar.dataset.managed = "true";
-      legacyBar.addEventListener("click", click, true);
+      legacyBar.remove();
+      window.addEventListener("ui:fatal", restoreLegacyBar);
     }
     return () => {
       window.removeEventListener("ui:reload", reload);
       if (legacyBar) {
-        delete legacyBar.dataset.managed;
-        legacyBar.removeEventListener("click", click, true);
+        window.removeEventListener("ui:fatal", restoreLegacyBar);
       }
     };
   }, [legacyBar, navigate]);
-
-  useLayoutEffect(() => {
-    const text = legacyBar?.querySelector("span");
-    if (text) text.textContent = statusError || (updateAvailable ? "Updated" : "");
-  }, [legacyBar, statusError, updateAvailable]);
 
   const dismissUpdate = useCallback(() => {
     setDismissed(latest);
