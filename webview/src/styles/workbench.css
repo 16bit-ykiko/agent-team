@@ -762,40 +762,55 @@
     display: none;
   }
 
+  /* Keep mobile sidebar drawer typography compact on the 280px drawer so it
+     stays proportional to the 13px chat text and avoids double-bumping with
+     the global phone --fs-* scale (leaving SystemStatusPanel footer intact). */
+  .sidebar-panes {
+    --fs-name: 13px;
+    --fs-text: 12px;
+    --fs-meta: 11px;
+    --fs-tag: 10px;
+  }
   .sidebar-pane-header {
-    min-height: 40px;
+    min-height: 36px;
     padding: 0 8px;
+    font-size: var(--fs-meta);
   }
   .sidebar-workspaces-pane > .sidebar-pane-header {
-    min-height: calc(40px + env(safe-area-inset-top, 0px));
+    min-height: calc(36px + env(safe-area-inset-top, 0px));
   }
   .sidebar-pane-toggle {
-    height: 40px;
-  }
-  .sidebar-pane-icon-btn {
-    width: 36px;
     height: 36px;
   }
-  .files-changes-toggle {
+  .sidebar-pane-icon-btn {
+    width: 34px;
     height: 34px;
-    padding: 0 8px;
+  }
+  .files-changes-toggle {
+    height: 30px;
+    padding: 0 7px;
   }
   .ws-group-header {
-    height: 40px;
+    height: 36px;
   }
   .ws-group-add,
   .ws-group-more {
-    width: 32px;
-    height: 32px;
+    width: 30px;
+    height: 30px;
   }
   .task-item {
-    height: 40px;
-  }
-  .ws-archive-toggle {
     height: 36px;
   }
+  .task-name,
   .explorer-row {
-    height: 40px;
+    font-size: var(--fs-text);
+  }
+  .ws-archive-toggle {
+    height: 32px;
+    font-size: var(--fs-meta);
+  }
+  .explorer-row {
+    height: 36px;
   }
 
   .workbench-main {

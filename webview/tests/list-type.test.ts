@@ -284,6 +284,23 @@ describe("the lists' type", () => {
     const chip = all.find((r) => r.selectors.includes(".agents-chip") && !r.media)!;
     expect(chip.body).toMatch(/flex-shrink:\s*0/);
   });
+
+  it("keeps mobile sidebar panes compact instead of double-scaling above chat text", () => {
+    const mobilePanes = all.find(
+      (r) => r.media === PHONE && r.selectors.includes(".sidebar-panes"),
+    )!;
+    const s = scale(mobilePanes.body);
+    expect(s["fs-name"]).toBeLessThanOrEqual(13);
+    expect(s["fs-text"]).toBeLessThanOrEqual(12);
+    expect(s["fs-meta"]).toBeLessThanOrEqual(11);
+    const mobileRows = all.find((r) => r.media === PHONE && r.selectors.includes(".task-name"))!;
+    expect(mobileRows.selectors).toContain(".explorer-row");
+    expect(mobileRows.body).toMatch(/font-size:\s*var\(--fs-text\)/);
+    const mobileHeader = all.find(
+      (r) => r.media === PHONE && r.selectors.includes(".sidebar-pane-header"),
+    )!;
+    expect(mobileHeader.body).toMatch(/font-size:\s*var\(--fs-meta\)/);
+  });
 });
 
 describe("the bundled font", () => {
