@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Workspace } from "../state/useServer";
 import { Icon } from "../panels/Icon";
 import { formatRelative } from "../format";
@@ -12,22 +12,44 @@ export function useArchives(
   deleteButton: (ws: Workspace) => ReactNode,
 ) {
   const archived = archivedWorkspaces(p.workspaces, p.projects);
-  const [archivedOpen, setArchivedOpen] = useState(false);
   const activeIsArchived = archived.some((w) => w.id === p.activeWsId);
-  const showArchived = archivedOpen || activeIsArchived;
+  const [archivedOverride, setArchivedOverride] = useState<boolean | null>(null);
+  const showArchived = archivedOverride ?? activeIsArchived;
+
   const shelved = groups.filter((g) => g.project?.archivedAt);
-  const [shelfOpen, setShelfOpen] = useState(false);
-  const showShelf =
-    shelfOpen ||
-    shelved.some((g) => [...g.workspaces, ...g.archived].some((w) => w.id === p.activeWsId));
-  // Groups whose archived sessions are unfolded.
-  const [openArchives, setOpenArchives] = useState<ReadonlySet<string>>(new Set());
-  const toggleArchive = (key: string) =>
-    setOpenArchives((prev) => {
-      const next = new Set(prev);
-      if (!next.delete(key)) next.add(key);
-      return next;
-    });
+  const activeInShelf = shelved.some((g) =>
+    [...g.workspaces, ...g.archived].some((w) => w.id === p.activeWsId),
+  );
+  const [shelfOverride, setShelfOverride] = useState<boolean | null>(null);
+  const showShelf = shelfOverride ?? activeInShelf;
+
+  // Explicit per-group fold overrides so the user can always fold an archive
+  // section even while viewing one of its archived sessions.
+  const [archiveOverrides, setArchiveOverrides] = useState<Record<string, boolean>>({});
+
+  // When switching *to* a different archived session, clear any explicit fold
+  // override for its section once so it is revealed; afterwards the user can
+  // freely fold or unfold it.
+  const prevActiveIdRef = useRef<string | null>(p.activeWsId);
+  useEffect(() => {
+    if (prevActiveIdRef.current === p.activeWsId) return;
+    prevActiveIdRef.current = p.activeWsId;
+    if (!p.activeWsId) return;
+    if (activeIsArchived) setArchivedOverride(null);
+    if (activeInShelf) setShelfOverride(null);
+    const holder = groups.find((g) => g.archived.some((w) => w.id === p.activeWsId));
+    if (holder) {
+      setArchiveOverrides((prev) => {
+        if (prev[holder.key] !== false) return prev;
+        const next = { ...prev };
+        delete next[holder.key];
+        return next;
+      });
+    }
+  }, [p.activeWsId, activeIsArchived, activeInShelf, groups]);
+
+  const toggleArchive = (key: string, currentOpen: boolean) =>
+    setArchiveOverrides((prev) => ({ ...prev, [key]: !currentOpen }));
 
   const archivedItem = (ws: Workspace, folder: string | null) => {
     const active = ws.id === p.activeWsId;
@@ -63,9 +85,11 @@ export function useArchives(
     );
   };
 
-  // A group's archived sessions, folded until asked for (or one is open).
+  // A group's archived sessions: starts open if it holds the active session,
+  // but an explicit user click always toggles it freely.
   const archiveList = (g: WorkspaceGroup, list: Workspace[]) => {
-    const open = openArchives.has(g.key) || list.some((w) => w.id === p.activeWsId);
+    const containsActive = list.some((w) => w.id === p.activeWsId);
+    const open = archiveOverrides[g.key] ?? containsActive;
     const root = g.project?.root;
     return (
       <>
@@ -73,7 +97,7 @@ export function useArchives(
           className="ws-archive-toggle"
           role="button"
           aria-expanded={open}
-          onClick={() => toggleArchive(g.key)}
+          onClick={() => toggleArchive(g.key, open)}
         >
           <span className={`explorer-caret${open ? " open" : ""}`} aria-hidden="true">
             ▸
@@ -114,7 +138,7 @@ export function useArchives(
         <div className="ws-group ws-shelf">
           <div
             className="ws-group-header ws-archived-header"
-            onClick={() => setShelfOpen((v) => !v)}
+            onClick={() => setShelfOverride(!showShelf)}
             title="Projects filed away. Their leads and history are still there."
           >
             <span className={`explorer-caret${showShelf ? " open" : ""}`} aria-hidden="true">
@@ -133,7 +157,7 @@ export function useArchives(
         <div className="ws-group ws-archived">
           <div
             className="ws-group-header ws-archived-header"
-            onClick={() => setArchivedOpen((v) => !v)}
+            onClick={() => setArchivedOverride(!showArchived)}
             title="Idle workspaces. History stays on disk; sending a message restores one."
           >
             <span className={`explorer-caret${showArchived ? " open" : ""}`} aria-hidden="true">

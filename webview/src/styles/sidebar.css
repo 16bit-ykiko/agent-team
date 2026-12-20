@@ -40,8 +40,12 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
-  overflow: hidden;
+  overflow: visible;
   background: transparent;
+}
+.sidebar-pane.is-collapsed {
+  flex: 0 0 auto !important;
+  min-height: 0;
 }
 .sidebar-pane.is-expanded {
   min-height: 96px;
@@ -49,6 +53,9 @@
 
 .sidebar-files-pane {
   border-top: 1px solid var(--border-strong);
+}
+.sidebar-workspaces-pane.is-collapsed + .sidebar-files-pane {
+  border-top: none;
 }
 
 .sidebar-pane-header {

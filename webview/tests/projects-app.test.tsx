@@ -358,7 +358,7 @@ describe("a lead whose project the server could not read", () => {
 
   it("is purged with the other archived workspaces", () => {
     boot([{ ...orphan, archivedAt: NOW - 100 }], [], "lead");
-    fireEvent.click(document.querySelector(".ws-archived-header")!);
+    // Archived starts expanded because the open session lives inside it.
     fireEvent.click(document.querySelector(".ws-archived-purge")!);
     expect(document.querySelector(".dialog-body")!.textContent).toBe(
       "Permanently delete the 1 archived session(s) that belong to no project, with their message history and logs.",

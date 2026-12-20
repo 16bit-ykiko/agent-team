@@ -126,12 +126,17 @@ export function useWorkbench(params: {
   const activeWsId = activeWs?.id ?? null;
 
   const initialLayout = useMemo(() => loadLayoutState(), []);
-  const [workspacesExpanded, setWorkspacesExpanded] = useState<boolean>(
-    initialLayout.workspacesExpanded,
-  );
-  const [filesExpanded, setFilesExpandedState] = useState<boolean>(initialLayout.filesExpanded);
+  const [paneState, setPaneState] = useState<{
+    workspacesExpanded: boolean;
+    filesExpanded: boolean;
+    filesFilter: FilesFilter;
+  }>(() => ({
+    workspacesExpanded: initialLayout.workspacesExpanded,
+    filesExpanded: initialLayout.filesExpanded,
+    filesFilter: initialLayout.filesFilter,
+  }));
+  const { workspacesExpanded, filesExpanded, filesFilter } = paneState;
   const [filesRatio, setFilesRatioState] = useState<number>(initialLayout.filesRatio);
-  const [filesFilter, setFilesFilterState] = useState<FilesFilter>(initialLayout.filesFilter);
   const [changesScope, setChangesScopeState] = useState<ChangesScope>(initialLayout.changesScope);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(initialLayout.sidebarCollapsed);
   const [sidebarWidth, setSidebarWidth] = useState<number>(initialLayout.sidebarWidth);
@@ -145,6 +150,12 @@ export function useWorkbench(params: {
   const [diffRefreshSeq, setDiffRefreshSeq] = useState(0);
   const bumpDiffRefresh = useCallback(() => setDiffRefreshSeq((n) => n + 1), []);
   const revealSeqRef = useRef(0);
+
+  // Engage workbench automatically whenever Files becomes expanded (e.g. via
+  // collapsing Workspaces or toggling Changes), without nested setState calls.
+  useEffect(() => {
+    if (filesExpanded) setWorkbenchEngaged(true);
+  }, [filesExpanded]);
 
   const [viewport, setViewport] = useState(() => ({
     width: window.innerWidth,
@@ -510,42 +521,43 @@ export function useWorkbench(params: {
   const chatHidden = boardOpen || !layout.showChat;
 
   const setFilesExpanded = useCallback((expanded: boolean) => {
-    if (expanded) setWorkbenchEngaged(true);
-    setFilesExpandedState(expanded);
-    if (!expanded) {
-      // Keep at least one sidebar pane expanded.
-      setWorkspacesExpanded(true);
-    }
+    setPaneState((prev) => ({
+      ...prev,
+      filesExpanded: expanded,
+      workspacesExpanded: expanded ? prev.workspacesExpanded : true,
+    }));
   }, []);
 
   const toggleWorkspacesExpanded = useCallback(() => {
-    setWorkspacesExpanded((cur) => {
-      if (cur) {
+    setPaneState((prev) => {
+      if (prev.workspacesExpanded) {
         // Collapsing Workspaces automatically expands Files so one pane stays open.
-        setWorkbenchEngaged(true);
-        setFilesExpandedState(true);
-        return false;
+        return { ...prev, workspacesExpanded: false, filesExpanded: true };
       }
-      return true;
+      return { ...prev, workspacesExpanded: true };
     });
   }, []);
 
   const toggleFilesExpanded = useCallback(() => {
-    setFilesExpandedState((cur) => {
-      const next = !cur;
-      if (next) setWorkbenchEngaged(true);
-      else setWorkspacesExpanded(true);
-      return next;
+    setPaneState((prev) => {
+      const nextFiles = !prev.filesExpanded;
+      return {
+        ...prev,
+        filesExpanded: nextFiles,
+        workspacesExpanded: nextFiles ? prev.workspacesExpanded : true,
+      };
     });
   }, []);
 
   const openFilesPane = useCallback((opts?: { changesOnly?: boolean }) => {
     setWorkbenchEngaged(true);
     setSidebarCollapsed(false);
-    setFilesExpandedState(true);
-    if (opts?.changesOnly !== undefined) {
-      setFilesFilterState(opts.changesOnly ? "changes" : "all");
-    }
+    setPaneState((prev) => ({
+      ...prev,
+      filesExpanded: true,
+      filesFilter:
+        opts?.changesOnly !== undefined ? (opts.changesOnly ? "changes" : "all") : prev.filesFilter,
+    }));
   }, []);
 
   const setFilesRatio = useCallback((ratio: number) => {
@@ -555,23 +567,20 @@ export function useWorkbench(params: {
   const resetFilesRatio = useCallback(() => setFilesRatioState(FILES_RATIO_DEFAULT), []);
 
   const setFilesFilter = useCallback((filter: FilesFilter) => {
-    if (filter === "changes") {
-      setWorkbenchEngaged(true);
-      setFilesExpandedState(true);
-    }
-    setFilesFilterState(filter);
+    setPaneState((prev) => ({
+      ...prev,
+      filesExpanded: filter === "changes" ? true : prev.filesExpanded,
+      filesFilter: filter,
+    }));
   }, []);
 
   const toggleFilesFilter = useCallback(() => {
-    setFilesExpandedState((wasExpanded) => {
-      if (!wasExpanded) {
+    setPaneState((prev) => {
+      if (!prev.filesExpanded) {
         // One-click path from collapsed Files: expand directly into Changes mode.
-        setWorkbenchEngaged(true);
-        setFilesFilterState("changes");
-        return true;
+        return { ...prev, filesExpanded: true, filesFilter: "changes" };
       }
-      setFilesFilterState((cur) => (cur === "changes" ? "all" : "changes"));
-      return true;
+      return { ...prev, filesFilter: prev.filesFilter === "changes" ? "all" : "changes" };
     });
   }, []);
 
@@ -748,8 +757,7 @@ export function useWorkbench(params: {
     (rootId: string, relPath: string) => {
       setWorkbenchEngaged(true);
       setSidebarCollapsed(false);
-      setFilesExpandedState(true);
-      setFilesFilterState("all");
+      setPaneState((prev) => ({ ...prev, filesExpanded: true, filesFilter: "all" }));
       if (layoutRef.current.sidebarOverlay) openSidebarOverlay();
       setRevealRequest({ rootId, path: relPath, seq: ++revealSeqRef.current });
     },

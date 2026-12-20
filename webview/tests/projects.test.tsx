@@ -452,8 +452,18 @@ describe("archives in the sidebar", () => {
     expect(p.onPurgeArchived).toHaveBeenCalledWith("p1");
   });
 
-  it("open the archive that holds the open session", () => {
+  it("open the archive that holds the open session, and allow folding it back while still viewing it", () => {
     const { container } = render(<Sidebar {...props({ activeWsId: "old-a" })} />);
+    expect(names(container)).toContain("old-a");
+    const toggle = container.querySelector(".ws-archive-toggle")!;
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    // Clicking Archived folds it cleanly even though the active session lives inside it.
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(names(container)).not.toContain("old-a");
+    // Clicking Archived again unfolds it.
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
     expect(names(container)).toContain("old-a");
   });
 
@@ -520,7 +530,7 @@ describe("archives in the sidebar", () => {
       projects: [shelved],
     });
     const { container } = render(<Sidebar {...p} />);
-    fireEvent.click(container.querySelector(".ws-shelf .ws-archived-header")!);
+    // Shelf starts open because its lead is active; the row opens the lead.
     const row = container.querySelector(".ws-group-project")!;
     expect(row.querySelector(".ws-group-label")!.textContent).toBe("clice");
     fireEvent.click(row);

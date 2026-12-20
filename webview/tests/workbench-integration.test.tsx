@@ -723,6 +723,34 @@ describe("Phase 1 workbench integration", () => {
     expect(document.querySelector(".diff-view")).not.toBeNull();
   });
 
+  it("collapses Workspaces cleanly without leaving stale workspace DOM or sash, expanding Files to fill the sidebar", async () => {
+    boot("lead");
+    const wsToggle = () => document.querySelector(".sidebar-workspaces-pane .sidebar-pane-toggle")!;
+    const filesToggle = () => document.querySelector(".sidebar-files-pane .sidebar-pane-toggle")!;
+
+    expect(wsToggle().getAttribute("aria-expanded")).toBe("true");
+    expect(filesToggle().getAttribute("aria-expanded")).toBe("false");
+
+    // Collapsing Workspaces automatically expands Files and unmounts the Workspaces body & sash.
+    fireEvent.click(wsToggle());
+    await act(() => vi.dynamicImportSettled());
+    await waitFor(() => expect(document.querySelector(".explorer-dir-row")).not.toBeNull());
+    expect(wsToggle().getAttribute("aria-expanded")).toBe("false");
+    expect(filesToggle().getAttribute("aria-expanded")).toBe("true");
+    expect(document.querySelector(".sidebar-workspaces-pane .sidebar-pane-body")).toBeNull();
+    expect(document.querySelector(".sidebar-pane-sash")).toBeNull();
+    expect((document.querySelector(".sidebar-files-pane") as HTMLElement).style.flex).toBe(
+      "1 1 0px",
+    );
+
+    // Re-expanding Workspaces restores both panes and the horizontal sash.
+    fireEvent.click(wsToggle());
+    expect(wsToggle().getAttribute("aria-expanded")).toBe("true");
+    expect(filesToggle().getAttribute("aria-expanded")).toBe("true");
+    expect(document.querySelector(".sidebar-workspaces-pane .sidebar-pane-body")).not.toBeNull();
+    expect(document.querySelector(".sidebar-pane-sash")).not.toBeNull();
+  });
+
   it("parses combined @@@ conflict diffs into visible hunk/add/del rows", () => {
     const rows = parseDiff(
       "@@@ -1,1 -1,1 +1,5 @@@\n++<<<<<<< HEAD\n +main\n++=======\n+ side\n++>>>>>>> side\n",
