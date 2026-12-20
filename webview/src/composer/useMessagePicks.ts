@@ -1056,7 +1056,6 @@ export function useMessagePicks(
 
   const handleCaptureBox = useCallback(
     async (box: ViewportRect) => {
-      setBoxArmed(false);
       const ws = activeWsRef.current;
       const appRoot = document.querySelector(".app") ?? document.body;
       if (!ws || !appRoot) return;

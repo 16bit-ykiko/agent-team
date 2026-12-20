@@ -418,13 +418,14 @@ describe("one-shot Box tool integration in App", () => {
       });
       await Promise.resolve();
     });
-    // One-shot: Box automatically disarms AND leaves a visible .page-box-strip on the header!
-    expect(document.querySelector(".box-capture-overlay")).toBeNull();
+    // Continuous Box mode: overlay STAYS active for drawing multiple regions, composer stays visible,
+    // and a visible .page-box-strip remains painted on the header!
+    expect(document.querySelector(".box-capture-overlay")).not.toBeNull();
+    expect(utils.container.querySelector(".input-row.input-row-hidden")).toBeNull();
     expect(document.querySelectorAll(".page-box-strip.intent-fix")).toHaveLength(1);
     expect(utils.getByLabelText("已选 1 处")).not.toBeNull();
 
-    // Arm Box again and drag over the image -> creates visual crop attachment (not uploaded yet!).
-    fireEvent.click(utils.getByLabelText("框选页面区域"));
+    // Drag a 2nd box immediately over the image without re-tapping Box -> creates visual crop (not uploaded yet!).
     const overlay2 = document.querySelector(".box-capture-overlay")!;
     fireEvent.pointerDown(overlay2, {
       pointerId: 2,
@@ -449,6 +450,10 @@ describe("one-shot Box tool integration in App", () => {
       await Promise.resolve();
     });
     expect(fetchMock).not.toHaveBeenCalled();
+
+    // Tapping Box button again cleanly exits continuous Box mode back to highlighter pen.
+    fireEvent.click(utils.getByLabelText("框选页面区域"));
+    expect(document.querySelector(".box-capture-overlay")).toBeNull();
 
     // Open review drawer -> distinguishes 已附内容引用 vs 已附截图 with thumbnail!
     fireEvent.click(utils.getByLabelText("已选 2 处"));

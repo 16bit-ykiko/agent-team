@@ -185,9 +185,8 @@ function ComposerInput({
   }, [voice.phase, hasInput, textareaRef]);
 
   return (
-    <div className={pickMode && !boxArmed ? "input-area is-pick-mode" : "input-area"}>
-      {!pickMode &&
-        quotedMsg &&
+    <div className="input-area">
+      {quotedMsg &&
         (() => {
           const qa = activeWs.agents.find((a) => a.id === quotedMsg.agentId);
           return (
@@ -254,7 +253,7 @@ function ComposerInput({
           ))}
         </div>
       )}
-      {!pickMode && pendingImages.length > 0 && (
+      {pendingImages.length > 0 && (
         <div className="image-preview-strip">
           {pendingImages.map((img) => (
             <div key={img.id} className="image-preview-item">
@@ -271,7 +270,7 @@ function ComposerInput({
           ))}
         </div>
       )}
-      {!pickMode && attachedPicks.length > 0 && (
+      {attachedPicks.length > 0 && (
         <AttachedPicksBar
           picks={attachedPicks}
           onRemove={(key) => setPicks(attachedPicks.filter((p) => p.key !== key))}
@@ -290,9 +289,7 @@ function ComposerInput({
           onSelectIntent={setActiveIntent}
           boxArmed={boxArmed}
           onToggleBox={toggleBoxArmed}
-          onCaptureBox={(box) => {
-            void handleCaptureBox(box);
-          }}
+          onCaptureBox={handleCaptureBox}
           editingPick={editingPick}
           onCancelEdit={() => {
             setEditingKey(null);
@@ -326,9 +323,7 @@ function ComposerInput({
           onClearNote={() => setAnnotationNote("")}
         />
       )}
-      <div
-        className={`input-row${pickMode && !boxArmed ? " input-row-hidden" : ""}${voice.phase !== "idle" ? " voice-hidden" : ""}`}
-      >
+      <div className={`input-row${!pickMode && voice.phase !== "idle" ? " voice-hidden" : ""}`}>
         <input
           ref={fileInputRef}
           type="file"
@@ -349,9 +344,12 @@ function ComposerInput({
         </button>
         <button
           type="button"
-          className={`composer-icon-btn btn-attach btn-pick-toggle${attachedPicks.length > 0 ? " has-picks" : ""}`}
-          onClick={enterPickMode}
-          title="荧光笔标注 — 涂色提问、采纳或修改 (不弹出键盘)"
+          className={`composer-icon-btn btn-attach btn-pick-toggle${pickMode ? " is-active" : ""}${attachedPicks.length > 0 ? " has-picks" : ""}`}
+          onClick={pickMode ? exitPickMode : enterPickMode}
+          aria-pressed={pickMode}
+          title={
+            pickMode ? "关闭荧光笔/框选浮窗" : "荧光笔标注与全页框选 — 浮窗独立操作，不影响输入栏"
+          }
           aria-label="选择模式"
         >
           <Icon name="pen" />

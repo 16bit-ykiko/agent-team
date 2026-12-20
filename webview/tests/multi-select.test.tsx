@@ -261,7 +261,9 @@ describe("Highlight & Ask (Highlighter Pen & 52px Floating Dock)", () => {
     fireEvent.click(utils.getByLabelText("选择模式"));
     expect(document.activeElement).not.toBe(textarea);
     expect(container.querySelector(".messages.is-pick-mode")).not.toBeNull();
-    expect(container.querySelector(".input-area.is-pick-mode")).not.toBeNull();
+    // Original composer stays completely visible and untouched; Dock floats independently!
+    expect(container.querySelector(".input-row.input-row-hidden")).toBeNull();
+    expect(document.querySelector(".pick-shell.is-floating")).not.toBeNull();
     expect(container.querySelector("#msg-m1 > .ink-layer")).not.toBeNull();
     // Old blue-outline / recurring whole-message pill is completely gone.
     expect(container.querySelector(".pick-msg-toggle")).toBeNull();
@@ -343,7 +345,7 @@ describe("Highlight & Ask (Highlighter Pen & 52px Floating Dock)", () => {
       clientX: startChar * 10,
       clientY: 28,
     });
-    expect(container.querySelector(".pick-live-preview")).not.toBeNull();
+    expect(document.querySelector(".pick-live-preview")).not.toBeNull();
     fireEvent.pointerUp(p, {
       pointerId: 1,
       pointerType: "mouse",
@@ -370,11 +372,11 @@ describe("Highlight & Ask (Highlighter Pen & 52px Floating Dock)", () => {
       clientX: (startChar + 2) * 10,
       clientY: 28,
     });
-    expect(container.querySelector(".pick-bar.is-editing")).not.toBeNull();
+    expect(document.querySelector(".pick-bar.is-editing")).not.toBeNull();
     fireEvent.click(utils.getByRole("button", { name: "采纳" }));
     expect(layer.querySelectorAll('.ink-strip[data-intent="adopt"]')).toHaveLength(1);
     fireEvent.click(utils.getByLabelText("完成编辑"));
-    expect(container.querySelector(".pick-bar.is-editing")).toBeNull();
+    expect(document.querySelector(".pick-bar.is-editing")).toBeNull();
 
     // Ctrl+Z undoes the recolor back to amber!
     fireEvent.keyDown(window, { key: "z", ctrlKey: true });
@@ -476,7 +478,7 @@ describe("Highlight & Ask (Highlighter Pen & 52px Floating Dock)", () => {
       msgEl.dispatchEvent(horizMove);
     });
     expect(horizMove.defaultPrevented).toBe(true);
-    expect(container.querySelector(".pick-live-preview")).not.toBeNull();
+    expect(document.querySelector(".pick-live-preview")).not.toBeNull();
 
     // Continue curving downward/rightward across text: stays locked in paint mode!
     const curveMove = new Event("touchmove", { bubbles: true, cancelable: true });
