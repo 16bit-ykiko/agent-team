@@ -163,8 +163,8 @@ function boot(active: string, workspaces = [lead, worker]) {
   return { ...utils, sock };
 }
 
-const toggleInline = async (label: string) => {
-  fireEvent.click(document.querySelector(`.ws-inline-panel [aria-label="${label}"]`)!);
+const toggleFilesPane = async () => {
+  fireEvent.click(document.querySelector(".sidebar-files-pane .sidebar-pane-toggle")!);
   await act(() => vi.dynamicImportSettled());
 };
 
@@ -195,7 +195,7 @@ describe("Topology A workbench layout, Explorer, Quick Open, and tabs", () => {
     expect(document.querySelector(".side-rail")).toBeNull();
     expect(document.querySelector(".activity-bar")).toBeNull();
 
-    await toggleInline("Files");
+    await toggleFilesPane();
     await waitFor(() => expect(document.querySelector(".explorer-dir-row")).not.toBeNull());
 
     // Expand `src/` lazily and single-click App.tsx -> italic preview tab in Split mode.
@@ -264,7 +264,7 @@ describe("Topology A workbench layout, Explorer, Quick Open, and tabs", () => {
   it("resizes sidebar and split divider, and pauses markSeen while Chat is hidden in Editor-only", async () => {
     const focused = vi.spyOn(document, "hasFocus").mockReturnValue(true);
     const { sock } = boot("lead");
-    await toggleInline("Files");
+    await toggleFilesPane();
     await waitFor(() => expect(document.querySelector(".explorer-file-row")).not.toBeNull());
     fireEvent.click(document.querySelector(".explorer-file-row")!);
     await act(() => vi.dynamicImportSettled());

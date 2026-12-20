@@ -181,6 +181,7 @@ describe("purging archived workspaces", () => {
 describe("deleting a project", () => {
   it("mentions the sessions it keeps only when there are some", () => {
     boot([lead], [project()], "lead");
+    fireEvent.click(document.querySelector('[aria-label="Actions for clice"]')!);
     fireEvent.click(document.querySelector('[title="Delete project"]')!);
     expect(document.querySelector(".dialog-body")!.textContent).toBe(
       "Deletes its lead session, objectives and notes.",
@@ -416,16 +417,17 @@ describe("the workbench editor in a project", () => {
       "/repo/clice/src/x.cpp",
     );
 
-    // Expanding inline Files under lead shows lead's checkout directly while keeping all sessions visible.
-    fireEvent.click(document.querySelector('.ws-inline-panel [aria-label="Files"]')!);
+    // Expanding the global Files pane keeps all sessions visible.
+    fireEvent.click(document.querySelector(".sidebar-files-pane .sidebar-pane-toggle")!);
     await act(() => vi.dynamicImportSettled());
     expect(
       document
-        .querySelector('.ws-inline-panel [aria-label="Files"]')
+        .querySelector(".sidebar-files-pane .sidebar-pane-toggle")
         ?.getAttribute("aria-expanded"),
     ).toBe("true");
 
-    // Switching directly to the worker in another worktree: tabs are isolated and worker starts with inline Files collapsed!
+    // Switching directly to the worker in another worktree: tabs are isolated, while
+    // global Files stays expanded and automatically switches to the worker's checkout.
     const select = (name: string) =>
       fireEvent.click(
         [...document.querySelectorAll(".task-item")].find(
@@ -438,11 +440,11 @@ describe("the workbench editor in a project", () => {
     expect(editor()).toBeNull();
     expect(
       document
-        .querySelector('.ws-inline-panel [aria-label="Files"]')
+        .querySelector(".sidebar-files-pane .sidebar-pane-toggle")
         ?.getAttribute("aria-expanded"),
-    ).toBe("false");
+    ).toBe("true");
 
-    // Returning to lead restores its open tab AND remembers its inline Files expanded state!
+    // Returning to lead restores its open tab and keeps Files expanded.
     fireEvent.click(document.querySelector(".ws-group-project")!);
     await act(async () => {});
     expect(editor()!.querySelector(".wb-breadcrumb")!.getAttribute("title")).toBe(
@@ -450,7 +452,7 @@ describe("the workbench editor in a project", () => {
     );
     expect(
       document
-        .querySelector('.ws-inline-panel [aria-label="Files"]')
+        .querySelector(".sidebar-files-pane .sidebar-pane-toggle")
         ?.getAttribute("aria-expanded"),
     ).toBe("true");
   });

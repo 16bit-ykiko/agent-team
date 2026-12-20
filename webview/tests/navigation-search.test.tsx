@@ -9,6 +9,9 @@ const wait = (ms: number) =>
     vi.advanceTimersByTime(ms);
   });
 const query = (value: string) => {
+  if (!document.querySelector(".search-bar input")) {
+    fireEvent.click(document.querySelector('[aria-label="Search messages"]')!);
+  }
   fireEvent.change(document.querySelector(".search-bar input")!, { target: { value } });
   wait(201);
 };

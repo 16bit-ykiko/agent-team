@@ -474,6 +474,9 @@ describe("scrolling", () => {
 
 describe("search jumps", () => {
   function searchAndOpen(sock: FakeSocket, hit: { messageId: string; timestamp: number }) {
+    if (!document.querySelector(".search-bar input")) {
+      fireEvent.click(document.querySelector('[aria-label="Search messages"]')!);
+    }
     fireEvent.change(document.querySelector(".search-bar input")!, {
       target: { value: "needle" },
     });
@@ -635,6 +638,9 @@ describe("search jumps against the server's paging", () => {
   }
 
   function searchAndOpen(sock: FakeSocket, hit: Message) {
+    if (!document.querySelector(".search-bar input")) {
+      fireEvent.click(document.querySelector('[aria-label="Search messages"]')!);
+    }
     fireEvent.change(document.querySelector(".search-bar input")!, {
       target: { value: "needle" },
     });
@@ -759,10 +765,10 @@ describe("files workbench", () => {
       .filter((u) => u.startsWith("api/file?"))
       .at(-1);
 
-  it("browses the workspace inline under the active session and opens a chat file ref in EditorStage", async () => {
+  it("browses the workspace in the Files pane and opens a chat file ref in EditorStage", async () => {
     boot([{ ...settled(1), content: "Changed `src/a.ts:3`." }], { others: ["w2"] });
-    // Inline Files defaults collapsed; expanding it keeps the sessions list visible.
-    fireEvent.click(document.querySelector('.ws-inline-panel [aria-label="Files"]')!);
+    // Files pane defaults collapsed; expanding it keeps the Workspaces list visible.
+    fireEvent.click(document.querySelector(".sidebar-files-pane .sidebar-pane-toggle")!);
     await act(() => vi.dynamicImportSettled());
     await act(async () => {});
     expect(document.querySelector(".explorer-file-row")?.textContent).toContain("b.ts");
@@ -830,7 +836,7 @@ describe("files workbench", () => {
     const input = document.querySelector("textarea")!;
     fireEvent.change(input, { target: { value: "keep this draft" } });
 
-    fireEvent.click(document.querySelector('.ws-inline-panel [aria-label="Files"]')!);
+    fireEvent.click(document.querySelector(".sidebar-files-pane .sidebar-pane-toggle")!);
     await act(() => vi.dynamicImportSettled());
     await act(async () => {});
     fireEvent.click(document.querySelector(".explorer-file-row")!);
@@ -882,14 +888,14 @@ describe("changes workbench", () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
-  it("opens local changes from the inline panel, shows diff in a tab, and opens source file", async () => {
+  it("toggles Changes filter on the Files tree, shows diff in a tab, and opens source file", async () => {
     vi.stubGlobal("innerWidth", 1440);
     boot([settled(1)], { others: ["w2"] });
-    fireEvent.click(document.querySelector('.ws-inline-panel [aria-label="Changes"]')!);
+    fireEvent.click(document.querySelector(".sidebar-files-pane .files-changes-toggle")!);
     await act(() => vi.dynamicImportSettled());
     await act(async () => {});
-    expect(document.querySelector(".changes-group-title")?.textContent).toBe("Unstaged");
-    const entry = document.querySelector(".change-entry")!;
+    const entry = document.querySelector(".explorer-file-row")!;
+    expect(entry.textContent).toContain("a.ts");
     fireEvent.click(entry);
     await act(() => vi.dynamicImportSettled());
     await act(async () => {});

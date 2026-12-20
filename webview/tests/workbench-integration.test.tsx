@@ -9,7 +9,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, fireEvent, act, waitFor } from "@testing-library/react";
 import { App } from "../src/App";
 import { DocumentHost, type DocumentViewerProps } from "../src/workbench/DocumentHost";
-import { ChangesSidebar } from "../src/workbench/ChangesSidebar";
+import { ExplorerView } from "../src/workbench/ExplorerView";
 import { parseDiff } from "../src/panels/ChangesView";
 import type { Project, Workspace } from "../src/state/useServer";
 import { FakeSocket } from "./fakeSocket";
@@ -277,14 +277,14 @@ describe("Phase 1 workbench integration", () => {
     failListEndpoint = true;
     truncatedDir = true;
     boot("lead");
-    fireEvent.click(document.querySelector('.ws-inline-panel [aria-label="Files"]')!);
+    fireEvent.click(document.querySelector(".sidebar-files-pane .sidebar-pane-toggle")!);
     await act(() => vi.dynamicImportSettled());
     await waitFor(() => expect(document.querySelector(".explorer-note")).not.toBeNull());
     expect(document.querySelector(".explorer-note")?.textContent).toContain(
       "Only the first entries are listed",
     );
 
-    fireEvent.click(document.querySelector('.ws-inline-panel [aria-label="Quick Open"]')!);
+    fireEvent.click(document.querySelector('.sidebar-files-pane [aria-label="Quick Open"]')!);
     await act(() => vi.dynamicImportSettled());
     await waitFor(() => expect(document.querySelector(".quick-open-item")).not.toBeNull());
     expect(document.querySelector(".quick-open-item")?.textContent).toContain("README.md");
@@ -293,21 +293,38 @@ describe("Phase 1 workbench integration", () => {
     );
   });
 
-  it("shows Local Staged/Unstaged/Untracked groups (with partially staged files in both) and jumps from diff line to source", async () => {
+  it("unifies Changes as a filter/highlight toggle on Files with MM partial staging, Local/Staged/Branch scope dropdown, and diff-to-source jump", async () => {
     boot("lead");
-    fireEvent.click(document.querySelector('.ws-inline-panel [aria-label="Changes"]')!);
+    // One-click from collapsed Files: clicking the Changes toggle expands Files directly in Changes mode.
+    fireEvent.click(document.querySelector(".sidebar-files-pane .files-changes-toggle")!);
     await act(() => vi.dynamicImportSettled());
-    await waitFor(() => expect(document.querySelectorAll(".changes-group-title")).toHaveLength(3));
-    const titles = [...document.querySelectorAll(".changes-group-title")].map(
-      (el) => el.textContent,
-    );
-    expect(titles).toEqual(["Staged", "Unstaged", "Untracked"]);
+    await waitFor(() => expect(document.querySelector(".explorer-file-row")).not.toBeNull());
 
-    // Click staged src/index.ts to open staged diff tab.
-    fireEvent.click(document.querySelector(".changes-group .change-entry")!);
+    // Partially staged src/index.ts appears ONCE with MM status letter; todo.md appears with ?.
+    const rows = [...document.querySelectorAll(".explorer-file-row")];
+    const indexRows = rows.filter(
+      (el) => el.querySelector(".explorer-name")?.textContent === "index.ts",
+    );
+    expect(indexRows).toHaveLength(1);
+    expect(indexRows[0].querySelector(".explorer-git-status")?.textContent).toBe("MM");
+    expect(rows.some((el) => el.querySelector(".explorer-name")?.textContent === "todo.md")).toBe(
+      true,
+    );
+
+    // Clicking partially staged index.ts opens Unstaged diff first; EditorStage comparison pill switches to Staged.
+    fireEvent.click(indexRows[0]);
     await act(() => vi.dynamicImportSettled());
     await waitFor(() => expect(document.querySelector(".diff-view")).not.toBeNull());
-    expect(document.querySelector(".wb-pill-diff")?.textContent).toBe("HEAD → Index");
+    expect(document.querySelector(".wb-pill-diff")?.textContent).toBe("Index → Working tree");
+    fireEvent.click(document.querySelector(".wb-pill-diff")!);
+    fireEvent.click(
+      [...document.querySelectorAll('[role="menuitemradio"]')].find((b) =>
+        b.textContent?.includes("Staged"),
+      )!,
+    );
+    await waitFor(() =>
+      expect(document.querySelector(".wb-pill-diff")?.textContent).toBe("HEAD → Index"),
+    );
 
     // Click new-side line number 2 in diff to jump to source file at line 2.
     const jumpBtn = [...document.querySelectorAll(".diff-num-jump")].find(
@@ -317,12 +334,25 @@ describe("Phase 1 workbench integration", () => {
     await waitFor(() => expect(document.querySelector(".code-mark")).not.toBeNull());
     expect((document.querySelector(".code-mark") as HTMLElement).style.top).toBe("18px");
 
-    // Toggle Changes sidebar to Branch mode.
+    // Switch Files scope dropdown to Branch and verify header updates.
+    fireEvent.click(document.querySelector(".files-scope-trigger")!);
     fireEvent.click(
-      [...document.querySelectorAll(".changes-mode-btn")].find((b) => b.textContent === "Branch")!,
+      [...document.querySelectorAll('[role="menuitemradio"]')].find((b) =>
+        b.textContent?.includes("Branch"),
+      )!,
     );
     await waitFor(() =>
-      expect(document.querySelector(".changes-base")?.textContent).toBe("origin/main"),
+      expect(document.querySelector(".files-scope-trigger")?.textContent).toContain("vs main"),
+    );
+
+    // Turning off Changes filter returns to normal Explorer file tree.
+    fireEvent.click(document.querySelector(".sidebar-files-pane .files-changes-toggle")!);
+    await waitFor(() =>
+      expect(
+        [...document.querySelectorAll(".explorer-name")].some(
+          (el) => el.textContent === "README.md",
+        ),
+      ).toBe(true),
     );
   });
 
@@ -332,10 +362,10 @@ describe("Phase 1 workbench integration", () => {
     vi.stubGlobal("innerHeight", 844);
     const { sock } = boot("lead");
 
-    // Open mobile drawer via hamburger, expand inline Files directly under active session, open README.md.
+    // Open mobile drawer via hamburger, expand Files pane, open README.md.
     fireEvent.click(document.querySelector(".mobile-menu-btn")!);
     expect(document.querySelector(".sidebar")!.className).toContain("sidebar-open");
-    fireEvent.click(document.querySelector('.ws-inline-panel [aria-label="Files"]')!);
+    fireEvent.click(document.querySelector(".sidebar-files-pane .sidebar-pane-toggle")!);
     await act(() => vi.dynamicImportSettled());
     await waitFor(() => expect(document.querySelector(".explorer-file-row")).not.toBeNull());
     fireEvent.click(document.querySelector(".explorer-file-row")!);
@@ -451,7 +481,7 @@ describe("Phase 1 workbench integration", () => {
     htmlView.unmount();
   });
 
-  it("falls back gracefully in ChangesSidebar when server returns legacy branch diff for mode=local", async () => {
+  it("falls back gracefully in ExplorerView Changes mode when server returns legacy branch diff for mode=local", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(() =>
@@ -468,29 +498,36 @@ describe("Phase 1 workbench integration", () => {
       ),
     );
     const { container } = render(
-      <ChangesSidebar
+      <ExplorerView
         wsId="lead"
-        roots={[
-          {
-            id: "r-main",
-            path: "/repo/main",
-            label: "main · main",
-            branch: "main",
-            isGit: true,
-            workspaceIds: ["lead"],
-          },
-        ]}
-        activeRootId="r-main"
+        root={{
+          id: "r-main",
+          path: "/repo/main",
+          label: "main · main",
+          branch: "main",
+          isGit: true,
+          workspaceIds: ["lead"],
+        }}
         rootsApiSupported={false}
         activeTab={null}
+        filter="changes"
+        changesScope="local"
+        dirtyHint={1}
+        refreshTick={0}
+        collapseTick={0}
+        expandedDirectories={[]}
+        onExpandedChange={() => {}}
+        revealRequest={null}
+        onOpenFile={() => {}}
         onOpenDiff={() => {}}
+        rememberKnownFiles={() => {}}
       />,
     );
-    await waitFor(() => expect(container.querySelector(".changes-fallback-note")).not.toBeNull());
-    expect(container.querySelector(".change-entry")?.textContent).toContain("legacy.ts");
+    await waitFor(() => expect(container.querySelector(".explorer-file-row")).not.toBeNull());
+    expect(container.querySelector(".explorer-file-row")?.textContent).toContain("legacy.ts");
   });
 
-  it("preserves persisted pinned tabs across reload, refreshes active diff, collapses sole Explorer root, and opens overlay sidebar on Reveal", async () => {
+  it("preserves persisted pinned tabs across reload, refreshes active diff via overflow menu, and opens overlay sidebar on Reveal", async () => {
     // Seed 2 persisted pinned tabs in server scope `r-main` before boot.
     localStorage.setItem(
       "workbench:v1:scope:local:p1:r-main",
@@ -539,8 +576,8 @@ describe("Phase 1 workbench integration", () => {
     await act(() => vi.dynamicImportSettled());
     await waitFor(() => expect(document.querySelectorAll(".wb-tab")).toHaveLength(2));
 
-    // Inline Files defaults collapsed and expands/collapses cleanly on click.
-    const filesToggle = document.querySelector('.ws-inline-panel [aria-label="Files"]')!;
+    // Files pane defaults collapsed and expands/collapses cleanly on click.
+    const filesToggle = document.querySelector(".sidebar-files-pane .sidebar-pane-toggle")!;
     expect(filesToggle.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(filesToggle);
     await act(() => vi.dynamicImportSettled());
@@ -562,24 +599,27 @@ describe("Phase 1 workbench integration", () => {
     expect(document.querySelector(".sidebar")!.className).toContain("sidebar-open");
     expect(
       document
-        .querySelector('.ws-inline-panel [aria-label="Files"]')
+        .querySelector(".sidebar-files-pane .sidebar-pane-toggle")
         ?.getAttribute("aria-expanded"),
     ).toBe("true");
 
-    // Refreshing Changes re-fetches an already-open diff tab.
+    // Refreshing Explorer via ··· menu re-fetches an already-open diff tab.
     const fetchSpy = vi.mocked(fetch);
-    fireEvent.click(document.querySelector('.ws-inline-panel [aria-label="Changes"]')!);
+    fireEvent.click(document.querySelector(".sidebar-files-pane .files-changes-toggle")!);
     await act(() => vi.dynamicImportSettled());
-    await waitFor(() =>
-      expect(document.querySelector(".changes-group .change-entry")).not.toBeNull(),
-    );
-    fireEvent.click(document.querySelector(".changes-group .change-entry")!);
+    await waitFor(() => expect(document.querySelector(".explorer-file-row")).not.toBeNull());
+    fireEvent.click(document.querySelector(".explorer-file-row")!);
     await act(() => vi.dynamicImportSettled());
     await waitFor(() => expect(document.querySelector(".diff-view")).not.toBeNull());
     const diffCallsBefore = fetchSpy.mock.calls.filter(
       ([u]) => typeof u === "string" && u.startsWith("api/diff/file?"),
     ).length;
-    fireEvent.click(document.querySelector('[aria-label="Refresh changes"]')!);
+    fireEvent.click(document.querySelector('[aria-label="More Explorer actions"]')!);
+    fireEvent.click(
+      [...document.querySelectorAll('.sidebar-popover-menu [role="menuitem"]')].find(
+        (b) => b.textContent === "Refresh",
+      )!,
+    );
     await waitFor(() => {
       const diffCallsAfter = fetchSpy.mock.calls.filter(
         ([u]) => typeof u === "string" && u.startsWith("api/diff/file?"),
@@ -588,18 +628,20 @@ describe("Phase 1 workbench integration", () => {
     });
   });
 
-  it("wraps the active session and inline workspace in a unified card, hides .git, and dims vendor dirs", async () => {
+  it("renders flat two-pane VS Code sidebar with zero active-session card, hides .git, dims vendor dirs, and keeps Files open across sessions", async () => {
     boot();
-    // Active lead header and inline workspace share one .ws-active-card container.
-    const leadCard = document.querySelector(".ws-active-card.ws-active-card-lead");
-    expect(leadCard).not.toBeNull();
-    expect(leadCard!.querySelector(".ws-group-header.active")).not.toBeNull();
-    expect(leadCard!.querySelector(".ws-inline-panel")).not.toBeNull();
+    expect(document.querySelector(".ws-active-card")).toBeNull();
+    expect(document.querySelector(".ws-inline-panel")).toBeNull();
+    expect(document.querySelector(".sidebar-workspaces-pane")).not.toBeNull();
+    expect(document.querySelector(".sidebar-files-pane")).not.toBeNull();
+    // On-demand message search is hidden at rest.
+    expect(document.querySelector(".search-bar")).toBeNull();
 
-    // Expand Files: .git is hidden, node_modules is dimmed, src is normal.
-    fireEvent.click(leadCard!.querySelector('[aria-label="Files"]')!);
+    // Expand Files: horizontal sash appears, .git is hidden, node_modules is dimmed, src is normal.
+    fireEvent.click(document.querySelector(".sidebar-files-pane .sidebar-pane-toggle")!);
     await act(() => vi.dynamicImportSettled());
     await waitFor(() => expect(document.querySelector(".explorer-dir-row")).not.toBeNull());
+    expect(document.querySelector(".sidebar-pane-sash")).not.toBeNull();
     const rowNames = [...document.querySelectorAll(".explorer-row .explorer-name")].map(
       (el) => el.textContent,
     );
@@ -611,16 +653,20 @@ describe("Phase 1 workbench integration", () => {
     );
     expect(nmRow?.classList.contains("explorer-dim")).toBe(true);
 
-    // Selecting the worker session moves the unified .ws-active-card to its .task-item.
+    // Selecting the worker session keeps Files globally expanded and updates its branch label.
     const workerRow = [...document.querySelectorAll(".task-item")].find((el) =>
       el.textContent?.includes("worker-wt"),
     )!;
     fireEvent.click(workerRow);
     await act(async () => {});
-    const workerCard = document.querySelector(".ws-active-card:not(.ws-active-card-lead)");
-    expect(workerCard).not.toBeNull();
-    expect(workerCard!.querySelector(".task-item.active")).not.toBeNull();
-    expect(workerCard!.querySelector(".ws-inline-panel")).not.toBeNull();
+    expect(
+      document
+        .querySelector(".sidebar-files-pane .sidebar-pane-toggle")
+        ?.getAttribute("aria-expanded"),
+    ).toBe("true");
+    expect(document.querySelector(".sidebar-files-pane .sidebar-pane-meta")?.textContent).toBe(
+      "feat/x",
+    );
   });
 
   it("parses combined @@@ conflict diffs into visible hunk/add/del rows", () => {

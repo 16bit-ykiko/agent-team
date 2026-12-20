@@ -1,5 +1,5 @@
 import { lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useServer, type Workspace } from "./state/useServer";
+import { useServer } from "./state/useServer";
 import type { RailItem } from "./panels/Rail";
 import { Icon } from "./panels/Icon";
 import { UiBuilds, useUiBuilds } from "./shell/UiBuilds";
@@ -20,9 +20,15 @@ import { Transcript } from "./shell/Transcript";
 import { useComposer } from "./composer/useComposer";
 import { useMessagePicks } from "./composer/useMessagePicks";
 import { Composer } from "./composer/Composer";
-import { InlineWorkspacePanel } from "./workbench/InlineWorkspacePanel";
+import { FilesPane } from "./workbench/FilesPane";
 import { useWorkbench } from "./workbench/useWorkbench";
-import { CHAT_MIN, SIDEBAR_MIN, type CodeQuote, type EditorTab } from "./workbench/model";
+import {
+  CHAT_MIN,
+  SIDEBAR_MIN,
+  type CodeQuote,
+  type DiffComparison,
+  type EditorTab,
+} from "./workbench/model";
 
 export { GitBar } from "./workspace/GitBar";
 export { EventItem, SubAgentItem, StepGroup, MessageItem, BannerItem } from "./chat/messages";
@@ -242,7 +248,7 @@ export function App() {
     }
   }, [wb, setSidebarOpen]);
 
-  // Mobile header rail items: Files, Changes, and Board directly accessible.
+  // Mobile header rail items: consolidated Files (with dirty badge) + Board.
   const mobileRailItems = useMemo<RailItem[]>(() => {
     if (!activeWs) return [];
     const items: RailItem[] = [
@@ -262,22 +268,11 @@ export function App() {
         id: "files",
         label: "Files",
         icon: "files",
-        active: wb.inlineSections.filesOpen && sidebarOpen,
-        onClick: () => {
-          closeAgentPopover();
-          wb.openInlineSection("files");
-          setSidebarOpen(true);
-        },
-      },
-      {
-        id: "changes",
-        label: "Changes",
-        icon: "changes",
-        active: wb.inlineSections.changesOpen && sidebarOpen,
+        active: wb.filesExpanded && sidebarOpen,
         badge: activeWs.git?.dirty,
         onClick: () => {
           closeAgentPopover();
-          wb.openInlineSection("changes");
+          wb.openFilesPane();
           setSidebarOpen(true);
         },
       },
@@ -343,6 +338,22 @@ export function App() {
     [activeWs, wb],
   );
 
+  const switchDiffComparison = useCallback(
+    (tab: EditorTab, comparison: DiffComparison) => {
+      if (!activeWs) return;
+      wb.openDiff({
+        rootId: tab.document.rootId,
+        path: tab.document.path,
+        oldPath: tab.oldPath,
+        comparison,
+        sourceWsId: tab.document.sourceWsId || activeWs.id,
+        rootLabel: tab.document.rootLabel,
+        pin: tab.pinned,
+      });
+    },
+    [activeWs, wb],
+  );
+
   // Close the overlay sidebar when selecting a workspace in overlay/phone mode.
   const handleSelectWorkspace = useCallback(
     (wsId: string) => {
@@ -352,52 +363,72 @@ export function App() {
     [onSelectWorkspace, wb.layout.sidebarOverlay, setSidebarOpen],
   );
 
-  const renderActiveWorkspace = useCallback(
-    (ws: Workspace) => (
-      <InlineWorkspacePanel
-        wsId={ws.id}
-        dirtyCount={ws.git?.dirty ?? 0}
-        sections={wb.inlineSections}
-        roots={wb.roots}
-        activeRoot={wb.activeRoot}
-        rootsApiSupported={wb.rootsApiSupported}
-        activeTab={wb.activeTab}
-        expandedDirectories={wb.group.expandedDirectories}
-        revealRequest={wb.revealRequest}
-        onToggleSection={wb.toggleInlineSection}
-        onExpandedChange={wb.setExpandedDirectories}
-        onOpenFile={({ root, relPath, pin }) => {
-          wb.openDocument({
-            document: {
-              rootId: root.id,
-              path: relPath,
-              sourceWsId: ws.id,
-              rootLabel: root.label,
-            },
-            pin,
-          });
-          if (wb.layout.sidebarOverlay) setSidebarOpen(false);
-        }}
-        onOpenDiff={({ root, file, comparison, against, pin }) => {
-          wb.openDiff({
-            rootId: root.id,
-            path: file.path,
-            oldPath: file.oldPath,
-            comparison,
-            against,
-            sourceWsId: ws.id,
-            rootLabel: root.label,
-            pin,
-          });
-          if (wb.layout.sidebarOverlay) setSidebarOpen(false);
-        }}
-        onOpenQuickOpen={wb.openQuickOpen}
-        onRefreshChanges={wb.bumpDiffRefresh}
-        rememberKnownFiles={wb.rememberKnownFiles}
-      />
-    ),
-    [wb, setSidebarOpen],
-  );
+  const filesPaneStyle = !wb.filesExpanded
+    ? { flex: "0 0 auto" }
+    : wb.workspacesExpanded
+      ? { flex: `${Math.round(wb.filesRatio * 1000)} 1 0px` }
+      : { flex: "1 1 0px" };
+
+  const sidebarPanes = activeWs
+    ? {
+        workspacesExpanded: wb.workspacesExpanded,
+        filesExpanded: wb.filesExpanded,
+        filesRatio: wb.filesRatio,
+        isPhone: wb.layout.isPhone,
+        onToggleWorkspaces: wb.toggleWorkspacesExpanded,
+        onFilesRatioChange: wb.setFilesRatio,
+        onResetFilesRatio: wb.resetFilesRatio,
+        filesPane: (
+          <FilesPane
+            wsId={activeWs.id}
+            wsName={activeWs.name}
+            dirtyHint={activeWs.git?.dirty ?? 0}
+            branchHint={activeWs.git?.branch ?? null}
+            expanded={wb.filesExpanded}
+            filter={wb.filesFilter}
+            changesScope={wb.changesScope}
+            activeRoot={wb.activeRoot}
+            rootsApiSupported={wb.rootsApiSupported}
+            activeTab={wb.activeTab}
+            expandedDirectories={wb.group.expandedDirectories}
+            revealRequest={wb.revealRequest}
+            onToggleExpanded={wb.toggleFilesExpanded}
+            onToggleFilter={wb.toggleFilesFilter}
+            onChangeScope={wb.setChangesScope}
+            onExpandedChange={wb.setExpandedDirectories}
+            onOpenFile={({ root, relPath, pin }) => {
+              wb.openDocument({
+                document: {
+                  rootId: root.id,
+                  path: relPath,
+                  sourceWsId: activeWs.id,
+                  rootLabel: root.label,
+                },
+                pin,
+              });
+              if (wb.layout.sidebarOverlay) setSidebarOpen(false);
+            }}
+            onOpenDiff={({ root, file, comparison, against, pin }) => {
+              wb.openDiff({
+                rootId: root.id,
+                path: file.path,
+                oldPath: file.oldPath,
+                comparison,
+                against,
+                sourceWsId: activeWs.id,
+                rootLabel: root.label,
+                pin,
+              });
+              if (wb.layout.sidebarOverlay) setSidebarOpen(false);
+            }}
+            onOpenQuickOpen={wb.openQuickOpen}
+            onRefreshChanges={wb.bumpDiffRefresh}
+            rememberKnownFiles={wb.rememberKnownFiles}
+            style={filesPaneStyle}
+          />
+        ),
+      }
+    : undefined;
 
   const showSidebarHandle = !wb.layout.sidebarOverlay && !wb.sidebarCollapsed;
   const showSplitHandle = wb.layout.showEditor && wb.layout.showChat;
@@ -466,7 +497,7 @@ export function App() {
             onRestoreProject={onRestoreProject}
             onDebugSnapshot={takeSnapshot}
             onSetDefaultAccount={setDefaultAccount}
-            renderActiveWorkspace={renderActiveWorkspace}
+            panes={sidebarPanes}
           />
         </SidebarShell>
 
@@ -520,6 +551,7 @@ export function App() {
                 onSetLayoutMode={wb.setLayoutMode}
                 onOpenRef={wb.openFileRef}
                 onOpenSourceFromDiff={openSourceFromDiff}
+                onSwitchDiffComparison={switchDiffComparison}
                 onRevealInExplorer={wb.revealInExplorer}
                 onAsk={askAbout}
               />

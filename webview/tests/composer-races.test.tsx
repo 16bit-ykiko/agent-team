@@ -315,7 +315,10 @@ it.each(["workspace", "focus", "refocus"])(
         select("beta");
         expect(input()).toBe(target);
         target.focus();
-      } else document.querySelector<HTMLInputElement>(".search-bar input")!.focus();
+      } else {
+        fireEvent.click(document.querySelector('[aria-label="Search messages"]')!);
+        document.querySelector<HTMLInputElement>(".search-bar input")!.focus();
+      }
       if (change === "refocus") target.focus();
       await act(async () => {
         await Promise.resolve();

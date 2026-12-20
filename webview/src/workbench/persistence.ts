@@ -1,10 +1,15 @@
 import {
+  FILES_RATIO_DEFAULT,
+  FILES_RATIO_MAX,
+  FILES_RATIO_MIN,
   SIDEBAR_DEFAULT,
   emptyEditorGroup,
   scopeStorageKey,
+  type ChangesScope,
   type EditorGroup,
   type EditorScope,
   type EditorTab,
+  type FilesFilter,
   type WorkbenchLayoutMode,
 } from "./model";
 
@@ -16,6 +21,11 @@ export interface PersistedLayout {
   chatWidth: number | null;
   sidebarCollapsed: boolean;
   layoutMode: WorkbenchLayoutMode;
+  workspacesExpanded: boolean;
+  filesExpanded: boolean;
+  filesRatio: number;
+  filesFilter: FilesFilter;
+  changesScope: ChangesScope;
 }
 
 export interface PersistedScopeState {
@@ -56,11 +66,31 @@ export function loadLayoutState(): PersistedLayout {
     typeof raw?.chatWidth === "number" && Number.isFinite(raw.chatWidth) ? raw.chatWidth : null;
   const layoutMode: WorkbenchLayoutMode =
     raw?.layoutMode === "split" || raw?.layoutMode === "editor" ? raw.layoutMode : "chat";
+  const filesExpanded = Boolean(raw?.filesExpanded);
+  const workspacesExpanded =
+    typeof raw?.workspacesExpanded === "boolean" ? raw.workspacesExpanded || !filesExpanded : true;
+  const filesRatio =
+    typeof raw?.filesRatio === "number" && Number.isFinite(raw.filesRatio)
+      ? Math.min(FILES_RATIO_MAX, Math.max(FILES_RATIO_MIN, raw.filesRatio))
+      : FILES_RATIO_DEFAULT;
+  const filesFilter: FilesFilter = raw?.filesFilter === "changes" ? "changes" : "all";
+  const changesScope: ChangesScope =
+    raw?.changesScope === "staged" ||
+    raw?.changesScope === "unstaged" ||
+    raw?.changesScope === "untracked" ||
+    raw?.changesScope === "branch"
+      ? raw.changesScope
+      : "local";
   return {
     sidebarWidth,
     chatWidth,
     sidebarCollapsed: Boolean(raw?.sidebarCollapsed),
     layoutMode,
+    workspacesExpanded,
+    filesExpanded,
+    filesRatio,
+    filesFilter,
+    changesScope,
   };
 }
 

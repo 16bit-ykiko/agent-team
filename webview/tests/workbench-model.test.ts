@@ -267,12 +267,22 @@ describe("workbench persistence", () => {
       chatWidth: 500,
       sidebarCollapsed: true,
       layoutMode: "split",
+      workspacesExpanded: true,
+      filesExpanded: true,
+      filesRatio: 0.5,
+      filesFilter: "changes",
+      changesScope: "staged",
     });
     expect(loadLayoutState()).toEqual({
       sidebarWidth: 300,
       chatWidth: 500,
       sidebarCollapsed: true,
       layoutMode: "split",
+      workspacesExpanded: true,
+      filesExpanded: true,
+      filesRatio: 0.5,
+      filesFilter: "changes",
+      changesScope: "staged",
     });
 
     const scope = { hostId: "local", projectId: "p1", rootId: "r-wt1" };

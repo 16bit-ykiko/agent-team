@@ -517,19 +517,23 @@ describe("the agent popover and board auto-selection in the app", () => {
     expect(names).toEqual(["Isla"]);
   });
 
-  it("exposes unified inline workspace controls and board entry without an activity bar", () => {
+  it("exposes unified Workspaces + Files panes and board entry without an activity bar", () => {
     boot("lead");
     expect(document.querySelector(".activity-bar")).toBeNull();
-    const inlineLabels = [...document.querySelectorAll(".ws-inline-panel button")].map((b) =>
-      b.getAttribute("aria-label"),
+    expect(document.querySelector(".ws-active-card")).toBeNull();
+    expect(document.querySelector(".sidebar-workspaces-pane")).not.toBeNull();
+    const filesPane = document.querySelector(".sidebar-files-pane")!;
+    expect(filesPane).not.toBeNull();
+    expect(filesPane.querySelector(".sidebar-pane-toggle")?.getAttribute("aria-expanded")).toBe(
+      "false",
     );
-    expect(inlineLabels).toEqual(["Changes", "Files", "Quick Open"]);
+    expect(filesPane.querySelector(".files-changes-toggle")).not.toBeNull();
     expect(document.querySelector(".ws-board-btn")?.getAttribute("aria-label")).toBe(
       "Objectives of clice",
     );
     const headerRail = document.querySelector(".header-rail")!;
     expect(headerRail.parentElement!.className).toBe("workspace-info-bar");
-    expect(headerRail.querySelectorAll(".rail-btn")).toHaveLength(3);
+    expect(headerRail.querySelectorAll(".rail-btn")).toHaveLength(2);
   });
 
   it("opens the board pre-selected to the open worker session's linked objective", async () => {

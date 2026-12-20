@@ -5,15 +5,7 @@ import { archivedWorkspaces, type WorkspaceGroup } from "./groups";
 import type { SidebarProps } from "./Sidebar";
 
 export function useArchives(
-  p: Pick<
-    SidebarProps,
-    | "workspaces"
-    | "projects"
-    | "activeWsId"
-    | "onSelect"
-    | "onPurgeArchived"
-    | "renderActiveWorkspace"
-  >,
+  p: Pick<SidebarProps, "workspaces" | "projects" | "activeWsId" | "onSelect" | "onPurgeArchived">,
   groups: WorkspaceGroup[],
   now: number,
   deleteButton: (ws: Workspace) => ReactNode,
@@ -38,15 +30,16 @@ export function useArchives(
 
   const archivedItem = (ws: Workspace, folder: string | null) => {
     const active = ws.id === p.activeWsId;
-    const inlineWorkspace = active && p.renderActiveWorkspace ? p.renderActiveWorkspace(ws) : null;
-    const row = (
+    return (
       <div
-        key={inlineWorkspace ? undefined : ws.id}
-        className={`task-item task-item-archived ${active ? "active" : ""}`}
+        key={ws.id}
+        className={`task-item task-item-archived${active ? " active" : ""}`}
         onClick={() => p.onSelect(ws.id)}
-        title={ws.cwd}
+        title={folder ? `${ws.cwd}` : ws.name}
       >
-        <div className="task-status idle" />
+        <span className="task-status-slot">
+          <span className="task-status idle" />
+        </span>
         <div className="task-info">
           <div className="task-name">
             <span className="task-name-text">
@@ -64,13 +57,6 @@ export function useArchives(
         </span>
       </div>
     );
-    if (!inlineWorkspace) return row;
-    return (
-      <div key={ws.id} className="ws-active-card">
-        {row}
-        {inlineWorkspace}
-      </div>
-    );
   };
 
   // A group's archived sessions, folded until asked for (or one is open).
@@ -85,11 +71,14 @@ export function useArchives(
           aria-expanded={open}
           onClick={() => toggleArchive(g.key)}
         >
-          <span className="events-toggle">{open ? "▾" : "▸"}</span>
+          <span className={`explorer-caret${open ? " open" : ""}`} aria-hidden="true">
+            ▸
+          </span>
           <span>Archived</span>
           {open && <span className="ws-group-count">{list.length}</span>}
           {open && g.project && (
             <button
+              type="button"
               className="ws-archived-purge"
               title={`Delete the archived sessions of ${g.label}`}
               onClick={(e) => {
@@ -121,9 +110,12 @@ export function useArchives(
             onClick={() => setShelfOpen((v) => !v)}
             title="Projects filed away. Their leads and history are still there."
           >
-            <span className="events-toggle">{showShelf ? "▾" : "▸"}</span>
+            <span className={`explorer-caret${showShelf ? " open" : ""}`} aria-hidden="true">
+              ▸
+            </span>
             <span className="ws-group-label">Archived projects</span>
             <span className="ws-group-count">{shelved.length}</span>
+            <span className="ws-group-dot-slot" aria-hidden="true" />
           </div>
           {showShelf && shelved.map((g) => renderGroup(g, true))}
         </div>
@@ -135,11 +127,14 @@ export function useArchives(
             onClick={() => setArchivedOpen((v) => !v)}
             title="Idle workspaces. History stays on disk; sending a message restores one."
           >
-            <span className="events-toggle">{showArchived ? "▾" : "▸"}</span>
+            <span className={`explorer-caret${showArchived ? " open" : ""}`} aria-hidden="true">
+              ▸
+            </span>
             <span className="ws-group-label">Archived</span>
             {showArchived && <span className="ws-group-count">{archived.length}</span>}
             {showArchived && (
               <button
+                type="button"
                 className="ws-archived-purge"
                 title="Delete the archived workspaces that belong to no project"
                 onClick={(e) => {
@@ -150,6 +145,7 @@ export function useArchives(
                 Clear
               </button>
             )}
+            <span className="ws-group-dot-slot" aria-hidden="true" />
           </div>
           {showArchived && (
             <div className="ws-group-items">

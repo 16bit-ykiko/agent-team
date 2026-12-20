@@ -38,6 +38,7 @@ export interface EditorStageProps {
   onSetLayoutMode: (mode: WorkbenchLayoutMode) => void;
   onOpenRef: (sourceWsId: string, ref: FileRef) => void;
   onOpenSourceFromDiff: (tab: EditorTab, line?: number) => void;
+  onSwitchDiffComparison?: (tab: EditorTab, comparison: DiffComparison) => void;
   onRevealInExplorer: (rootId: string, relPath: string) => void;
   onAsk: (quote: CodeQuote) => void;
 }
@@ -70,18 +71,21 @@ export function EditorStage({
   onSetLayoutMode,
   onOpenRef,
   onOpenSourceFromDiff,
+  onSwitchDiffComparison,
   onRevealInExplorer,
   onAsk,
 }: EditorStageProps) {
   const [resolvedPath, setResolvedPath] = useState<string | null>(null);
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
   const [mobileTabsOpen, setMobileTabsOpen] = useState(false);
+  const [compareMenuOpen, setCompareMenuOpen] = useState(false);
   const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     setResolvedPath(null);
     setCopiedPath(null);
     setMobileTabsOpen(false);
+    setCompareMenuOpen(false);
   }, [activeTab.id]);
 
   useEffect(() => {
@@ -223,11 +227,55 @@ export function EditorStage({
                 {activeTab.document.rootLabel ?? "Other worktree"}
               </span>
             )}
-            {activeTab.kind === "diff" && (
-              <span className="wb-pill wb-pill-diff">
-                {COMPARISON_LABEL[activeTab.comparison ?? "branch"]}
-              </span>
-            )}
+            {activeTab.kind === "diff" &&
+              (onSwitchDiffComparison && activeTab.comparison !== "untracked" ? (
+                <div className="sidebar-menu-anchor">
+                  <button
+                    type="button"
+                    className="wb-pill wb-pill-diff wb-pill-btn"
+                    aria-haspopup="menu"
+                    aria-expanded={compareMenuOpen}
+                    title="Switch diff comparison"
+                    onClick={() => setCompareMenuOpen((o) => !o)}
+                  >
+                    <span>{COMPARISON_LABEL[activeTab.comparison ?? "branch"]}</span>
+                    <Icon name="chevronDown" />
+                  </button>
+                  {compareMenuOpen && (
+                    <div className="sidebar-popover-menu" role="menu" aria-label="Diff comparison">
+                      {(
+                        [
+                          ["unstaged", "Unstaged (Index → Working)"],
+                          ["staged", "Staged (HEAD → Index)"],
+                          ["branch", "Branch diff"],
+                        ] as const
+                      ).map(([cmp, label]) => {
+                        const checked = (activeTab.comparison ?? "branch") === cmp;
+                        return (
+                          <button
+                            key={cmp}
+                            type="button"
+                            role="menuitemradio"
+                            aria-checked={checked}
+                            className={checked ? "is-checked" : undefined}
+                            onClick={() => {
+                              setCompareMenuOpen(false);
+                              onSwitchDiffComparison(activeTab, cmp);
+                            }}
+                          >
+                            <span className="sidebar-menu-check">{checked ? "✓" : ""}</span>
+                            <span className="sidebar-menu-label">{label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <span className="wb-pill wb-pill-diff">
+                  {COMPARISON_LABEL[activeTab.comparison ?? "branch"]}
+                </span>
+              ))}
 
             <div className="wb-toolbar-actions">
               {supportsPreviewToggle && (

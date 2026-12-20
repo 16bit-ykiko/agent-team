@@ -91,25 +91,16 @@ describe("the lists' type", () => {
     expect(rule(".task-item.active .task-hover", "@media (hover: none)").body).toMatch(
       /opacity:\s*1/,
     );
-    // The project's row keeps its own ×: shown on hover, on touch only when
-    // open, and no tap lands on it while hidden.
-    expect(rule(".ws-group-header:hover .task-delete").body).toMatch(/opacity:\s*1/);
-    expect(rule(".ws-group-header:not(.active) .task-delete", "@media (hover: none)").body).toMatch(
-      /visibility:\s*hidden/,
+    // Project actions (+ and ··· overflow menu) reveal on hover, focus, or active touch group.
+    expect(rule(".ws-group-header:hover .ws-group-actions", "@media (hover: hover)").body).toMatch(
+      /display:\s*inline-flex/,
     );
-    for (const sel of [".ws-archived-purge", ".ws-group-pill"]) {
-      expect(rule(sel, "@media (hover: none)").body).toMatch(/opacity:\s*1/);
-    }
-    // A new session, or archiving, only from the open session's project; the
-    // others' + and Archive take no room and no tap.
-    expect(rule(".ws-group-header.current .ws-group-add", "@media (hover: none)").body).toMatch(
-      /opacity:\s*1/,
+    expect(rule(".ws-group-header.current .ws-group-actions", "@media (hover: none)").body).toMatch(
+      /display:\s*inline-flex/,
     );
-    for (const sel of [".ws-group-add", ".ws-group-archive"]) {
-      expect(rule(`.ws-group-header:not(.current) ${sel}`, "@media (hover: none)").body).toMatch(
-        /display:\s*none/,
-      );
-    }
+    expect(rule(".ws-archived-purge", "@media (hover: none)").body).toMatch(/opacity:\s*1/);
+    // Zero vertical guide lines on workspace groups.
+    expect(rule(".ws-group-items").body).toMatch(/border:\s*0/);
   });
 
   it("breaks a board's long paths and URLs, and keeps one close button on a phone's details", () => {

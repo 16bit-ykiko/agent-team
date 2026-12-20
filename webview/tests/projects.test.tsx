@@ -143,7 +143,9 @@ describe("project groups", () => {
     const props = { ...sidebarProps(), workspaces: [lead] };
     const { container, queryByLabelText } = render(<Sidebar {...props} />);
     expect(queryByLabelText("Fold clice")).toBeNull();
-    expect(container.querySelector(".ws-group-project .events-toggle")!.textContent).toBe("");
+    expect(container.querySelector(".ws-group-project .explorer-caret-spacer")!.textContent).toBe(
+      "",
+    );
   });
 
   it("fold the project's sessions from the arrow only", () => {
@@ -240,9 +242,10 @@ describe("project groups", () => {
     expect(props.onSelect).not.toHaveBeenCalled();
   });
 
-  it("delete the whole project from the lead's ×, a session on its own", () => {
+  it("delete the whole project from its overflow menu, a session on its own", () => {
     const props = sidebarProps();
-    const { getAllByTitle, getByTitle } = render(<Sidebar {...props} />);
+    const { getAllByTitle, getByLabelText, getByTitle } = render(<Sidebar {...props} />);
+    fireEvent.click(getByLabelText("Actions for clice"));
     fireEvent.click(getByTitle("Delete project"));
     expect(props.onDeleteProject).toHaveBeenCalledWith("p1");
     fireEvent.click(getAllByTitle("Delete")[0]);
@@ -490,17 +493,18 @@ describe("archives in the sidebar", () => {
       ],
       projects: [project, shelved],
     });
-    const { container, getByTitle } = render(<Sidebar {...p} />);
+    const { container, getByLabelText, getByTitle } = render(<Sidebar {...p} />);
     const labels = () =>
       [...container.querySelectorAll(".ws-group-label")].map((e) => e.textContent);
     expect(labels()).toEqual(["clice", "Archived projects"]);
     fireEvent.click(container.querySelector(".ws-shelf .ws-archived-header")!);
     expect(labels()).toEqual(["clice", "Archived projects", "clice2"]);
+    fireEvent.click(getByLabelText("Actions for clice2"));
     fireEvent.click(getByTitle("Bring clice2 back among the projects"));
     expect(p.onRestoreProject).toHaveBeenCalledWith("p2");
   });
 
-  it("style an archive's row and Restore like the sidebar's own, not bare text and buttons", () => {
+  it("style an archive's row and overflow menu actions cleanly", () => {
     const sheet = document.createElement("style");
     sheet.textContent = css;
     document.head.appendChild(sheet);
@@ -510,7 +514,7 @@ describe("archives in the sidebar", () => {
         cwd: "/repo/clice2",
         projectLink: { projectId: "p2", role: "lead" },
       });
-      const { container, getByTitle } = render(
+      const { container, getByLabelText, getByTitle } = render(
         <Sidebar
           {...props({
             workspaces: [...props().workspaces, lead2],
@@ -522,10 +526,9 @@ describe("archives in the sidebar", () => {
       expect(getComputedStyle(toggle).fontSize).toBe("var(--fs-meta)");
       expect(getComputedStyle(toggle).display).toBe("flex");
       fireEvent.click(container.querySelector(".ws-shelf .ws-archived-header")!);
+      fireEvent.click(getByLabelText("Actions for clice2"));
       const restore = getByTitle("Bring clice2 back among the projects");
-      expect(getComputedStyle(restore).borderRadius).toBe("8px");
-      // Shown on hover, like the header's other actions.
-      expect(getComputedStyle(restore).opacity).toBe("0");
+      expect(getComputedStyle(restore).borderRadius).toBe("4px");
     } finally {
       sheet.remove();
     }
@@ -551,14 +554,15 @@ describe("archives in the sidebar", () => {
     ).toEqual(["old-a"]);
   });
 
-  it("rename a project from its row on a double click", () => {
+  it("rename a project from its overflow menu", () => {
     const p = props({ onRenameProject: vi.fn() });
-    const { container, getByLabelText, queryByLabelText } = render(<Sidebar {...p} />);
-    const label = () => container.querySelector(".ws-group-project .ws-group-label")!;
-    fireEvent.doubleClick(label());
+    const { getByLabelText, getByRole, queryByLabelText } = render(<Sidebar {...p} />);
+    fireEvent.click(getByLabelText("Actions for clice"));
+    fireEvent.click(getByRole("menuitem", { name: "Rename project" }));
     fireEvent.keyDown(getByLabelText("Project name"), { key: "Escape" });
     expect(queryByLabelText("Project name")).toBeNull();
-    fireEvent.doubleClick(label());
+    fireEvent.click(getByLabelText("Actions for clice"));
+    fireEvent.click(getByRole("menuitem", { name: "Rename project" }));
     const input = getByLabelText("Project name");
     fireEvent.click(input);
     fireEvent.change(input, { target: { value: " clice next " } });
@@ -569,7 +573,7 @@ describe("archives in the sidebar", () => {
     expect(p.onSelect).toHaveBeenCalledTimes(0);
   });
 
-  it("archive a live project from its row; an archived one offers Restore instead", () => {
+  it("archive a live project from its overflow menu; an archived one offers Restore instead", () => {
     const shelved = { ...project, id: "p2", name: "clice2", root: "/repo/clice2", archivedAt: 1 };
     const lead2 = ws("lead2", {
       cwd: "/repo/clice2",
@@ -580,12 +584,14 @@ describe("archives in the sidebar", () => {
       projects: [project, shelved],
       onArchiveProject: vi.fn(),
     });
-    const { container, getByTitle, queryByTitle } = render(<Sidebar {...p} />);
+    const { container, getByLabelText, getByTitle, queryByTitle } = render(<Sidebar {...p} />);
+    fireEvent.click(getByLabelText("Actions for clice"));
     fireEvent.click(getByTitle("Archive clice with its sessions"));
     expect(p.onArchiveProject).toHaveBeenCalledWith("p1");
     // The row's own click (opening the lead) is not taken too.
     expect(p.onSelect).not.toHaveBeenCalled();
     fireEvent.click(container.querySelector(".ws-shelf .ws-archived-header")!);
+    fireEvent.click(getByLabelText("Actions for clice2"));
     expect(queryByTitle("Archive clice2 with its sessions")).toBeNull();
     expect(getByTitle("Bring clice2 back among the projects")).toBeTruthy();
   });

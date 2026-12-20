@@ -59,13 +59,13 @@ it("loads workbench and board views on demand and keeps the chat usable when any
   expect(loads.editor).not.toHaveBeenCalled();
   expect(loads.board).not.toHaveBeenCalled();
 
-  fireEvent.click(document.querySelector('.ws-inline-panel [aria-label="Files"]')!);
+  fireEvent.click(document.querySelector(".sidebar-files-pane .sidebar-pane-toggle")!);
   expect(screen.getByRole("status").textContent).toContain("Loading Explorer");
   await act(() => vi.dynamicImportSettled());
   expect(loads.explorer).toHaveBeenCalledOnce();
   expect(screen.getByRole("alert").textContent).toContain("Reload page");
-  // Collapse inline Files again.
-  fireEvent.click(document.querySelector('.ws-inline-panel [aria-label="Files"]')!);
+  // Collapse Files pane again.
+  fireEvent.click(document.querySelector(".sidebar-files-pane .sidebar-pane-toggle")!);
   expect(loads.board).not.toHaveBeenCalled();
 
   const boardBtn = () => document.querySelector('.ws-board-btn[aria-label="Objectives of repo"]')!;

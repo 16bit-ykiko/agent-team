@@ -5,14 +5,15 @@ import type { PickedLines } from "../panels/selection";
 export const SIDEBAR_DEFAULT = 260;
 export const SIDEBAR_MIN = 220;
 export const SIDEBAR_MAX = 380;
+export const FILES_RATIO_DEFAULT = 0.45;
+export const FILES_RATIO_MIN = 0.2;
+export const FILES_RATIO_MAX = 0.75;
 export const EDITOR_MIN = 520;
 export const CHAT_MIN = 420;
 export const EXTERNAL_ROOT_ID = "__external__";
 
-export interface InlineSectionsState {
-  changesOpen: boolean;
-  filesOpen: boolean;
-}
+export type FilesFilter = "all" | "changes";
+export type ChangesScope = "local" | "staged" | "unstaged" | "untracked" | "branch";
 
 export type WorkbenchLayoutMode = "chat" | "split" | "editor";
 export type DocumentKind = "file" | "diff" | "markdown" | "html" | "media";

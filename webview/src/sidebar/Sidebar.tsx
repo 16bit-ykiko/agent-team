@@ -1,4 +1,13 @@
-import { memo, useState, type ReactNode, type Ref } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+  type Ref,
+} from "react";
 import type { Workspace, Project, SystemStatus, SearchHit } from "../state/useServer";
 import { groupWorkspaces, isGroupExpanded, type WorkspaceGroup } from "./groups";
 import { isAgentActive } from "../workspace/agents";
@@ -16,6 +25,17 @@ function gitTitle(git: { dirty: number; ahead: number; behind: number }): string
   if (git.ahead) parts.push(`${git.ahead} ahead`);
   if (git.behind) parts.push(`${git.behind} behind`);
   return parts.length ? parts.join(", ") : "clean";
+}
+
+export interface SidebarFilesPaneConfig {
+  workspacesExpanded: boolean;
+  filesExpanded: boolean;
+  filesRatio: number;
+  isPhone?: boolean;
+  onToggleWorkspaces: () => void;
+  onFilesRatioChange: (ratio: number) => void;
+  onResetFilesRatio: () => void;
+  filesPane: ReactNode;
 }
 
 export interface SidebarProps {
@@ -45,7 +65,7 @@ export interface SidebarProps {
   now?: number;
   onSelect: (wsId: string) => void;
   onDelete: (wsId: string) => void;
-  // The × on a project's lead deletes the project (after confirming).
+  // Deleting a project's lead deletes the project (after confirming).
   onDeleteProject?: (projectId: string) => void;
   onToggleGroup: (key: string, expanded: boolean) => void;
   onSearchChange: (q: string) => void;
@@ -62,20 +82,91 @@ export interface SidebarProps {
   onRenameProject?: (projectId: string, name: string) => void;
   onRestoreProject?: (projectId: string) => void;
   onSetDefaultAccount: (account: string | null) => void;
-  // Inline files/changes workbench drawer rendered inside the active session card.
-  renderActiveWorkspace?: (ws: Workspace) => ReactNode;
+  // Optional bottom collapsible Files pane with draggable horizontal sash.
+  panes?: SidebarFilesPaneConfig;
 }
 
 export const Sidebar = memo(function Sidebar(p: SidebarProps) {
   const now = p.now ?? Date.now();
   const known = new Set((p.projects ?? []).map((pr) => pr.id));
-  // A lead takes its project with it; one whose project is unknown (its
-  // project.json unreadable) is just a workspace.
+  const panesRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
+  const [projectMenuKey, setProjectMenuKey] = useState<string | null>(null);
+  const [renaming, setRenaming] = useState<string | null>(null);
+
+  const showSearch = searchOpen || p.searchQuery.length > 0;
+
+  useEffect(() => {
+    if (searchOpen) {
+      requestAnimationFrame(() => searchInputRef.current?.focus());
+    }
+  }, [searchOpen]);
+
+  // Close open overflow menus on outside click or Escape.
+  useEffect(() => {
+    if (!headerMenuOpen && !projectMenuKey) return;
+    const onDown = (e: PointerEvent) => {
+      const target = e.target as Element | null;
+      if (target?.closest(".sidebar-menu-anchor")) return;
+      setHeaderMenuOpen(false);
+      setProjectMenuKey(null);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setHeaderMenuOpen(false);
+        setProjectMenuKey(null);
+      }
+    };
+    window.addEventListener("pointerdown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("pointerdown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [headerMenuOpen, projectMenuKey]);
+
+  const onSashPointerDown = useCallback(
+    (e: React.PointerEvent) => {
+      if (!p.panes) return;
+      e.preventDefault();
+      const container = panesRef.current;
+      if (!container) return;
+      const rect = container.getBoundingClientRect();
+      const usable = Math.max(120, rect.height - 52);
+      const startY = e.clientY;
+      const startRatio = p.panes.filesRatio;
+      const onRatio = p.panes.onFilesRatioChange;
+
+      const onMove = (ev: PointerEvent) => {
+        const deltaY = ev.clientY - startY;
+        const nextFilesPx = startRatio * usable - deltaY;
+        onRatio(nextFilesPx / usable);
+      };
+      const onUp = () => {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointercancel", onUp);
+        document.body.style.cursor = "";
+        document.body.style.userSelect = "";
+      };
+      document.body.style.cursor = "row-resize";
+      document.body.style.userSelect = "none";
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointercancel", onUp);
+    },
+    [p.panes],
+  );
+
   const deleteButton = (ws: Workspace) => {
     const link = ws.projectLink;
     const project = link?.role === "lead" && known.has(link.projectId) ? link.projectId : null;
     return (
       <button
+        type="button"
         className="task-delete"
         title={project ? "Delete project" : "Delete"}
         onClick={(e) => {
@@ -88,13 +179,11 @@ export const Sidebar = memo(function Sidebar(p: SidebarProps) {
       </button>
     );
   };
+
   const groups = groupWorkspaces(p.workspaces, p.projects);
   const live = groups.filter((g) => !g.project?.archivedAt);
   const { archiveList, renderArchives, hasArchived } = useArchives(p, groups, now, deleteButton);
-  // The project whose name is being edited.
-  const [renaming, setRenaming] = useState<string | null>(null);
-  // A folder's group or a project's (its row is its lead), with its archived
-  // sessions folded under it; `shelf` for an archived project's.
+
   const renderGroup = (g: WorkspaceGroup, shelf = false) => {
     const expanded = isGroupExpanded(
       g,
@@ -103,9 +192,6 @@ export const Sidebar = memo(function Sidebar(p: SidebarProps) {
       [...g.workspaces, ...g.archived].some((w) => w.id === p.activeWsId),
     );
     const toggle = () => p.onToggleGroup(g.key, !expanded);
-    // A project's own row is its lead, archived with it or not: it opens the
-    // lead, which is not listed again under it; the arrow folds the sessions
-    // it started.
     const lead = g.project
       ? [...g.workspaces, ...g.archived].find((w) => w.projectLink?.role === "lead")
       : undefined;
@@ -113,138 +199,214 @@ export const Sidebar = memo(function Sidebar(p: SidebarProps) {
     const past = g.archived.filter((w) => w !== lead);
     const leadUnread = lead?.unread ?? 0;
     const hasContent = items.length > 0 || past.length > 0;
-    // A project of archived sessions only (its lead archived too) has no live one.
-    const git = (g.workspaces[0] ?? g.archived[0])?.git;
-    // The group of the open session: on touch only its row offers a new one.
+    // Show the project lead's own branch (or folder group's branch); avoid
+    // displaying a random worker worktree's branch on the project row.
+    const git = lead ? lead.git : (g.workspaces[0] ?? g.archived[0])?.git;
     const current = [...g.workspaces, ...g.archived].some((w) => w.id === p.activeWsId);
     const leadActive = !!lead && lead.id === p.activeWsId;
-    const leadInline =
-      leadActive && lead && p.renderActiveWorkspace ? p.renderActiveWorkspace(lead) : null;
-    const headerRow = (
-      <div
-        className={`ws-group-header${g.project ? " ws-group-project" : ""}${leadActive ? " active" : ""}${current ? " current" : ""}`}
-        title={lead ? `Open the lead of ${g.label}` : (g.project?.root ?? g.key)}
-        onClick={() => (lead ? p.onSelect(lead.id) : toggle())}
-      >
-        {lead && !hasContent ? (
-          // Nothing to fold: an empty slot keeps the name in line.
-          <span className="events-toggle" />
-        ) : lead ? (
-          <button
-            className="events-toggle ws-group-toggle"
-            aria-label={expanded ? `Fold ${g.label}` : `Unfold ${g.label}`}
-            aria-expanded={expanded}
-            onClick={(e) => {
-              e.stopPropagation();
-              toggle();
-            }}
-          >
-            {expanded ? "▾" : "▸"}
-          </button>
-        ) : (
-          <span className="events-toggle">{expanded ? "▾" : "▸"}</span>
-        )}
-        {g.project && renaming === g.project.id ? (
-          <NameInput
-            name={g.label}
-            label="Project name"
-            className="ws-group-rename"
-            onDone={(name) => {
-              setRenaming(null);
-              if (name) p.onRenameProject?.(g.project!.id, name);
-            }}
-          />
-        ) : (
-          <span
-            className="ws-group-label"
-            {...(g.project &&
-              p.onRenameProject && {
-                title: "Double-click to rename",
-                onDoubleClick: (e: React.MouseEvent) => {
-                  e.stopPropagation();
-                  setRenaming(g.project!.id);
-                },
-              })}
-          >
-            {g.label}
-          </span>
-        )}
-        {leadUnread > 0 && lead!.id !== p.activeWsId && (
-          <span className="unread-badge">{leadUnread}</span>
-        )}
-        {git?.branch && !DEFAULT_BRANCH.test(git.branch) && (
-          <span className="ws-group-branch" title={gitTitle(git)}>
-            {git.branch}
-          </span>
-        )}
-        <button
-          className="ws-group-add"
-          title={g.project ? `New session in ${g.project.name}` : `New workspace in ${g.key}`}
-          onClick={(e) => {
-            e.stopPropagation();
-            p.onCreateIn(g.project?.root ?? g.key);
-          }}
-        >
-          <Icon name="plus" />
-        </button>
-        {!expanded && items.length > 0 && <span className="ws-group-count">{items.length}</span>}
-        {g.running && <span className="streaming-dot" />}
-        {!shelf && g.project && p.onArchiveProject && (
-          <button
-            className="ws-group-pill ws-group-archive"
-            title={`Archive ${g.label} with its sessions`}
-            onClick={(e) => {
-              e.stopPropagation();
-              p.onArchiveProject!(g.project!.id);
-            }}
-          >
-            Archive
-          </button>
-        )}
-        {shelf && g.project && p.onRestoreProject && (
-          <button
-            className="ws-group-pill"
-            title={`Bring ${g.label} back among the projects`}
-            onClick={(e) => {
-              e.stopPropagation();
-              p.onRestoreProject!(g.project!.id);
-            }}
-          >
-            Restore
-          </button>
-        )}
-        {lead &&
-          (() => {
-            const lp = p.workspacePreviews?.get(lead.id);
-            if (!lp || !p.onOpenWorkspacePreview) return null;
-            return (
-              <button
-                type="button"
-                className={`task-preview-btn ws-group-preview${lp.active ? " is-active" : ""}`}
-                title={`Open preview · ${lp.branch || lp.label}`}
-                aria-label={`Open preview for ${g.label}`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  p.onOpenWorkspacePreview!(lp.id, lead.id);
-                }}
-              >
-                <Icon name="preview" />
-              </button>
-            );
-          })()}
-        {lead && deleteButton(lead)}
-      </div>
+    const leadPreview = lead ? p.workspacePreviews?.get(lead.id) : undefined;
+    const leadProject =
+      lead?.projectLink?.role === "lead" && known.has(lead.projectLink.projectId)
+        ? lead.projectLink.projectId
+        : null;
+    const menuOpen = projectMenuKey === g.key;
+    const hasOverflowMenu = Boolean(
+      lead ||
+      (g.project && (p.onRenameProject || p.onArchiveProject || p.onRestoreProject)) ||
+      leadPreview,
     );
+
     return (
       <div key={g.key} className="ws-group">
-        {leadInline ? (
-          <div className="ws-active-card ws-active-card-lead">
-            {headerRow}
-            {leadInline}
-          </div>
-        ) : (
-          headerRow
-        )}
+        <div
+          className={`ws-group-header${g.project ? " ws-group-project" : ""}${leadActive ? " active" : ""}${current ? " current" : ""}${menuOpen ? " menu-open" : ""}`}
+          title={lead ? `Open the lead of ${g.label}` : (g.project?.root ?? g.key)}
+          onClick={() => (lead ? p.onSelect(lead.id) : toggle())}
+        >
+          {lead && !hasContent ? (
+            <span className="explorer-caret-spacer" aria-hidden="true" />
+          ) : lead ? (
+            <button
+              type="button"
+              className="ws-group-toggle"
+              aria-label={expanded ? `Fold ${g.label}` : `Unfold ${g.label}`}
+              aria-expanded={expanded}
+              onClick={(e) => {
+                e.stopPropagation();
+                toggle();
+              }}
+            >
+              <span className={`explorer-caret${expanded ? " open" : ""}`} aria-hidden="true">
+                ▸
+              </span>
+            </button>
+          ) : (
+            <span className={`explorer-caret${expanded ? " open" : ""}`} aria-hidden="true">
+              ▸
+            </span>
+          )}
+
+          {g.project && renaming === g.project.id ? (
+            <NameInput
+              name={g.label}
+              label="Project name"
+              className="ws-group-rename"
+              onDone={(name) => {
+                setRenaming(null);
+                if (name) p.onRenameProject?.(g.project!.id, name);
+              }}
+            />
+          ) : (
+            <span className="ws-group-label">{g.label}</span>
+          )}
+
+          {leadUnread > 0 && lead!.id !== p.activeWsId && (
+            <span className="unread-badge">{leadUnread}</span>
+          )}
+
+          <span className="ws-group-meta">
+            {git?.branch && !DEFAULT_BRANCH.test(git.branch) && (
+              <span className="ws-group-branch" title={gitTitle(git)}>
+                {git.branch}
+              </span>
+            )}
+            {!expanded && items.length > 0 && (
+              <span className="ws-group-count">{items.length}</span>
+            )}
+          </span>
+
+          <span className="ws-group-actions" onClick={(e) => e.stopPropagation()}>
+            <button
+              type="button"
+              className="ws-group-add"
+              title={g.project ? `New session in ${g.project.name}` : `New workspace in ${g.key}`}
+              aria-label={
+                g.project ? `New session in ${g.project.name}` : `New workspace in ${g.key}`
+              }
+              onClick={() => p.onCreateIn(g.project?.root ?? g.key)}
+            >
+              <Icon name="plus" />
+            </button>
+            {hasOverflowMenu && (
+              <div className="sidebar-menu-anchor">
+                <button
+                  type="button"
+                  className="ws-group-more"
+                  title={`Actions for ${g.label}`}
+                  aria-label={`Actions for ${g.label}`}
+                  aria-haspopup="menu"
+                  aria-expanded={menuOpen}
+                  onClick={() => {
+                    setHeaderMenuOpen(false);
+                    setProjectMenuKey((cur) => (cur === g.key ? null : g.key));
+                  }}
+                >
+                  <Icon name="more" />
+                </button>
+                {menuOpen && (
+                  <div
+                    className="sidebar-popover-menu"
+                    role="menu"
+                    aria-label={`${g.label} actions`}
+                  >
+                    {lead && leadPreview && p.onOpenWorkspacePreview && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setProjectMenuKey(null);
+                          p.onOpenWorkspacePreview!(leadPreview.id, lead.id);
+                        }}
+                      >
+                        <span className="sidebar-menu-label">
+                          {leadPreview.active ? "Open active preview" : "Open preview"}
+                        </span>
+                      </button>
+                    )}
+                    {g.project && p.onRenameProject && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setProjectMenuKey(null);
+                          setRenaming(g.project!.id);
+                        }}
+                      >
+                        <span className="sidebar-menu-label">Rename project</span>
+                      </button>
+                    )}
+                    {!shelf && g.project && p.onArchiveProject && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        title={`Archive ${g.label} with its sessions`}
+                        onClick={() => {
+                          setProjectMenuKey(null);
+                          p.onArchiveProject!(g.project!.id);
+                        }}
+                      >
+                        <span className="sidebar-menu-label">Archive project</span>
+                      </button>
+                    )}
+                    {shelf && g.project && p.onRestoreProject && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        title={`Bring ${g.label} back among the projects`}
+                        onClick={() => {
+                          setProjectMenuKey(null);
+                          p.onRestoreProject!(g.project!.id);
+                        }}
+                      >
+                        <span className="sidebar-menu-label">Restore project</span>
+                      </button>
+                    )}
+                    {lead && (
+                      <>
+                        <div className="sidebar-menu-sep" />
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="sidebar-menu-danger"
+                          title={leadProject ? "Delete project" : "Delete"}
+                          onClick={() => {
+                            setProjectMenuKey(null);
+                            if (leadProject && p.onDeleteProject) p.onDeleteProject(leadProject);
+                            else p.onDelete(lead.id);
+                          }}
+                        >
+                          <span className="sidebar-menu-label">
+                            {leadProject ? "Delete project…" : "Delete"}
+                          </span>
+                        </button>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </span>
+
+          {lead && leadPreview?.active && p.onOpenWorkspacePreview && (
+            <button
+              type="button"
+              className="task-preview-btn ws-group-preview is-active"
+              title={`Open preview · ${leadPreview.branch || leadPreview.label}`}
+              aria-label={`Open preview for ${g.label}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                p.onOpenWorkspacePreview!(leadPreview.id, lead.id);
+              }}
+            >
+              <Icon name="preview" />
+            </button>
+          )}
+
+          <span className="ws-group-dot-slot" aria-hidden="true">
+            {g.running && <span className="streaming-dot" />}
+          </span>
+        </div>
+
         {expanded && hasContent && (
           <div className="ws-group-items">
             {items.map((ws) => {
@@ -253,17 +415,20 @@ export const Sidebar = memo(function Sidebar(p: SidebarProps) {
               const unread = ws.unread ?? 0;
               const awaits = ws.awaitsUser && !running && !active;
               const wp = p.workspacePreviews?.get(ws.id);
-              const inlineWorkspace =
-                active && p.renderActiveWorkspace ? p.renderActiveWorkspace(ws) : null;
-              const row = (
+              const statusKind = running
+                ? "running"
+                : awaits
+                  ? "awaits"
+                  : (p.finishedStatus[ws.id] ?? "idle");
+              return (
                 <div
-                  key={inlineWorkspace ? undefined : ws.id}
-                  className={`task-item ${active ? "active" : ""}${running ? " task-item-active" : ""}${wp ? " has-preview" : ""}`}
+                  key={ws.id}
+                  className={`task-item${active ? " active" : ""}${running ? " task-item-active" : ""}${wp ? " has-preview" : ""}`}
                   onClick={() => p.onSelect(ws.id)}
                 >
-                  <div
-                    className={`task-status ${running ? "running" : (p.finishedStatus[ws.id] ?? "idle")}`}
-                  />
+                  <span className="task-status-slot">
+                    <span className={`task-status ${statusKind}`} />
+                  </span>
                   <div className="task-info">
                     <div className="task-name">
                       <span className="task-name-text">
@@ -302,13 +467,6 @@ export const Sidebar = memo(function Sidebar(p: SidebarProps) {
                   )}
                 </div>
               );
-              if (!inlineWorkspace) return row;
-              return (
-                <div key={ws.id} className="ws-active-card">
-                  {row}
-                  {inlineWorkspace}
-                </div>
-              );
             })}
             {past.length > 0 && archiveList(g, past)}
           </div>
@@ -317,81 +475,227 @@ export const Sidebar = memo(function Sidebar(p: SidebarProps) {
     );
   };
 
+  const hasFilesPane = !!p.panes;
+  const workspacesExpanded = p.panes ? p.panes.workspacesExpanded : true;
+  const filesExpanded = p.panes ? p.panes.filesExpanded : false;
+  const bothExpanded = hasFilesPane && workspacesExpanded && filesExpanded;
+
+  const workspacesStyle: CSSProperties | undefined = !hasFilesPane
+    ? { flex: "1 1 0px" }
+    : !workspacesExpanded
+      ? { flex: "0 0 auto" }
+      : bothExpanded
+        ? { flex: `${Math.round((1 - p.panes!.filesRatio) * 1000)} 1 0px` }
+        : { flex: "1 1 0px" };
+
   return (
     <>
-      <div className="sidebar-header">
-        <span className="sidebar-title">
-          Workspaces {!p.connected && <span className="disconnected">offline</span>}
-        </span>
-        <span className="sidebar-actions">
-          <button
-            title="Replay rendering demo (synthetic events for visual review)"
-            onClick={p.onReplayDemo}
-          >
-            <Icon name="play" />
-          </button>
-          <button title="New workspace" onClick={p.onCreate}>
-            <Icon name="plus" />
-          </button>
-          <button
-            className="sidebar-debug"
-            title="Save a layout debug snapshot (viewport, geometry, DOM) on the server"
-            onClick={p.onDebugSnapshot}
-          >
-            <Icon name="snapshot" />
-          </button>
-        </span>
-      </div>
-      <div className="search-bar">
-        <input
-          type="text"
-          value={p.searchQuery}
-          onChange={(e) => p.onSearchChange(e.target.value)}
-          placeholder="Search messages…"
-          autoComplete="off"
-        />
-        {p.searchQuery && (
-          <button className="search-clear" onClick={() => p.onSearchChange("")}>
-            ×
-          </button>
-        )}
-      </div>
-      {p.searchQuery.trim() ? (
-        <div className="search-results">
-          {p.searchHits === null ? (
-            <div className="search-empty">Searching…</div>
-          ) : p.searchHits.length === 0 ? (
-            <div className="search-empty">No results</div>
-          ) : (
-            p.searchHits.map((r, i) => (
-              <div
-                key={i}
-                className="search-result-item"
-                onClick={() => p.onJump(r.workspaceId, r.messageId)}
+      <div className="sidebar-panes" ref={panesRef}>
+        <section
+          className={`sidebar-pane sidebar-workspaces-pane${workspacesExpanded ? " is-expanded" : " is-collapsed"}`}
+          aria-label="Workspaces"
+          style={workspacesStyle}
+        >
+          <div className="sidebar-pane-header sidebar-header">
+            {hasFilesPane ? (
+              <button
+                type="button"
+                className="sidebar-pane-toggle"
+                aria-expanded={workspacesExpanded}
+                onClick={p.panes!.onToggleWorkspaces}
               >
-                <div className="search-result-ws">{r.workspaceName}</div>
-                <div className="search-result-snippet">{r.snippet}</div>
-                <div className="search-result-time">
-                  {new Date(r.timestamp).toLocaleString([], {
-                    month: "short",
-                    day: "numeric",
-                    hour: "2-digit",
-                    minute: "2-digit",
-                  })}
-                </div>
+                <span
+                  className={`explorer-caret${workspacesExpanded ? " open" : ""}`}
+                  aria-hidden="true"
+                >
+                  ▸
+                </span>
+                <span className="sidebar-pane-title sidebar-title">
+                  WORKSPACES {!p.connected && <span className="disconnected">offline</span>}
+                </span>
+              </button>
+            ) : (
+              <span className="sidebar-pane-title sidebar-title">
+                WORKSPACES {!p.connected && <span className="disconnected">offline</span>}
+              </span>
+            )}
+            <span className="sidebar-pane-actions sidebar-actions">
+              <button
+                type="button"
+                className={`sidebar-pane-icon-btn${showSearch ? " is-active" : ""}`}
+                aria-label="Search messages"
+                aria-pressed={showSearch}
+                title="Search messages"
+                onClick={() => {
+                  if (showSearch) {
+                    p.onSearchChange("");
+                    setSearchOpen(false);
+                  } else {
+                    if (hasFilesPane && !workspacesExpanded) p.panes!.onToggleWorkspaces();
+                    setSearchOpen(true);
+                  }
+                }}
+              >
+                <Icon name="search" />
+              </button>
+              <button
+                type="button"
+                className="sidebar-pane-icon-btn"
+                title="New workspace"
+                aria-label="New workspace"
+                onClick={p.onCreate}
+              >
+                <Icon name="plus" />
+              </button>
+              <div className="sidebar-menu-anchor">
+                <button
+                  type="button"
+                  className="sidebar-pane-icon-btn"
+                  aria-label="More workspace actions"
+                  aria-haspopup="menu"
+                  aria-expanded={headerMenuOpen}
+                  title="More actions"
+                  onClick={() => {
+                    setProjectMenuKey(null);
+                    setHeaderMenuOpen((o) => !o);
+                  }}
+                >
+                  <Icon name="more" />
+                </button>
+                {headerMenuOpen && (
+                  <div className="sidebar-popover-menu" role="menu" aria-label="Workspace actions">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      title="Replay rendering demo (synthetic events for visual review)"
+                      onClick={() => {
+                        setHeaderMenuOpen(false);
+                        p.onReplayDemo();
+                      }}
+                    >
+                      <span className="sidebar-menu-label">Replay rendering demo</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="sidebar-debug"
+                      title="Save a layout debug snapshot (viewport, geometry, DOM) on the server"
+                      onClick={() => {
+                        setHeaderMenuOpen(false);
+                        p.onDebugSnapshot();
+                      }}
+                    >
+                      <span className="sidebar-menu-label">Save debug snapshot</span>
+                    </button>
+                  </div>
+                )}
               </div>
-            ))
+            </span>
+          </div>
+
+          {workspacesExpanded && showSearch && (
+            <div className="search-bar">
+              <input
+                ref={searchInputRef}
+                type="text"
+                value={p.searchQuery}
+                onChange={(e) => p.onSearchChange(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") {
+                    e.preventDefault();
+                    p.onSearchChange("");
+                    setSearchOpen(false);
+                  }
+                }}
+                placeholder="Search messages…"
+                autoComplete="off"
+              />
+              <button
+                type="button"
+                className="search-clear"
+                aria-label="Close message search"
+                onClick={() => {
+                  p.onSearchChange("");
+                  setSearchOpen(false);
+                }}
+              >
+                ×
+              </button>
+            </div>
           )}
-        </div>
-      ) : (
-        <div className="task-list">
-          {groups.length === 0 && !hasArchived && (
-            <div className="sidebar-empty">No workspaces yet</div>
+
+          {workspacesExpanded && (
+            <div className="sidebar-pane-body">
+              {p.searchQuery.trim() ? (
+                <div className="search-results">
+                  {p.searchHits === null ? (
+                    <div className="search-empty">Searching…</div>
+                  ) : p.searchHits.length === 0 ? (
+                    <div className="search-empty">No results</div>
+                  ) : (
+                    p.searchHits.map((r, i) => (
+                      <div
+                        key={i}
+                        className="search-result-item"
+                        onClick={() => p.onJump(r.workspaceId, r.messageId)}
+                      >
+                        <div className="search-result-ws">{r.workspaceName}</div>
+                        <div className="search-result-snippet">{r.snippet}</div>
+                        <div className="search-result-time">
+                          {new Date(r.timestamp).toLocaleString([], {
+                            month: "short",
+                            day: "numeric",
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          })}
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              ) : (
+                <div className="task-list">
+                  {groups.length === 0 && !hasArchived && (
+                    <div className="sidebar-empty">No workspaces yet</div>
+                  )}
+                  {live.map((g) => renderGroup(g))}
+                  {renderArchives(renderGroup)}
+                </div>
+              )}
+            </div>
           )}
-          {live.map((g) => renderGroup(g))}
-          {renderArchives(renderGroup)}
-        </div>
-      )}
+        </section>
+
+        {bothExpanded && !p.panes!.isPhone && (
+          <div
+            className="sidebar-pane-sash"
+            role="separator"
+            aria-orientation="horizontal"
+            aria-label="Resize workspaces and files"
+            aria-valuemin={20}
+            aria-valuemax={75}
+            aria-valuenow={Math.round(p.panes!.filesRatio * 100)}
+            tabIndex={0}
+            onPointerDown={onSashPointerDown}
+            onDoubleClick={p.panes!.onResetFilesRatio}
+            onKeyDown={(e) => {
+              if (e.key === "ArrowUp") {
+                e.preventDefault();
+                p.panes!.onFilesRatioChange(p.panes!.filesRatio + 0.05);
+              } else if (e.key === "ArrowDown") {
+                e.preventDefault();
+                p.panes!.onFilesRatioChange(p.panes!.filesRatio - 0.05);
+              } else if (e.key === "Home") {
+                e.preventDefault();
+                p.panes!.onResetFilesRatio();
+              }
+            }}
+          />
+        )}
+
+        {hasFilesPane && p.panes!.filesPane}
+      </div>
+
       <SystemStatusPanel
         status={p.systemStatus}
         connected={p.connected}

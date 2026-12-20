@@ -8,19 +8,27 @@ import {
   type KeyboardEvent,
 } from "react";
 import { FileIcon } from "../panels/FileIcon";
-import { Icon } from "../panels/Icon";
 import type { DirEntry, FileView } from "../panels/CodeView";
-import type { ChangedFile, Changes, ChangeStatus } from "../panels/ChangesView";
-import type { EditorTab, FileRootDescriptor } from "./model";
+import {
+  changeTree,
+  type ChangedFile,
+  type ChangeDir,
+  type ChangeStatus,
+} from "../panels/ChangesView";
+import type {
+  ChangesScope,
+  DiffComparison,
+  EditorTab,
+  FileRootDescriptor,
+  FilesFilter,
+} from "./model";
+import {
+  resolveChangeForScope,
+  useExplorerChanges,
+  type ExplorerChangesState,
+  type ResolvedChangeRow,
+} from "./useExplorerChanges";
 import type { RevealRequest } from "./useWorkbench";
-
-interface LocalDiffShape {
-  mode?: string;
-  staged?: ChangedFile[];
-  unstaged?: ChangedFile[];
-  untracked?: ChangedFile[];
-  files?: ChangedFile[];
-}
 
 interface DirCacheEntry {
   loading?: boolean;
@@ -31,14 +39,6 @@ interface DirCacheEntry {
 
 type FlatRow =
   | {
-      kind: "root";
-      key: string;
-      root: FileRootDescriptor;
-      depth: number;
-      expanded: boolean;
-      parentKey: string | null;
-    }
-  | {
       kind: "dir";
       key: string;
       root: FileRootDescriptor;
@@ -46,8 +46,10 @@ type FlatRow =
       name: string;
       depth: number;
       expanded: boolean;
-      parentKey: string;
+      parentKey: string | null;
       hasDirty: boolean;
+      dimmed?: boolean;
+      changeMode?: boolean;
     }
   | {
       kind: "file";
@@ -56,8 +58,10 @@ type FlatRow =
       relPath: string;
       name: string;
       depth: number;
-      parentKey: string;
-      status?: ChangeStatus;
+      parentKey: string | null;
+      statusLetter?: string;
+      colorStatus?: ChangeStatus;
+      changeRow?: ResolvedChangeRow;
       active: boolean;
     }
   | {
@@ -83,14 +87,6 @@ const DIMMED_DIRS = new Set([
   ".venv",
 ]);
 
-const STATUS_BADGE: Record<ChangeStatus, string> = {
-  added: "A",
-  modified: "M",
-  deleted: "D",
-  renamed: "R",
-  untracked: "?",
-};
-
 function findTreeItem(container: HTMLElement | null, key: string): HTMLElement | null {
   if (!container) return null;
   for (const el of container.querySelectorAll<HTMLElement>("[data-tree-key]")) {
@@ -103,63 +99,138 @@ function dirKey(rootId: string, relDir: string): string {
   return relDir ? `${rootId}:${relDir}` : `${rootId}:`;
 }
 
+function basenameOf(filePath: string): string {
+  const trimmed = filePath.replace(/\/+$/, "");
+  return trimmed.slice(trimmed.lastIndexOf("/") + 1) + (trimmed === filePath ? "" : "/");
+}
+
+export interface ExplorerChangesSummary {
+  counts: ExplorerChangesState["counts"];
+  localLoaded: boolean;
+  localSupported: boolean;
+  truncated: boolean;
+  branchBase: string | null;
+}
+
 export interface ExplorerViewProps {
   wsId: string;
-  roots: FileRootDescriptor[];
-  activeRootId: string | null;
+  root: FileRootDescriptor | null;
   rootsApiSupported: boolean;
   activeTab: EditorTab | null;
+  filter: FilesFilter;
+  changesScope: ChangesScope;
+  dirtyHint: number;
+  refreshTick: number;
+  collapseTick: number;
   expandedDirectories: string[];
   onExpandedChange: (dirs: string[]) => void;
   revealRequest: RevealRequest | null;
   onOpenFile: (params: { root: FileRootDescriptor; relPath: string; pin: boolean }) => void;
-  onOpenQuickOpen: () => void;
+  onOpenDiff: (params: {
+    root: FileRootDescriptor;
+    file: ChangedFile;
+    comparison: DiffComparison;
+    against?: string;
+    pin: boolean;
+  }) => void;
   rememberKnownFiles: (rootId: string, paths: string[]) => void;
-  // Compact inline mode rendered directly beneath the active session in the sidebar.
-  inline?: boolean;
+  onChangesSummary?: (summary: ExplorerChangesSummary) => void;
 }
 
 export function ExplorerView({
   wsId,
-  roots,
-  activeRootId,
+  root,
   rootsApiSupported,
   activeTab,
+  filter,
+  changesScope,
+  dirtyHint,
+  refreshTick,
+  collapseTick,
   expandedDirectories,
   onExpandedChange,
   revealRequest,
   onOpenFile,
-  onOpenQuickOpen,
+  onOpenDiff,
   rememberKnownFiles,
-  inline = false,
+  onChangesSummary,
 }: ExplorerViewProps) {
-  const [filter, setFilter] = useState("");
+  const rootId = root?.id ?? null;
+  const rootPath = root?.path ?? null;
+
   const [dirs, setDirs] = useState<Record<string, DirCacheEntry>>({});
-  const [gitMap, setGitMap] = useState<Record<string, Map<string, ChangeStatus>>>({});
-  const [refreshTick, setRefreshTick] = useState(0);
+  const [foldedChangeDirs, setFoldedChangeDirs] = useState<Record<string, string[]>>({});
   const [focusedKey, setFocusedKey] = useState<string | null>(null);
-  const [hasExplicitExpanded, setHasExplicitExpanded] = useState(
-    () => expandedDirectories.length > 0,
-  );
   const treeRef = useRef<HTMLDivElement>(null);
   const fetchedRef = useRef<Set<string>>(new Set());
+  const scrollPositionsRef = useRef<Map<string, number>>(new Map());
+  const prevScrollKeyRef = useRef<string>("");
 
-  // Default to having the active root expanded only until the user explicitly
-  // toggles any folder, so the sole root can be collapsed cleanly. In inline
-  // mode the root itself is implicit, so its top level is always expanded.
+  const changes = useExplorerChanges({
+    wsId,
+    root,
+    rootsApiSupported,
+    enabled: !!root,
+    scope: changesScope,
+    refreshTick,
+    dirtyHint,
+  });
+
+  useEffect(() => {
+    onChangesSummary?.({
+      counts: changes.counts,
+      localLoaded: changes.localLoaded,
+      localSupported: changes.localSupported,
+      truncated: changes.truncated,
+      branchBase: changes.branchBase,
+    });
+  }, [
+    onChangesSummary,
+    changes.counts,
+    changes.localLoaded,
+    changes.localSupported,
+    changes.truncated,
+    changes.branchBase,
+  ]);
+
+  // Preserve scroll position separately per checkout & filter mode.
+  const scrollKey = `${rootId ?? ""}:${filter}:${filter === "changes" ? changesScope : ""}`;
+  useEffect(() => {
+    const el = treeRef.current;
+    if (!el) return;
+    if (prevScrollKeyRef.current && prevScrollKeyRef.current !== scrollKey) {
+      scrollPositionsRef.current.set(prevScrollKeyRef.current, el.scrollTop);
+    }
+    prevScrollKeyRef.current = scrollKey;
+    const saved = scrollPositionsRef.current.get(scrollKey) ?? 0;
+    el.scrollTop = saved;
+  }, [scrollKey]);
+
+  // Clear dir fetch cache on explicit refresh or root switch so refreshed
+  // directories reload cleanly.
+  const lastRefreshRef = useRef(refreshTick);
+  useEffect(() => {
+    if (refreshTick !== lastRefreshRef.current) {
+      lastRefreshRef.current = refreshTick;
+      fetchedRef.current.clear();
+    }
+  }, [refreshTick]);
+
+  // Handle Collapse All trigger from pane overflow menu.
+  const lastCollapseRef = useRef(collapseTick);
+  const effectiveChangesScope: ChangesScope = !changes.localSupported ? "branch" : changesScope;
+  const changeScopeKey = `${rootId ?? ""}:${effectiveChangesScope}`;
+
+  // Active root's top directory is always implicitly expanded in the single-checkout Explorer.
   const expandedSet = useMemo(() => {
     const s = new Set(expandedDirectories);
-    if (inline && activeRootId) {
-      s.add(dirKey(activeRootId, ""));
-    } else if (s.size === 0 && !hasExplicitExpanded && activeRootId) {
-      s.add(dirKey(activeRootId, ""));
-    }
+    if (rootId) s.add(dirKey(rootId, ""));
     return s;
-  }, [expandedDirectories, hasExplicitExpanded, activeRootId, inline]);
+  }, [expandedDirectories, rootId]);
 
   const fetchDir = useCallback(
-    async (root: FileRootDescriptor, relDir: string) => {
-      const k = dirKey(root.id, relDir);
+    async (targetRoot: FileRootDescriptor, relDir: string) => {
+      const k = dirKey(targetRoot.id, relDir);
       setDirs((prev) => ({
         ...prev,
         [k]: prev[k]
@@ -168,7 +239,7 @@ export function ExplorerView({
       }));
 
       const fetchUnscoped = () => {
-        const abs = relDir ? `${root.path}/${relDir}` : root.path;
+        const abs = relDir ? `${targetRoot.path}/${relDir}` : targetRoot.path;
         return fetch(`api/file?ws=${encodeURIComponent(wsId)}&path=${encodeURIComponent(abs)}`);
       };
 
@@ -176,7 +247,7 @@ export function ExplorerView({
         let res: Response;
         if (rootsApiSupported) {
           res = await fetch(
-            `api/file?ws=${encodeURIComponent(wsId)}&root=${encodeURIComponent(root.id)}&path=${encodeURIComponent(relDir || ".")}`,
+            `api/file?ws=${encodeURIComponent(wsId)}&root=${encodeURIComponent(targetRoot.id)}&path=${encodeURIComponent(relDir || ".")}`,
           );
           if (res.status === 404) {
             res = await fetchUnscoped();
@@ -207,7 +278,7 @@ export function ExplorerView({
         const filePaths = body.entries
           .filter((e) => !e.dir && !HIDDEN_ENTRIES.has(e.name))
           .map((e) => (relDir ? `${relDir}/${e.name}` : e.name));
-        if (filePaths.length > 0) rememberKnownFiles(root.id, filePaths);
+        if (filePaths.length > 0) rememberKnownFiles(targetRoot.id, filePaths);
 
         setDirs((prev) => ({
           ...prev,
@@ -228,72 +299,34 @@ export function ExplorerView({
     [wsId, rootsApiSupported, rememberKnownFiles],
   );
 
-  // Fetch any expanded directories not yet cached.
+  // Fetch any expanded directories not yet cached (normal mode only).
   useEffect(() => {
-    for (const root of roots) {
-      for (const k of expandedSet) {
-        const prefix = `${root.id}:`;
-        if (!k.startsWith(prefix)) continue;
-        if (fetchedRef.current.has(k)) continue;
-        fetchedRef.current.add(k);
-        void fetchDir(root, k.slice(prefix.length));
-      }
+    if (!root || filter !== "all") return;
+    const prefix = `${root.id}:`;
+    for (const k of expandedSet) {
+      if (!k.startsWith(prefix)) continue;
+      if (fetchedRef.current.has(k)) continue;
+      fetchedRef.current.add(k);
+      void fetchDir(root, k.slice(prefix.length));
     }
-  }, [roots, expandedSet, fetchDir, refreshTick]);
+  }, [root, rootPath, filter, expandedSet, fetchDir, refreshTick]);
 
-  // Fetch Git status badges for expanded roots (preferring local mode with graceful fallback).
-  useEffect(() => {
-    let cancelled = false;
-    for (const root of roots) {
-      if (!expandedSet.has(dirKey(root.id, ""))) continue;
-      const url = rootsApiSupported
-        ? `api/diff?ws=${encodeURIComponent(wsId)}&root=${encodeURIComponent(root.id)}&mode=local`
-        : `api/diff?ws=${encodeURIComponent(wsId)}&dir=${encodeURIComponent(root.path)}`;
-      fetch(url)
-        .then(async (res) => {
-          if (!res.ok || cancelled) return;
-          const body = (await res.json()) as LocalDiffShape & Changes;
-          if (cancelled) return;
-          const map = new Map<string, ChangeStatus>();
-          const apply = (list?: ChangedFile[]) => {
-            for (const f of list ?? []) {
-              if (!map.has(f.path)) map.set(f.path, f.status);
-            }
-          };
-          if (body.mode === "local") {
-            apply(body.unstaged);
-            apply(body.staged);
-            apply(body.untracked);
-          } else {
-            apply(body.files);
-          }
-          setGitMap((prev) => ({ ...prev, [root.id]: map }));
-        })
-        .catch(() => {
-          // Non-git folder or offline: no badges.
-        });
-    }
-    return () => {
-      cancelled = true;
-    };
-  }, [wsId, roots, expandedSet, rootsApiSupported, refreshTick]);
-
-  // Reveal active file: expand only its ancestor chain and scroll it into view.
+  // Reveal active file: expand its ancestor chain and scroll it into view.
   const lastRevealSeqRef = useRef(0);
   useEffect(() => {
     if (!revealRequest || revealRequest.seq === lastRevealSeqRef.current) return;
     lastRevealSeqRef.current = revealRequest.seq;
-    const { rootId, path: relPath } = revealRequest;
+    const { rootId: targetRootId, path: relPath } = revealRequest;
     const parts = relPath.split("/").filter(Boolean);
     const next = new Set(expandedSet);
-    next.add(dirKey(rootId, ""));
+    next.add(dirKey(targetRootId, ""));
     let acc = "";
     for (let i = 0; i < parts.length - 1; i++) {
       acc = acc ? `${acc}/${parts[i]}` : parts[i];
-      next.add(dirKey(rootId, acc));
+      next.add(dirKey(targetRootId, acc));
     }
     onExpandedChange([...next]);
-    const fileRowKey = `file:${rootId}:${relPath}`;
+    const fileRowKey = `file:${targetRootId}:${relPath}`;
     setFocusedKey(fileRowKey);
     const frame = requestAnimationFrame(() => {
       findTreeItem(treeRef.current, fileRowKey)?.scrollIntoView({ block: "nearest" });
@@ -301,9 +334,8 @@ export function ExplorerView({
     return () => cancelAnimationFrame(frame);
   }, [revealRequest, expandedSet, onExpandedChange]);
 
-  const toggleDir = useCallback(
+  const toggleNormalDir = useCallback(
     (k: string) => {
-      setHasExplicitExpanded(true);
       const next = new Set(expandedSet);
       if (next.has(k)) next.delete(k);
       else next.add(k);
@@ -312,51 +344,152 @@ export function ExplorerView({
     [expandedSet, onExpandedChange],
   );
 
-  const handleRefresh = useCallback(() => {
-    fetchedRef.current.clear();
-    setRefreshTick((t) => t + 1);
-  }, []);
+  const toggleChangeDir = useCallback(
+    (relDir: string) => {
+      setFoldedChangeDirs((prev) => {
+        const cur = new Set(prev[changeScopeKey] ?? []);
+        if (!cur.delete(relDir)) cur.add(relDir);
+        return { ...prev, [changeScopeKey]: [...cur] };
+      });
+    },
+    [changeScopeKey],
+  );
 
-  const handleCollapseAll = useCallback(() => {
-    onExpandedChange(activeRootId ? [dirKey(activeRootId, "")] : []);
-  }, [activeRootId, onExpandedChange]);
+  // Build resolved changes list for Changes mode, and local status lookup for Normal mode.
+  const resolvedChanges = useMemo(() => {
+    const map = new Map<string, ResolvedChangeRow>();
+    const files: ChangedFile[] = [];
+    for (const [path, entry] of changes.byPath) {
+      const resolved = resolveChangeForScope(entry, effectiveChangesScope, changes.branchAgainst);
+      if (!resolved) continue;
+      map.set(path, resolved);
+      files.push(resolved.file);
+    }
+    return { map, files };
+  }, [changes.byPath, changes.branchAgainst, effectiveChangesScope]);
 
-  const query = filter.trim().toLowerCase();
+  const normalStatusMap = useMemo(() => {
+    const map = new Map<string, ResolvedChangeRow>();
+    const scopeForBadges: ChangesScope = changes.localSupported ? "local" : "branch";
+    for (const [path, entry] of changes.byPath) {
+      const resolved = resolveChangeForScope(entry, scopeForBadges, changes.branchAgainst);
+      if (resolved) map.set(path, resolved);
+    }
+    return map;
+  }, [changes.byPath, changes.localSupported, changes.branchAgainst]);
+
+  // Collapse All effect (must sit after resolvedChanges is available).
+  useEffect(() => {
+    if (collapseTick === lastCollapseRef.current) return;
+    lastCollapseRef.current = collapseTick;
+    if (filter === "all") {
+      onExpandedChange(rootId ? [dirKey(rootId, "")] : []);
+    } else {
+      const tree = changeTree(resolvedChanges.files);
+      const topDirs = tree.dirs.map((d) => d.path);
+      setFoldedChangeDirs((prev) => ({ ...prev, [changeScopeKey]: topDirs }));
+    }
+  }, [collapseTick, filter, rootId, onExpandedChange, resolvedChanges.files, changeScopeKey]);
+
+  const foldedSet = useMemo(
+    () => new Set(foldedChangeDirs[changeScopeKey] ?? []),
+    [foldedChangeDirs, changeScopeKey],
+  );
 
   // Compute visible flat rows for rendering and keyboard navigation.
   const rows = useMemo<FlatRow[]>(() => {
     const out: FlatRow[] = [];
-    const activeDocKey =
-      activeTab && activeTab.kind !== "diff"
-        ? `${activeTab.document.rootId}:${activeTab.document.path}`
-        : null;
+    if (!root) {
+      out.push({ kind: "note", key: "no-root", depth: 0, text: "Select a workspace" });
+      return out;
+    }
 
-    const dirHasDirty = (rootId: string, relDir: string): boolean => {
-      const map = gitMap[rootId];
-      if (!map || map.size === 0) return false;
+    // Highlight active file whether opened as source or as diff tab.
+    const activeDocKey = activeTab
+      ? `${activeTab.document.rootId}:${activeTab.document.path}`
+      : null;
+
+    if (filter === "changes") {
+      if (changes.loading && resolvedChanges.files.length === 0) {
+        out.push({ kind: "note", key: "chg-load", depth: 0, text: "Loading changes…" });
+        return out;
+      }
+      if (changes.error) {
+        out.push({ kind: "note", key: "chg-err", depth: 0, text: changes.error, isError: true });
+        return out;
+      }
+      if (resolvedChanges.files.length === 0) {
+        const emptyLabel =
+          effectiveChangesScope === "branch"
+            ? "No branch changes"
+            : effectiveChangesScope === "local"
+              ? "Working tree clean"
+              : `No ${effectiveChangesScope} changes`;
+        out.push({ kind: "note", key: "chg-empty", depth: 0, text: emptyLabel });
+        return out;
+      }
+
+      const tree = changeTree(resolvedChanges.files);
+      const walkChanges = (dir: ChangeDir, depth: number, parentKey: string | null) => {
+        for (const d of dir.dirs) {
+          const shut = foldedSet.has(d.path);
+          const dk = `cdir:${root.id}:${d.path}`;
+          out.push({
+            kind: "dir",
+            key: dk,
+            root,
+            relPath: d.path,
+            name: d.name,
+            depth,
+            expanded: !shut,
+            parentKey,
+            hasDirty: true,
+            changeMode: true,
+          });
+          if (!shut) walkChanges(d, depth + 1, dk);
+        }
+        for (const f of dir.files) {
+          const resolved = resolvedChanges.map.get(f.path);
+          if (!resolved) continue;
+          const fk = `cfile:${root.id}:${f.path}`;
+          out.push({
+            kind: "file",
+            key: fk,
+            root,
+            relPath: f.path,
+            name: basenameOf(f.path),
+            depth,
+            parentKey,
+            statusLetter: resolved.statusLetter,
+            colorStatus: resolved.colorStatus,
+            changeRow: resolved,
+            active: activeDocKey === `${root.id}:${f.path}`,
+          });
+        }
+      };
+      walkChanges(tree, 0, null);
+      if (changes.truncated) {
+        out.push({
+          kind: "note",
+          key: "chg-trunc",
+          depth: 0,
+          text: "Only the first changed files are listed.",
+        });
+      }
+      return out;
+    }
+
+    // Normal Explorer mode
+    const dirHasDirty = (relDir: string): boolean => {
+      if (normalStatusMap.size === 0) return false;
       const prefix = relDir ? `${relDir}/` : "";
-      for (const p of map.keys()) {
+      for (const p of normalStatusMap.keys()) {
         if (p.startsWith(prefix)) return true;
       }
       return false;
     };
 
-    const matchesLoadedSubtree = (rootId: string, relDir: string): boolean => {
-      if (!query) return true;
-      if (relDir.toLowerCase().includes(query)) return true;
-      const cached = dirs[dirKey(rootId, relDir)];
-      if (!cached) return false;
-      for (const e of cached.entries) {
-        const childPath = relDir ? `${relDir}/${e.name}` : e.name;
-        if (e.name.toLowerCase().includes(query) || childPath.toLowerCase().includes(query)) {
-          return true;
-        }
-        if (e.dir && matchesLoadedSubtree(rootId, childPath)) return true;
-      }
-      return false;
-    };
-
-    const walk = (root: FileRootDescriptor, relDir: string, depth: number, parentKey: string) => {
+    const walkNormal = (relDir: string, depth: number, parentKey: string | null) => {
       const k = dirKey(root.id, relDir);
       const cached = dirs[k];
       if (!cached || (cached.loading && cached.entries.length === 0)) {
@@ -367,41 +500,33 @@ export function ExplorerView({
         out.push({ kind: "note", key: `err:${k}`, depth, text: cached.error, isError: true });
         return;
       }
-      const statusMap = gitMap[root.id];
       let added = 0;
       for (const e of cached.entries) {
         if (HIDDEN_ENTRIES.has(e.name)) continue;
         const relPath = relDir ? `${relDir}/${e.name}` : e.name;
         if (e.dir) {
-          if (query && !matchesLoadedSubtree(root.id, relPath)) continue;
           const dk = dirKey(root.id, relPath);
-          const expanded = expandedSet.has(dk) || !!query;
+          const expanded = expandedSet.has(dk);
+          const rowKey = `dir:${dk}`;
           out.push({
             kind: "dir",
-            key: `dir:${dk}`,
+            key: rowKey,
             root,
             relPath,
             name: e.name,
             depth,
             expanded,
             parentKey,
-            hasDirty: dirHasDirty(root.id, relPath),
+            hasDirty: dirHasDirty(relPath),
+            dimmed: DIMMED_DIRS.has(e.name),
           });
           added++;
-          if (expanded && dirs[dk]) {
-            walk(root, relPath, depth + 1, `dir:${dk}`);
-          } else if (expandedSet.has(dk)) {
-            walk(root, relPath, depth + 1, `dir:${dk}`);
+          if (expanded) {
+            walkNormal(relPath, depth + 1, rowKey);
           }
         } else {
-          if (
-            query &&
-            !e.name.toLowerCase().includes(query) &&
-            !relPath.toLowerCase().includes(query)
-          ) {
-            continue;
-          }
           const fk = `file:${root.id}:${relPath}`;
+          const gitInfo = normalStatusMap.get(relPath);
           out.push({
             kind: "file",
             key: fk,
@@ -410,13 +535,15 @@ export function ExplorerView({
             name: e.name,
             depth,
             parentKey,
-            status: statusMap?.get(relPath),
+            statusLetter: gitInfo?.statusLetter,
+            colorStatus: gitInfo?.colorStatus,
+            changeRow: gitInfo,
             active: activeDocKey === `${root.id}:${relPath}`,
           });
           added++;
         }
       }
-      if (added === 0 && !query) {
+      if (added === 0) {
         out.push({ kind: "note", key: `empty:${k}`, depth, text: "Empty folder" });
       }
       if (cached.truncated) {
@@ -429,31 +556,22 @@ export function ExplorerView({
       }
     };
 
-    for (const root of roots) {
-      const rk = dirKey(root.id, "");
-      const rowKey = `root:${root.id}`;
-      if (inline && roots.length === 1) {
-        // Inline under the active session: start files/folders right at depth 0
-        // to maximize horizontal room in the 260px sidebar.
-        walk(root, "", 0, rowKey);
-        continue;
-      }
-      const expanded = expandedSet.has(rk);
-      out.push({
-        kind: "root",
-        key: rowKey,
-        root,
-        depth: 0,
-        expanded,
-        parentKey: null,
-      });
-      if (expanded) {
-        walk(root, "", 1, rowKey);
-      }
-    }
-
+    walkNormal("", 0, null);
     return out;
-  }, [roots, dirs, gitMap, expandedSet, query, activeTab, inline]);
+  }, [
+    root,
+    activeTab,
+    filter,
+    changes.loading,
+    changes.error,
+    changes.truncated,
+    resolvedChanges,
+    effectiveChangesScope,
+    foldedSet,
+    normalStatusMap,
+    dirs,
+    expandedSet,
+  ]);
 
   const interactiveRows = useMemo(
     () => rows.filter((r): r is Exclude<FlatRow, { kind: "note" }> => r.kind !== "note"),
@@ -466,6 +584,23 @@ export function ExplorerView({
       findTreeItem(treeRef.current, key)?.focus();
     });
   }, []);
+
+  const activateFileRow = useCallback(
+    (row: Extract<FlatRow, { kind: "file" }>, pin: boolean) => {
+      if (filter === "changes" && row.changeRow) {
+        onOpenDiff({
+          root: row.root,
+          file: row.changeRow.file,
+          comparison: row.changeRow.comparison,
+          against: row.changeRow.against,
+          pin,
+        });
+      } else {
+        onOpenFile({ root: row.root, relPath: row.relPath, pin });
+      }
+    },
+    [filter, onOpenDiff, onOpenFile],
+  );
 
   const handleTreeKeyDown = useCallback(
     (e: KeyboardEvent<HTMLDivElement>) => {
@@ -491,223 +626,146 @@ export function ExplorerView({
         focusRow(interactiveRows[interactiveRows.length - 1].key);
       } else if (e.key === "ArrowRight") {
         e.preventDefault();
-        if (cur.kind === "root" || cur.kind === "dir") {
-          const dk =
-            cur.kind === "root" ? dirKey(cur.root.id, "") : dirKey(cur.root.id, cur.relPath);
-          if (!cur.expanded) toggleDir(dk);
-          else if (interactiveRows[curIdx + 1]) focusRow(interactiveRows[curIdx + 1].key);
+        if (cur.kind === "dir") {
+          if (!cur.expanded) {
+            if (cur.changeMode) toggleChangeDir(cur.relPath);
+            else toggleNormalDir(dirKey(cur.root.id, cur.relPath));
+          } else if (interactiveRows[curIdx + 1]) {
+            focusRow(interactiveRows[curIdx + 1].key);
+          }
         }
       } else if (e.key === "ArrowLeft") {
         e.preventDefault();
-        if ((cur.kind === "root" || cur.kind === "dir") && cur.expanded) {
-          const dk =
-            cur.kind === "root" ? dirKey(cur.root.id, "") : dirKey(cur.root.id, cur.relPath);
-          toggleDir(dk);
+        if (cur.kind === "dir" && cur.expanded) {
+          if (cur.changeMode) toggleChangeDir(cur.relPath);
+          else toggleNormalDir(dirKey(cur.root.id, cur.relPath));
         } else if (cur.parentKey) {
           focusRow(cur.parentKey);
         }
       } else if (e.key === "Enter" || e.key === " ") {
         e.preventDefault();
-        if (cur.kind === "root") toggleDir(dirKey(cur.root.id, ""));
-        else if (cur.kind === "dir") toggleDir(dirKey(cur.root.id, cur.relPath));
-        else onOpenFile({ root: cur.root, relPath: cur.relPath, pin: e.shiftKey });
+        if (cur.kind === "dir") {
+          if (cur.changeMode) toggleChangeDir(cur.relPath);
+          else toggleNormalDir(dirKey(cur.root.id, cur.relPath));
+        } else {
+          activateFileRow(cur, e.shiftKey);
+        }
       }
     },
-    [interactiveRows, focusedKey, focusRow, toggleDir, onOpenFile],
+    [interactiveRows, focusedKey, focusRow, toggleChangeDir, toggleNormalDir, activateFileRow],
   );
 
   return (
-    <div className={`explorer-pane${inline ? " explorer-pane-inline" : ""}`}>
-      {!inline && (
-        <div className="sidebar-header">
-          <span className="sidebar-title">Explorer</span>
-          <span className="sidebar-actions">
-            <button
-              type="button"
-              title="Quick Open (⌘P / Ctrl+P)"
-              aria-label="Quick Open"
-              onClick={onOpenQuickOpen}
+    <div
+      className="explorer-tree"
+      ref={treeRef}
+      role="tree"
+      aria-label={filter === "changes" ? "Changed files" : "Workspace files"}
+      onKeyDown={handleTreeKeyDown}
+    >
+      {rows.map((row) => {
+        if (row.kind === "note") {
+          return (
+            <div
+              key={row.key}
+              className={`explorer-note${row.isError ? " file-error" : ""}`}
+              style={{ "--depth": row.depth } as CSSProperties}
             >
-              <Icon name="search" />
-            </button>
-            <button
-              type="button"
-              title="Refresh explorer"
-              aria-label="Refresh explorer"
-              onClick={handleRefresh}
-            >
-              <Icon name="reload" />
-            </button>
-            <button
-              type="button"
-              title="Collapse folders"
-              aria-label="Collapse folders"
-              onClick={handleCollapseAll}
-            >
-              <Icon name="collapseAll" />
-            </button>
-          </span>
-        </div>
-      )}
+              {row.text}
+            </div>
+          );
+        }
 
-      <div className={`explorer-filter${inline ? " explorer-filter-inline" : ""}`}>
-        <input
-          type="text"
-          value={filter}
-          onChange={(e) => setFilter(e.target.value)}
-          placeholder="Filter files…"
-          aria-label="Filter files"
-          autoComplete="off"
-        />
-        {filter ? (
-          <button
-            type="button"
-            className="explorer-filter-clear"
-            aria-label="Clear filter"
-            onClick={() => setFilter("")}
-          >
-            ×
-          </button>
-        ) : !inline ? (
-          <button
-            type="button"
-            className="explorer-quick-open-btn"
-            title="Quick Open (⌘P / Ctrl+P)"
-            onClick={onOpenQuickOpen}
-          >
-            ⌘P
-          </button>
-        ) : null}
-        {inline && (
-          <span className="explorer-inline-actions">
-            <button
-              type="button"
-              title="Refresh explorer"
-              aria-label="Refresh explorer"
-              onClick={handleRefresh}
-            >
-              <Icon name="reload" />
-            </button>
-            <button
-              type="button"
-              title="Collapse folders"
-              aria-label="Collapse folders"
-              onClick={handleCollapseAll}
-            >
-              <Icon name="collapseAll" />
-            </button>
-          </span>
-        )}
-      </div>
+        const isFocused = focusedKey === row.key;
+        const tabIndex = isFocused || (!focusedKey && row.key === interactiveRows[0]?.key) ? 0 : -1;
 
-      <div
-        className="explorer-tree"
-        ref={treeRef}
-        role="tree"
-        aria-label="Workspace files"
-        onKeyDown={handleTreeKeyDown}
-      >
-        {roots.length === 0 && <div className="file-note">Select a workspace to browse files.</div>}
-        {rows.map((row) => {
-          if (row.kind === "note") {
-            return (
-              <div
-                key={row.key}
-                className={`explorer-note${row.isError ? " file-error" : ""}`}
-                style={{ "--depth": row.depth } as CSSProperties}
-              >
-                {row.text}
-              </div>
-            );
-          }
-
-          const isFocused = focusedKey === row.key;
-          const tabIndex =
-            isFocused || (!focusedKey && row.key === interactiveRows[0]?.key) ? 0 : -1;
-
-          if (row.kind === "root") {
-            const name = row.root.path.split("/").filter(Boolean).pop() ?? row.root.path;
-            return (
-              <button
-                key={row.key}
-                type="button"
-                role="treeitem"
-                aria-level={1}
-                aria-expanded={row.expanded}
-                aria-selected={isFocused}
-                tabIndex={tabIndex}
-                data-tree-key={row.key}
-                className="explorer-row explorer-root-row"
-                style={{ "--depth": 0 } as CSSProperties}
-                title={row.root.path}
-                onFocus={() => setFocusedKey(row.key)}
-                onClick={() => toggleDir(dirKey(row.root.id, ""))}
-              >
-                <span className={`explorer-caret${row.expanded ? " open" : ""}`} aria-hidden="true">
-                  ▸
-                </span>
-                <span className="explorer-root-name">{name}</span>
-                {row.root.branch && <span className="explorer-root-branch">{row.root.branch}</span>}
-              </button>
-            );
-          }
-
-          if (row.kind === "dir") {
-            const dimmed = DIMMED_DIRS.has(row.name);
-            return (
-              <button
-                key={row.key}
-                type="button"
-                role="treeitem"
-                aria-level={row.depth + 1}
-                aria-expanded={row.expanded}
-                aria-selected={isFocused}
-                tabIndex={tabIndex}
-                data-tree-key={row.key}
-                className={`explorer-row explorer-dir-row${dimmed ? " explorer-dim" : ""}`}
-                style={{ "--depth": row.depth } as CSSProperties}
-                title={row.relPath}
-                onFocus={() => setFocusedKey(row.key)}
-                onClick={() => toggleDir(dirKey(row.root.id, row.relPath))}
-              >
-                <span className={`explorer-caret${row.expanded ? " open" : ""}`} aria-hidden="true">
-                  ▸
-                </span>
-                <FileIcon name={row.name} dir />
-                <span className="explorer-name">{row.name}</span>
-                {row.hasDirty && <span className="explorer-dir-dirty" title="Contains changes" />}
-              </button>
-            );
-          }
-
+        if (row.kind === "dir") {
+          const iconLeaf = row.name.slice(row.name.lastIndexOf("/") + 1);
           return (
             <button
               key={row.key}
               type="button"
               role="treeitem"
               aria-level={row.depth + 1}
-              aria-selected={row.active || isFocused}
+              aria-expanded={row.expanded}
+              aria-selected={isFocused}
               tabIndex={tabIndex}
               data-tree-key={row.key}
-              className={`explorer-row explorer-file-row${row.active ? " active" : ""}`}
+              className={`explorer-row explorer-dir-row${row.dimmed ? " explorer-dim" : ""}`}
               style={{ "--depth": row.depth } as CSSProperties}
               title={row.relPath}
               onFocus={() => setFocusedKey(row.key)}
-              onClick={() => onOpenFile({ root: row.root, relPath: row.relPath, pin: false })}
-              onDoubleClick={() => onOpenFile({ root: row.root, relPath: row.relPath, pin: true })}
+              onClick={() =>
+                row.changeMode
+                  ? toggleChangeDir(row.relPath)
+                  : toggleNormalDir(dirKey(row.root.id, row.relPath))
+              }
             >
-              <span className="explorer-caret-spacer" aria-hidden="true" />
-              <FileIcon name={row.name} />
+              <span className={`explorer-caret${row.expanded ? " open" : ""}`} aria-hidden="true">
+                ▸
+              </span>
+              <FileIcon name={iconLeaf} dir />
               <span className="explorer-name">{row.name}</span>
-              {row.status && (
-                <span className={`explorer-git-badge cs-${row.status}`} title={row.status}>
-                  {STATUS_BADGE[row.status]}
-                </span>
-              )}
+              <span className="explorer-status-slot">
+                {row.hasDirty && !row.changeMode && (
+                  <span className="explorer-dir-dirty" title="Contains changes" />
+                )}
+              </span>
             </button>
           );
-        })}
-      </div>
+        }
+
+        const f = row.changeRow?.file;
+        const showStats = filter === "changes" && f;
+        const hasCounts = f && (f.added != null || f.removed != null);
+        const tooltip = row.changeRow?.tooltip ?? row.relPath;
+
+        return (
+          <button
+            key={row.key}
+            type="button"
+            role="treeitem"
+            aria-level={row.depth + 1}
+            aria-selected={row.active || isFocused}
+            tabIndex={tabIndex}
+            data-tree-key={row.key}
+            className={`explorer-row explorer-file-row${row.active ? " active" : ""}${row.colorStatus ? ` git-${row.colorStatus}` : ""}`}
+            style={{ "--depth": row.depth } as CSSProperties}
+            title={tooltip}
+            onFocus={() => setFocusedKey(row.key)}
+            onClick={() => activateFileRow(row, false)}
+            onDoubleClick={() => activateFileRow(row, true)}
+          >
+            <span className="explorer-caret-spacer" aria-hidden="true" />
+            <FileIcon name={row.name.replace(/\/$/, "")} dir={row.relPath.endsWith("/")} />
+            <span className="explorer-name">{row.name}</span>
+            {showStats && (
+              <span className="explorer-stats">
+                {hasCounts ? (
+                  <>
+                    {f.added ? <span className="explorer-stat-add">+{f.added}</span> : null}
+                    {f.removed ? <span className="explorer-stat-del">−{f.removed}</span> : null}
+                  </>
+                ) : (
+                  <span className="explorer-stat-unknown" title="Line count unavailable">
+                    —
+                  </span>
+                )}
+              </span>
+            )}
+            <span className="explorer-status-slot">
+              {row.statusLetter && (
+                <span
+                  className={`explorer-git-status${row.colorStatus ? ` cs-${row.colorStatus}` : ""}`}
+                  title={row.colorStatus}
+                >
+                  {row.statusLetter}
+                </span>
+              )}
+            </span>
+          </button>
+        );
+      })}
     </div>
   );
 }
