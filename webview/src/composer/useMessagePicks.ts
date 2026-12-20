@@ -33,9 +33,27 @@ import {
 
 const HOLD_ARM_MS = 180;
 const SCROLL_SLOP_PX = 8;
+const SLIDE_PAINT_DX_PX = 3;
 const PAINT_DRAG_PX = 4;
+const NATIVE_SCROLL_ABORT_PX = 12;
 const AUTOSCROLL_EDGE_PX = 28;
 const AUTOSCROLL_MAX_PX_S = 260;
+
+const DRAG_EXCLUDED_SELECTOR =
+  ".message-head, .compact-header, .step-header, .subagent-header, .banner-toggle, .history-hint";
+
+function isPickableDragTarget(target: Element | null): Element | null {
+  if (!target) return null;
+  if (
+    target.closest(INK_EXCLUDED_SELECTOR) ||
+    target.closest(DRAG_EXCLUDED_SELECTOR) ||
+    target.closest("summary")
+  ) {
+    return null;
+  }
+  const msgEl = target.closest(".message");
+  return msgEl && msgEl.querySelector(".message-content, .msg-images") ? msgEl : null;
+}
 
 interface LiveStroke {
   messageId: string;
@@ -422,6 +440,9 @@ export function useMessagePicks(
     let touchId: number | null = null;
     let touchStartX = 0;
     let touchStartY = 0;
+    let touchStartScrollTop = 0;
+    let lastPaintScrollTop = 0;
+    let isAutoScrolling = false;
     let touchTarget: Element | null = null;
     let touchMsgEl: Element | null = null;
     let holdTimer: ReturnType<typeof setTimeout> | null = null;
@@ -482,7 +503,10 @@ export function useMessagePicks(
         delta = AUTOSCROLL_MAX_PX_S * ratio * dt;
       }
       if (delta !== 0) {
+        isAutoScrolling = true;
         container.scrollTop += delta;
+        lastPaintScrollTop = container.scrollTop;
+        isAutoScrolling = false;
         updateStrokeAt(lastTouchX, lastTouchY);
       }
       autoScrollRaf = requestAnimationFrame(runAutoScroll);
@@ -537,15 +561,15 @@ export function useMessagePicks(
       const touch = e.changedTouches[0];
       if (!touch) return;
       const target = touch.target instanceof Element ? touch.target : null;
-      if (!target || target.closest(INK_EXCLUDED_SELECTOR) || target.closest("summary")) return;
-      const content = target.closest(".message-content, .msg-images");
-      const msgEl = target.closest(".message");
-      if (!content || !msgEl) return;
+      const msgEl = isPickableDragTarget(target);
+      if (!target || !msgEl) return;
 
       touchId = touch.identifier;
       touchPhase = "pending";
       touchStartX = touch.clientX;
       touchStartY = touch.clientY;
+      touchStartScrollTop = container.scrollTop;
+      lastPaintScrollTop = container.scrollTop;
       lastTouchX = touch.clientX;
       lastTouchY = touch.clientY;
       touchTarget = target;
@@ -557,6 +581,7 @@ export function useMessagePicks(
         if (touchPhase !== "pending" || !touchMsgEl) return;
         if (beginLiveStroke(touchMsgEl, touchStartX, touchStartY)) {
           touchPhase = "armed";
+          lastPaintScrollTop = container.scrollTop;
         }
       }, HOLD_ARM_MS);
     };
@@ -576,10 +601,27 @@ export function useMessagePicks(
       lastTouchY = touch.clientY;
       const dx = touch.clientX - touchStartX;
       const dy = touch.clientY - touchStartY;
+      const absDx = Math.abs(dx);
+      const absDy = Math.abs(dy);
       const dist = Math.hypot(dx, dy);
 
       if (touchPhase === "pending") {
-        if (dist >= SCROLL_SLOP_PX) {
+        // Horizontal or diagonal slide paints immediately (0ms) so marker dragging feels native,
+        // while straight vertical swipes hand off cleanly to 60fps native scrolling.
+        if (absDx >= SLIDE_PAINT_DX_PX && absDx >= absDy * 0.7) {
+          clearHoldTimer();
+          if (e.cancelable) e.preventDefault();
+          if (touchMsgEl && beginLiveStroke(touchMsgEl, touchStartX, touchStartY)) {
+            touchPhase = "paint";
+            lastPaintScrollTop = container.scrollTop;
+            startAutoScroll();
+            updateStrokeAt(touch.clientX, touch.clientY);
+          } else {
+            touchPhase = "scroll";
+          }
+          return;
+        }
+        if (absDy >= SCROLL_SLOP_PX && absDy > absDx * 1.35) {
           clearHoldTimer();
           touchPhase = "scroll";
         }
@@ -587,14 +629,18 @@ export function useMessagePicks(
       }
 
       if (touchPhase === "armed") {
-        if (!e.cancelable) {
+        if (
+          !e.cancelable &&
+          Math.abs(container.scrollTop - touchStartScrollTop) > NATIVE_SCROLL_ABORT_PX
+        ) {
           cancelTouch();
           touchPhase = "scroll";
           return;
         }
-        e.preventDefault();
+        if (e.cancelable) e.preventDefault();
         if (dist >= PAINT_DRAG_PX) {
           touchPhase = "paint";
+          lastPaintScrollTop = container.scrollTop;
           startAutoScroll();
           updateStrokeAt(touch.clientX, touch.clientY);
         }
@@ -602,11 +648,16 @@ export function useMessagePicks(
       }
 
       if (touchPhase === "paint") {
-        if (!e.cancelable) {
+        if (
+          !e.cancelable &&
+          !isAutoScrolling &&
+          Math.abs(container.scrollTop - lastPaintScrollTop) > NATIVE_SCROLL_ABORT_PX
+        ) {
           cancelTouch();
           return;
         }
-        e.preventDefault();
+        if (e.cancelable) e.preventDefault();
+        lastPaintScrollTop = container.scrollTop;
         updateStrokeAt(touch.clientX, touch.clientY);
       }
     };
@@ -629,7 +680,12 @@ export function useMessagePicks(
         commitLiveStroke();
         return;
       }
-      if (phase === "pending" && target) {
+      if (
+        phase === "pending" &&
+        target &&
+        (target.closest(".message-content, .msg-images") ||
+          hitTestPaintedInk(paintedHitsRef.current, touch.clientX, touch.clientY))
+      ) {
         lastGestureHandledAtRef.current = Date.now();
         handleTapOnContent(target, touch.clientX, touch.clientY);
       }
@@ -646,10 +702,8 @@ export function useMessagePicks(
     const onPointerDown = (e: PointerEvent) => {
       if (e.pointerType === "touch" || e.button !== 0) return;
       const target = e.target instanceof Element ? e.target : null;
-      if (!target || target.closest(INK_EXCLUDED_SELECTOR) || target.closest("summary")) return;
-      const content = target.closest(".message-content, .msg-images");
-      const msgEl = target.closest(".message");
-      if (!content || !msgEl) return;
+      const msgEl = isPickableDragTarget(target);
+      if (!target || !msgEl) return;
 
       pointerId = e.pointerId;
       pointerStartX = e.clientX;
@@ -702,7 +756,12 @@ export function useMessagePicks(
         lastGestureHandledAtRef.current = Date.now();
         if (commit) commitLiveStroke();
         else clearLiveStroke();
-      } else if (commit && target) {
+      } else if (
+        commit &&
+        target &&
+        (target.closest(".message-content, .msg-images") ||
+          hitTestPaintedInk(paintedHitsRef.current, e.clientX, e.clientY))
+      ) {
         lastGestureHandledAtRef.current = Date.now();
         handleTapOnContent(target, e.clientX, e.clientY);
       }

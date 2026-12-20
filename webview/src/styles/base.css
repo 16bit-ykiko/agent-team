@@ -46,9 +46,9 @@
   --danger-soft: rgba(224, 108, 117, 0.13);
   --meta-fg: #9da8ba;
   --radius-control: 10px;
-  --ink-ask: rgba(229, 192, 123, 0.16);
-  --ink-adopt: rgba(152, 195, 121, 0.18);
-  --ink-fix: rgba(224, 108, 117, 0.22);
+  --ink-ask: rgba(229, 192, 123, 0.24);
+  --ink-adopt: rgba(152, 195, 121, 0.24);
+  --ink-fix: rgba(224, 108, 117, 0.28);
   --radius: 8px;
   --radius-sm: 5px;
   /* Bundled (src/fonts): one font for Latin and Chinese, drawn to sit

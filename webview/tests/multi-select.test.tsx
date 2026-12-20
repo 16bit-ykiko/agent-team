@@ -388,6 +388,122 @@ describe("Highlight & Ask (Highlighter Pen & 52px Floating Dock)", () => {
     expect(String(lastSentChat(sock)!.content)).toBe("请解释这段内容。\n\n> 使用 Web Worker 处理");
   });
 
+  it("supports immediate 0ms horizontal/diagonal touch drag-to-paint (including from message padding) while preserving vertical touch scroll", async () => {
+    const { sock, container, utils } = boot({
+      w1: [
+        {
+          id: "m1",
+          kind: "agent",
+          agentId: "a1",
+          content: "我建议将图片压缩移到客户端，使用 Web Worker 处理。",
+          timestamp: 1000,
+          status: "done",
+          events: [],
+        },
+      ],
+    });
+
+    fireEvent.click(utils.getByLabelText("选择模式"));
+    const msgEl = container.querySelector("#msg-m1")!;
+    const p = container.querySelector("#msg-m1 p")!;
+    const textNode = p.firstChild as Text;
+    const layer = container.querySelector("#msg-m1 .ink-layer")!;
+    vi.spyOn(layer, "getBoundingClientRect").mockReturnValue(rect(0, 0, 400, 80));
+
+    const origCreateRange = document.createRange.bind(document);
+    vi.spyOn(document, "createRange").mockImplementation(() => {
+      const r = origCreateRange();
+      r.getClientRects = () =>
+        [
+          rect(r.startOffset * 10, 20, Math.max(10, (r.endOffset - r.startOffset) * 10), 18),
+        ] as unknown as DOMRectList;
+      r.getBoundingClientRect = () =>
+        rect(r.startOffset * 10, 20, Math.max(10, (r.endOffset - r.startOffset) * 10), 18);
+      return r;
+    });
+    Object.defineProperty(document, "caretRangeFromPoint", {
+      value: (x: number) => {
+        const r = origCreateRange();
+        const off = Math.max(0, Math.min(textNode.length, Math.floor(x / 10)));
+        r.setStart(textNode, off);
+        r.setEnd(textNode, off);
+        return r;
+      },
+      configurable: true,
+    });
+
+    const mkTouch = (target: EventTarget, x: number, y: number, id = 1) => ({
+      identifier: id,
+      target,
+      clientX: x,
+      clientY: y,
+    });
+
+    // 1. Straight vertical swipe must hand off to native scroll (NOT preventDefault, NOT paint).
+    fireEvent.touchStart(p, {
+      touches: [mkTouch(p, 50, 28, 1)],
+      changedTouches: [mkTouch(p, 50, 28, 1)],
+    });
+    const vertMove = new Event("touchmove", { bubbles: true, cancelable: true });
+    Object.defineProperty(vertMove, "touches", { value: [mkTouch(p, 51, 68, 1)] });
+    Object.defineProperty(vertMove, "changedTouches", { value: [mkTouch(p, 51, 68, 1)] });
+    act(() => {
+      p.dispatchEvent(vertMove);
+    });
+    expect(vertMove.defaultPrevented).toBe(false);
+    fireEvent.touchEnd(p, {
+      touches: [],
+      changedTouches: [mkTouch(p, 51, 68, 1)],
+    });
+    expect(layer.querySelectorAll(".ink-strip")).toHaveLength(0);
+
+    // 2. Immediate 0ms horizontal/diagonal swipe starting from .message padding paints right away!
+    const startChar = textNode.data.indexOf("使用");
+    const endChar = textNode.data.indexOf("处理") + 1;
+    fireEvent.touchStart(msgEl, {
+      touches: [mkTouch(msgEl, startChar * 10, 28, 2)],
+      changedTouches: [mkTouch(msgEl, startChar * 10, 28, 2)],
+    });
+    // Zero timer advancement: move diagonally right on the very first touchmove!
+    const horizMove = new Event("touchmove", { bubbles: true, cancelable: true });
+    Object.defineProperty(horizMove, "touches", {
+      value: [mkTouch(msgEl, (startChar + 2) * 10, 32, 2)],
+    });
+    Object.defineProperty(horizMove, "changedTouches", {
+      value: [mkTouch(msgEl, (startChar + 2) * 10, 32, 2)],
+    });
+    act(() => {
+      msgEl.dispatchEvent(horizMove);
+    });
+    expect(horizMove.defaultPrevented).toBe(true);
+    expect(container.querySelector(".pick-live-preview")).not.toBeNull();
+
+    // Continue curving downward/rightward across text: stays locked in paint mode!
+    const curveMove = new Event("touchmove", { bubbles: true, cancelable: true });
+    Object.defineProperty(curveMove, "touches", {
+      value: [mkTouch(msgEl, endChar * 10, 48, 2)],
+    });
+    Object.defineProperty(curveMove, "changedTouches", {
+      value: [mkTouch(msgEl, endChar * 10, 48, 2)],
+    });
+    act(() => {
+      msgEl.dispatchEvent(curveMove);
+    });
+    expect(curveMove.defaultPrevented).toBe(true);
+
+    fireEvent.touchEnd(msgEl, {
+      touches: [],
+      changedTouches: [mkTouch(msgEl, endChar * 10, 48, 2)],
+    });
+
+    expect(layer.querySelectorAll('.ink-strip[data-intent="ask"]')).toHaveLength(1);
+    fireEvent.click(utils.getByLabelText("直接发送"));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(String(lastSentChat(sock)!.content)).toBe("请解释这段内容。\n\n> 使用 Web Worker 处理");
+  });
+
   it("supports nested lists, code blocks, table cells, mermaid & images, review drawer expansion (整条), collapsed AttachedPicksBar, and draft preservation", async () => {
     const richMd = [
       "1. Category Alpha",

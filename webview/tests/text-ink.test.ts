@@ -176,6 +176,62 @@ describe("textInk engine", () => {
 
     const direct = resolveOffsetByGeometry(idx, 112, 60);
     expect(direct?.offset).toBe(1);
+
+    // WebKit under -webkit-user-select: none may return the parent <p> Element at offset 0
+    // instead of a Text node; resolveOffsetAtPoint must ignore it and use geometry!
+    Object.defineProperty(document, "caretRangeFromPoint", {
+      value: () => {
+        const r = origCreateRange();
+        r.setStart(p, 0);
+        r.setEnd(p, 0);
+        return r;
+      },
+      configurable: true,
+    });
+    expect(resolveOffsetAtPoint(idx, 152, 60)?.offset).toBe(5);
+  });
+
+  it("clamps y into nearest wrapped line box so line-height gaps never jump to line edges", () => {
+    document.body.innerHTML = `
+      <div id="msg-m1" class="message">
+        <div class="message-content"><p>0123456789abcdefghij</p></div>
+      </div>
+    `;
+    const msgEl = document.getElementById("msg-m1")!;
+    const p = msgEl.querySelector("p")!;
+    const idx = buildTextIndex(msgEl)!;
+
+    // Simulate 2 wrapped lines: indices 0..9 at y=50..68, indices 10..19 at y=72..90 (4px gap at y=69..71).
+    const origCreateRange = document.createRange.bind(document);
+    vi.spyOn(document, "createRange").mockImplementation(() => {
+      const r = origCreateRange();
+      r.getClientRects = () => {
+        const s = r.startOffset;
+        const e = r.endOffset;
+        const out: DOMRect[] = [];
+        if (s < 10) {
+          const end1 = Math.min(e, 10);
+          out.push(rect(100 + s * 10, 50, Math.max(10, (end1 - s) * 10), 18));
+        }
+        if (e > 10) {
+          const start2 = Math.max(s, 10) - 10;
+          const end2 = e - 10;
+          out.push(rect(100 + start2 * 10, 72, Math.max(10, (end2 - start2) * 10), 18));
+        }
+        return out as unknown as DOMRectList;
+      };
+      r.getBoundingClientRect = () => r.getClientRects()[0] ?? rect(0, 0, 0, 0);
+      return r;
+    });
+
+    Object.defineProperty(document, "elementFromPoint", {
+      value: () => p,
+      configurable: true,
+    });
+
+    // y=69 is inside the 4px gap between line 1 (bottom=68) and line 2 (top=72), at x=142 (index 4).
+    const gapHit = resolveOffsetByGeometry(idx, 142, 69);
+    expect(gapHit?.offset).toBe(4);
   });
 
   it("merges same-line strips, filters zero-width WebKit rects, clips horizontal scroll wrappers, and paints without mutating Markdown DOM", () => {

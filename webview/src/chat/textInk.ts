@@ -200,22 +200,26 @@ export function buildTextIndex(msgEl: Element): TextIndex | null {
 export function snapToGrapheme(text: string, offset: number): number {
   const clamped = Math.max(0, Math.min(text.length, Math.round(offset)));
   const seg = getGraphemeSegmenter();
-  if (!seg) return clamped;
+  if (!seg || text.length === 0) return clamped;
+  const winStart = Math.max(0, clamped - 16);
+  const winEnd = Math.min(text.length, clamped + 16);
+  const slice = text.slice(winStart, winEnd);
+  const local = clamped - winStart;
   let best = 0;
-  let bestDist = clamped;
-  for (const part of seg.segment(text)) {
+  let bestDist = local;
+  for (const part of seg.segment(slice)) {
     const start = part.index;
     const end = start + part.segment.length;
-    if (clamped >= start && clamped <= end) {
-      return clamped - start <= end - clamped ? start : end;
+    if (local >= start && local <= end) {
+      return winStart + (local - start <= end - local ? start : end);
     }
-    const d = Math.abs(clamped - end);
+    const d = Math.abs(local - end);
     if (d < bestDist) {
       bestDist = d;
       best = end;
     }
   }
-  return best;
+  return winStart + best;
 }
 
 export function wordRangeAt(text: string, offset: number): { start: number; end: number } | null {
@@ -410,34 +414,59 @@ export function resolveOffsetByGeometry(
   const hitEl =
     typeof document.elementFromPoint === "function" ? document.elementFromPoint(x, y) : null;
   const hitBlock = hitEl && index.root.contains(hitEl) ? closestBlockOf(hitEl, index.root) : null;
-  let candidates = hitBlock ? index.runs.filter((r) => r.block === hitBlock) : index.runs;
-  if (!candidates.length) candidates = index.runs;
-
+  const blockCandidates = hitBlock ? index.runs.filter((r) => r.block === hitBlock) : [];
   const range = document.createRange();
-  let bestRun: TextRun | null = null;
-  let bestRunDist = Number.POSITIVE_INFINITY;
 
-  for (const run of candidates) {
-    range.selectNodeContents(run.node);
-    const rects = typeof range.getClientRects === "function" ? range.getClientRects() : [];
-    let minD = Number.POSITIVE_INFINITY;
-    for (let i = 0; i < rects.length; i++) {
-      const r = rects[i];
-      if (r.width < 0.5 && r.height < 0.5) continue;
-      const d = pointRectDist(x, y, r);
-      if (d < minD) minD = d;
+  const scan = (runs: TextRun[]) => {
+    let bestRun: TextRun | null = null;
+    let bestRunDist = Number.POSITIVE_INFINITY;
+    let bestLineRect: DOMRect | null = null;
+
+    for (const run of runs) {
+      range.selectNodeContents(run.node);
+      const rects = typeof range.getClientRects === "function" ? range.getClientRects() : [];
+      let minD = Number.POSITIVE_INFINITY;
+      let minRect: DOMRect | null = null;
+      for (let i = 0; i < rects.length; i++) {
+        const r = rects[i];
+        if (r.width < 0.5 && r.height < 0.5) continue;
+        const d = pointRectDist(x, y, r);
+        if (d < minD) {
+          minD = d;
+          minRect = r;
+        }
+      }
+      if (minD === Number.POSITIVE_INFINITY && typeof range.getBoundingClientRect === "function") {
+        const r = range.getBoundingClientRect();
+        if (r.width > 0 || r.height > 0) {
+          minD = pointRectDist(x, y, r);
+          minRect = r;
+        }
+      }
+      if (minD < bestRunDist) {
+        bestRunDist = minD;
+        bestRun = run;
+        bestLineRect = minRect;
+      }
     }
-    if (minD === Number.POSITIVE_INFINITY && typeof range.getBoundingClientRect === "function") {
-      const r = range.getBoundingClientRect();
-      if (r.width > 0 || r.height > 0) minD = pointRectDist(x, y, r);
-    }
-    if (minD < bestRunDist) {
-      bestRunDist = minD;
-      bestRun = run;
+    return { bestRun, bestRunDist, bestLineRect };
+  };
+
+  let picked = blockCandidates.length ? scan(blockCandidates) : scan(index.runs);
+  if (blockCandidates.length && (!picked.bestRun || picked.bestRunDist > 24)) {
+    const allPicked = scan(index.runs);
+    if (allPicked.bestRun && allPicked.bestRunDist < picked.bestRunDist) {
+      picked = allPicked;
     }
   }
-  if (!bestRun) return null;
-  const resolved = resolveOffsetInRun(bestRun, x, y);
+  if (!picked.bestRun) return null;
+
+  // Clamp y into the nearest rendered line box so line-height gaps never jump to line edges.
+  const targetY =
+    picked.bestLineRect && picked.bestLineRect.height > 1
+      ? Math.max(picked.bestLineRect.top + 0.5, Math.min(picked.bestLineRect.bottom - 0.5, y))
+      : y;
+  const resolved = resolveOffsetInRun(picked.bestRun, x, targetY);
   return { offset: resolved.offset, exact: resolved.dist <= 24 };
 }
 
@@ -469,7 +498,9 @@ export function resolveOffsetAtPoint(
       nodeOffset = r.startOffset;
     }
   }
-  if (node && index.root.contains(node)) {
+  // Under iOS Safari `-webkit-user-select: none`, caret APIs may return an Element container
+  // at offset 0 instead of the Text node; only accept direct Text-node hits near (x, y).
+  if (node && node.nodeType === Node.TEXT_NODE && index.root.contains(node)) {
     const offset = domPointToOffset(index, node, nodeOffset);
     if (offset != null) {
       const pt = offsetToDomPoint(index, offset, true);
@@ -484,7 +515,7 @@ export function resolveOffsetAtPoint(
         range.setStart(pt.node, a);
         range.setEnd(pt.node, b);
         const rect = range.getBoundingClientRect();
-        if ((rect.width === 0 && rect.height === 0) || pointRectDist(x, y, rect) <= 48) {
+        if ((rect.width === 0 && rect.height === 0) || pointRectDist(x, y, rect) <= 28) {
           return { offset: snapToGrapheme(index.text, offset), exact: true };
         }
       } else {
