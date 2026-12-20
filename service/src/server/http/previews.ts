@@ -24,6 +24,21 @@ export function localRequest(req: http.IncomingMessage) {
   );
 }
 
+export interface WorkspaceMatchInfo {
+  id: string;
+  cwd: string;
+  hostId: string;
+  archived: boolean;
+}
+
+export interface PreviewInfo {
+  id: string;
+  label: string;
+  branch: string;
+  buildId: string;
+  publishedAt: number;
+}
+
 interface Target {
   root: string;
   label: string;
@@ -97,50 +112,137 @@ export class Previews {
       });
       await this.refreshing;
     }
-    return [...this.targets].flatMap(([id, { label, branch, assets }]) => {
+    return [...this.targets].flatMap(([id, { root, label, branch, assets }]) => {
       const release = assets.release();
       if (!release) return [];
       const { buildId, publishedAt } = release;
-      return [{ info: { id, label, branch, buildId, publishedAt }, assets, release }];
+      return [{ root, info: { id, label, branch, buildId, publishedAt }, assets, release }];
     });
   }
 }
 
-export function previewHtml(html: string, label: string, buildId: string) {
-  const escaped = label.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
-  const bar = `<style>
-#ui-preview{position:absolute;top:0;left:0;right:0;z-index:2147483647;display:flex;align-items:center;gap:8px;padding:env(safe-area-inset-top,0px) 12px 0;background:#373040;color:#f5eaff;font:14px system-ui}
-#ui-preview strong{flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-#ui-preview button,#ui-preview a{font:inherit;color:inherit;background:none;border:0;padding:0 8px;line-height:44px;cursor:pointer}
-#ui-preview~#root{position:relative;top:44px;height:calc(100% - 44px)}
-#ui-preview~.media-lightbox,#ui-preview~#root .board-overlay{top:calc(var(--app-offset,0px) + 44px);height:calc(var(--app-height,100dvh) - 44px)}
-#ui-preview~#root .board-page{max-height:100%}
-@media(max-width:768px),(max-height:500px){
- #ui-preview~#root :is(.sidebar,.side-panel,.agent-popover-layer){top:calc(var(--app-offset,0px) + 44px);height:calc(var(--app-height,100%) - 44px)}
+export function matchWorkspacesToPreviews(
+  targets: ReadonlyArray<{ root: string; info: PreviewInfo }>,
+  workspaces: ReadonlyArray<WorkspaceMatchInfo>,
+): Map<string, string[]> {
+  const matched = new Map<string, string[]>();
+  if (targets.length === 0 || workspaces.length === 0) return matched;
+
+  for (const ws of workspaces) {
+    if (ws.archived || ws.hostId !== "local" || !ws.cwd) continue;
+    let canonicalCwd: string;
+    try {
+      canonicalCwd = fs.realpathSync.native(ws.cwd);
+    } catch {
+      continue;
+    }
+    let bestId: string | null = null;
+    let bestLen = -1;
+    for (const target of targets) {
+      const root = target.root;
+      if (canonicalCwd === root || canonicalCwd.startsWith(root + path.sep)) {
+        if (root.length > bestLen) {
+          bestLen = root.length;
+          bestId = target.info.id;
+        }
+      }
+    }
+    if (bestId) {
+      const list = matched.get(bestId);
+      if (list) list.push(ws.id);
+      else matched.set(bestId, [ws.id]);
+    }
+  }
+  return matched;
 }
-</style><nav id="ui-preview"><strong>◉ ${escaped}</strong><span role="status"></span><button>Reload</button><a href="../../">Exit</a></nav>
-<script>(() => {
- const bar=document.getElementById("ui-preview"),status=bar.querySelector("span");
- bar.querySelector("button").onclick=()=>location.reload();
- let busy=false;
- async function poll(){
-   if(bar.dataset.managed || busy || document.visibilityState!=="visible")return;
-   busy=true;
-   try {
-     const r=await fetch("./api/ui",{cache:"no-store",signal:AbortSignal.timeout(10000)});
-     const text=r.status===404?"Preview removed":r.status===401?"Sign in":(await r.json()).current.buildId==="${buildId}"?"":"Updated";
-     if(!bar.dataset.managed)status.textContent=text;
-   } catch {} finally {busy=false}
+
+export function previewHtml(html: string, label: string, buildId: string) {
+  const escaped = label
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+  const safeBuild = buildId.replace(/[^a-zA-Z0-9._-]/g, "");
+
+  // Zero layout overrides: healthy previews inherit 100% production viewport geometry.
+  // The rescue overlay stays hidden once the watchdog runs and only reveals on startup
+  // failure, 2s boot timeout, fatal post-mount crash, or when JS is disabled.
+  const headInject = `<style>
+#ui-rescue{position:fixed;top:calc(8px + env(safe-area-inset-top,0px));left:12px;right:12px;z-index:2147483647;max-width:440px;margin:0 auto;display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:12px;background:#2c313a;border:1px solid #363c47;color:#d7dae0;box-shadow:0 12px 40px rgba(0,0,0,.45);font:13px/1.35 system-ui,-apple-system,sans-serif}
+html[data-ui-boot="booting"] #ui-rescue,html[data-ui-boot="ready"] #ui-rescue{display:none}
+#ui-rescue .ui-rescue-copy{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+#ui-rescue strong{font-weight:600;color:#d7dae0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#ui-rescue span{font-size:12px;color:#9da8ba;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#ui-rescue button,#ui-rescue a{flex-shrink:0;display:inline-flex;align-items:center;justify-content:center;min-height:32px;padding:0 10px;border-radius:8px;border:1px solid rgba(255,255,255,.1);background:#313946;color:#dde4f1;font:inherit;font-size:12px;font-weight:500;text-decoration:none;cursor:pointer}
+#ui-rescue a{color:#a9bcf0}
+</style><script>(() => {
+const root=document.documentElement;
+let state="booting",msg="Preview couldn't start.",probed=false;
+if(root.dataset.uiReady==="1"){state="ready";root.dataset.uiBoot="ready";return}
+root.dataset.uiBoot="booting";
+function sync(){
+ const el=document.getElementById("ui-rescue");
+ if(!el)return;
+ const m=el.querySelector("[data-rescue-msg]");
+ if(m)m.textContent=msg;
+ const link=el.querySelector("a");
+ if(link){
+  const ws=new URLSearchParams(location.search).get("ws");
+  const dest=new URL("../../",location.href);
+  if(ws)dest.searchParams.set("ws",ws);
+  link.href=dest.href;
  }
- setInterval(poll,4000);
- document.addEventListener("visibilitychange",poll);
- window.addEventListener("pageshow",poll);
- window.addEventListener("online",poll);
+ const btn=el.querySelector("button");
+ if(btn)btn.onclick=()=>location.reload();
+}
+function probe(){
+ if(probed||state==="ready")return;
+ probed=true;
+ if(navigator.onLine===false){msg="Offline.";sync();return}
+ fetch("./api/ui",{cache:"no-store",signal:AbortSignal.timeout(8000)}).then(r=>{
+  if(state==="ready")return;
+  if(r.status===404){msg="Preview removed.";sync()}
+  else if(r.status===401){msg="Sign in required.";sync()}
+ }).catch(()=>{
+  if(state!=="ready"&&navigator.onLine===false){msg="Offline.";sync()}
+ });
+}
+function reveal(nextState,nextMsg){
+ if(state==="ready"&&nextState!=="fatal")return;
+ state=nextState;msg=nextMsg;
+ root.dataset.uiBoot=nextState==="slow"?"slow":"error";
+ sync();probe();
+}
+const timer=setTimeout(()=>{if(state==="booting")reveal("slow","Still starting\\u2026")},2000);
+window.addEventListener("ui:ready",()=>{state="ready";clearTimeout(timer);root.dataset.uiBoot="ready"});
+window.addEventListener("ui:fatal",()=>{clearTimeout(timer);reveal("fatal","Preview crashed.")});
+window.addEventListener("error",e=>{
+ if(state==="ready")return;
+ if(e instanceof ErrorEvent){clearTimeout(timer);reveal("error","Preview couldn't start.");return}
+ const t=e.target;
+ if(t&&t.tagName==="SCRIPT"){clearTimeout(timer);reveal("error","Preview couldn't start.")}
+},true);
+window.addEventListener("unhandledrejection",()=>{
+ if(state!=="ready"){clearTimeout(timer);reveal("error","Preview couldn't start.")}
+});
+if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",sync,{once:true});
+else sync();
 })();</script>`;
-  return html
-    .replace(
-      /href="(?:\.\/)?(manifest\.webmanifest|icons\/apple-touch-icon\.png)"/g,
-      'href="../../$1"',
-    )
-    .replace(/<body[^>]*>/i, (body) => body + bar);
+
+  const rescueOverlay = `<aside id="ui-rescue" role="alert" data-build="${safeBuild}"><div class="ui-rescue-copy"><strong data-rescue-msg>Preview couldn't start.</strong><span>${escaped}</span></div><button type="button">Retry</button><a href="../../">Production</a></aside>`;
+
+  let out = html.replace(
+    /href="(?:\.\/)?(manifest\.webmanifest|icons\/apple-touch-icon\.png)"/g,
+    'href="../../$1"',
+  );
+  if (/<head[^>]*>/i.test(out)) {
+    out = out.replace(/<head[^>]*>/i, (head) => head + headInject);
+    out = out.replace(/<body[^>]*>/i, (body) => body + rescueOverlay);
+  } else if (/<body[^>]*>/i.test(out)) {
+    out = out.replace(/<body[^>]*>/i, (body) => body + headInject + rescueOverlay);
+  } else {
+    out = headInject + rescueOverlay + out;
+  }
+  return out;
 }

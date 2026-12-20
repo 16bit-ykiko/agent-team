@@ -161,6 +161,14 @@ export class Server {
         const ws = this.workspaces.get(id);
         return ws ? buildWorkspaceVoiceContext(ws) : undefined;
       },
+      undefined,
+      () =>
+        [...this.workspaces.values()].map((w) => ({
+          id: w.id,
+          cwd: w.cwd,
+          hostId: w.hostId,
+          archived: w.isArchived,
+        })),
     );
     this.httpServer = http.createServer((req, res) => this.http.handle(req, res));
     this.wss = new WebSocketServer({

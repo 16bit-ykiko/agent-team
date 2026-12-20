@@ -12,7 +12,13 @@ import { hasUiRequestHeader, isTrustedRequestOrigin } from "./http/request-polic
 import { handleSnapshot } from "./http/snapshots";
 import { handleTranscribe } from "./http/transcription";
 import { handleUpload, serveUpload } from "./http/uploads";
-import { Previews, localRequest, parseUiRoute } from "./http/previews";
+import {
+  Previews,
+  localRequest,
+  matchWorkspacesToPreviews,
+  parseUiRoute,
+  type WorkspaceMatchInfo,
+} from "./http/previews";
 import { json, writeError } from "./http/response";
 
 export type { ProjectPaths } from "./http/files";
@@ -42,6 +48,7 @@ export class HttpHandler {
     private voiceConfigOf: () => VoiceConfig | null = () => null,
     private voiceContextOf: (workspaceId: string) => VoiceContext | undefined = () => undefined,
     private previews = new Previews(),
+    private workspacesOf: () => WorkspaceMatchInfo[] = () => [],
   ) {
     this.mediaCache = mediaCache ?? new MediaPreviewCache();
     this.assets = new Assets(webDir);
@@ -141,8 +148,24 @@ export class HttpHandler {
         return json(res, 401, { error: "Unauthorized" });
       return redirect(id === null ? "login" : "../".repeat(full.split("/").length - 2) + "login");
     }
-    if ((id !== null || ui) && !this.auth.enabled && !localRequest(req))
+    if ((id !== null || ui) && !this.auth.enabled && !localRequest(req)) {
+      if (
+        id !== null &&
+        (pathname === "/" || pathname === "" || pathname === "/index.html") &&
+        (req.headers["sec-fetch-dest"] === "document" || req.headers.accept?.includes("text/html"))
+      ) {
+        const prodHref = pathname === "" ? "../" : "../../";
+        res.writeHead(403, {
+          "Cache-Control": "private, no-store",
+          "Content-Type": "text/html; charset=utf-8",
+        });
+        res.end(
+          `<!doctype html><meta charset="utf-8"><title>Preview unavailable</title><body style="margin:0;padding:24px;background:#282c34;color:#d7dae0;font:14px/1.5 system-ui,sans-serif"><p>UI previews are only available on loopback when authentication is disabled.</p><p><a href="${prodHref}" style="color:#a9bcf0">Return to Production</a></p></body>`,
+        );
+        return;
+      }
       return json(res, 401, { error: "Unauthorized" });
+    }
     const targets = id !== null || ui ? await this.previews.list() : [];
     const preview = targets.find((t) => t.info.id === id);
     if (id !== null) {
@@ -154,12 +177,25 @@ export class HttpHandler {
       if (pathname === "") return redirect(id + "/" + url.search);
     }
     if (req.method === "GET" && ui) {
+      const productionBuildId = this.buildId();
+      const workspaceMatches = matchWorkspacesToPreviews(targets, this.workspacesOf());
+      const enriched = targets.map((t) => ({
+        ...t.info,
+        workspaceIds: workspaceMatches.get(t.info.id) ?? [],
+      }));
+      const distinctPreviews = enriched.filter(
+        (p) => !productionBuildId || !p.buildId || p.buildId !== productionBuildId,
+      );
+      const currentInfo = preview
+        ? (enriched.find((p) => p.id === preview.info.id) ?? preview.info)
+        : { id: "production", buildId: productionBuildId };
       res.setHeader("Cache-Control", "private, no-store");
       res.setHeader("Content-Type", "application/json; charset=utf-8");
       res.end(
         JSON.stringify({
-          current: preview?.info ?? { id: "production", buildId: this.buildId() },
-          previews: targets.map((t) => t.info),
+          productionBuildId,
+          current: currentInfo,
+          previews: distinctPreviews,
         }),
       );
       return;

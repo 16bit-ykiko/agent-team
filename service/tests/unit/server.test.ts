@@ -197,11 +197,15 @@ describe("server auth", () => {
   it("initializes production and preview sockets with the same workspaces and independent builds", async () => {
     const ui = await request("/api/ui", { headers: { Cookie: cookie } });
     expect(ui.status).toBe(200);
-    const { current, previews } = JSON.parse(ui.body) as {
+    expect(ui.body).not.toContain(base);
+    const { productionBuildId, current, previews } = JSON.parse(ui.body) as {
+      productionBuildId: string;
       current: { buildId: string };
-      previews: { id: string }[];
+      previews: { id: string; workspaceIds: string[] }[];
     };
+    expect(productionBuildId).toBe(current.buildId);
     expect(previews).toHaveLength(1);
+    expect(Array.isArray(previews[0].workspaceIds)).toBe(true);
     const route = "/preview/" + previews[0].id + "/";
     const prod = await connect("/ws");
     const preview = await connect(route + "ws");

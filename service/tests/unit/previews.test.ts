@@ -3,7 +3,12 @@ import * as os from "os";
 import * as path from "path";
 import { execFileSync } from "child_process";
 import { afterEach, beforeEach, it, expect } from "vitest";
-import { parseUiRoute, Previews } from "../../src/server/http/previews";
+import {
+  matchWorkspacesToPreviews,
+  parseUiRoute,
+  previewHtml,
+  Previews,
+} from "../../src/server/http/previews";
 
 let base: string;
 let root: string;
@@ -78,4 +83,60 @@ it("keeps the reserved prefix distinct from ordinary files", () => {
   expect(parseUiRoute("/preview/abcd1234")).toEqual({ id: "abcd1234", pathname: "" });
   expect(parseUiRoute("/preview/abcd1234/api/ui")).toEqual({ id: "abcd1234", pathname: "/api/ui" });
   expect(parseUiRoute("/preview.png").id).toBeNull();
+});
+
+it("injects crash-only native rescue watchdog without permanent 44px layout overrides", () => {
+  const html = previewHtml(
+    '<html><head><link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icons/apple-touch-icon.png"><script type="module" src="./assets/index.js"></script></head><body><div id="root"></div></body></html>',
+    '<preview "x">',
+    "build123",
+  );
+  expect(html).toContain("../../manifest.webmanifest");
+  expect(html).toContain("../../icons/apple-touch-icon.png");
+  expect(html).toContain("&lt;preview &quot;x&quot;&gt;");
+  expect(html).toContain('id="ui-rescue"');
+  expect(html).toContain("ui:ready");
+  expect(html).toContain("ui:fatal");
+  expect(html).toContain('tagName==="SCRIPT"');
+  expect(html).toContain('href="../../">Production</a>');
+  expect(html.indexOf("ui:ready")).toBeLessThan(html.indexOf("./assets/index.js"));
+  expect(html.indexOf('id="ui-rescue"')).toBeLessThan(html.indexOf('id="root"'));
+  for (const forbidden of [
+    "#ui-preview",
+    "44px",
+    ".media-lightbox",
+    ".board-overlay",
+    ".side-panel",
+    ".agent-popover-layer",
+  ]) {
+    expect(html).not.toContain(forbidden);
+  }
+});
+
+it("matches local live workspaces to canonical worktree roots without prefix or remote leakage", async () => {
+  const realRoot = fs.realpathSync.native(root);
+  const realSibling = fs.realpathSync.native(sibling);
+  const nested = path.join(realSibling, "packages", "ui");
+  const lookalike = realRoot + "-copy";
+  fs.mkdirSync(nested, { recursive: true });
+  fs.mkdirSync(lookalike, { recursive: true });
+  publish(root, "b1");
+  publish(sibling, "b2");
+  const list = await previews.list();
+  const rootTarget = list.find((t) => t.root === realRoot)!;
+  const siblingTarget = list.find((t) => t.root === realSibling)!;
+
+  // Internal root stays off the public info object.
+  expect("root" in rootTarget.info).toBe(false);
+
+  const matches = matchWorkspacesToPreviews(list, [
+    { id: "ws-exact", cwd: realRoot, hostId: "local", archived: false },
+    { id: "ws-nested", cwd: nested, hostId: "local", archived: false },
+    { id: "ws-remote", cwd: realSibling, hostId: "remote-1", archived: false },
+    { id: "ws-archived", cwd: realSibling, hostId: "local", archived: true },
+    { id: "ws-lookalike", cwd: lookalike, hostId: "local", archived: false },
+    { id: "ws-missing", cwd: path.join(base, "does-not-exist"), hostId: "local", archived: false },
+  ]);
+  expect(matches.get(rootTarget.info.id)).toEqual(["ws-exact"]);
+  expect(matches.get(siblingTarget.info.id)).toEqual(["ws-nested"]);
 });

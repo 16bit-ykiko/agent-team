@@ -549,18 +549,23 @@ describe("UI publishing", () => {
       expect(
         (await request("/api/ui", { headers: { "X-Forwarded-For": "192.0.2.1" } })).status,
       ).toBe(401);
+      const remoteDoc = await request(preview + "/", {
+        headers: { "X-Forwarded-For": "192.0.2.1", Accept: "text/html" },
+      });
+      expect(remoteDoc.status).toBe(403);
+      expect(remoteDoc.body.toString()).toContain('href="../../"');
     } finally {
       authConfig = { ...AUTH };
     }
   });
 
-  it("isolates static previews, injects controls before gzip and shares backend routes", async () => {
+  it("isolates static previews, injects crash-only rescue before gzip, filters identical builds, and shares backend routes", async () => {
     const target = path.join(base, "<preview>/dist/webview-preview");
     const release = path.join(target, ".releases/demo");
     fs.mkdirSync(path.join(release, "assets"), { recursive: true });
     fs.writeFileSync(
       path.join(release, "index.html"),
-      '<link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icons/apple-touch-icon.png"><body><div id="root"></div></body>',
+      '<head><link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icons/apple-touch-icon.png"><script type="module" src="./assets/test.js"></script></head><body><div id="root"></div></body>',
     );
     fs.writeFileSync(path.join(release, "assets/test.js"), "preview");
     fs.symlinkSync(path.join(web, "assets/app.js"), path.join(release, "assets/link.js"));
@@ -572,15 +577,20 @@ describe("UI publishing", () => {
     const list = await request("/api/ui", { headers });
     expect(list.headers["cache-control"]).toBe("private, no-store");
     expect(list.body.toString()).not.toContain(base);
-    const {
-      previews: [{ id }],
-    } = JSON.parse(list.body.toString()) as { previews: { id: string }[] };
+    const parsedList = JSON.parse(list.body.toString()) as {
+      productionBuildId: string;
+      previews: { id: string; workspaceIds: string[] }[];
+    };
+    expect(parsedList.productionBuildId).toBeTruthy();
+    const [{ id }] = parsedList.previews;
+    expect(parsedList.previews[0].workspaceIds).toEqual([]);
     const prefix = "/preview/" + id;
     const get = (route: string) => request(prefix + route, { headers });
     const post = (route: string) =>
       request(prefix + route, { headers, method: "POST", body: "{}" });
     expect((await get("?ws=test")).headers.location).toBe(id + "/?ws=test");
     expect(JSON.parse((await get("/api/ui")).body.toString())).toMatchObject({
+      productionBuildId: parsedList.productionBuildId,
       current: { id, buildId: "demo" },
     });
     const page = await request(prefix + "/", {
@@ -592,13 +602,21 @@ describe("UI publishing", () => {
       "../../manifest.webmanifest",
       "../../icons/apple-touch-icon.png",
       "&lt;preview&gt;",
-      'href="../../">Exit',
+      'href="../../">Production',
       "./api/ui",
+      "ui:ready",
+      "ui:fatal",
     ])
       expect(html).toContain(part);
-    for (const overlay of [".media-lightbox", ".board-overlay", ".side-panel"])
-      expect(html).toContain(overlay);
-    expect(html.indexOf("ui-preview")).toBeLessThan(html.indexOf('id="root"'));
+    for (const removedOverride of [
+      "#ui-preview",
+      ".media-lightbox",
+      ".board-overlay",
+      ".side-panel",
+      "44px",
+    ])
+      expect(html).not.toContain(removedOverride);
+    expect(html.indexOf("ui-rescue")).toBeLessThan(html.indexOf('id="root"'));
     for (const res of [page, await get("/assets/test.js")])
       expect(res.headers["cache-control"]).toBe("private, no-store");
     for (const route of [
@@ -612,6 +630,28 @@ describe("UI publishing", () => {
     expect((await post("/debug/snapshot")).status).toBe(200);
     const { url } = JSON.parse((await post("/upload")).body.toString()) as { url: string };
     expect((await get("/" + url)).body.toString()).toBe("{}");
+
+    // Identical build to production is filtered from selectable previews, while direct route stays accessible.
+    const sameBuild = parsedList.productionBuildId;
+    const sameRelease = path.join(target, ".releases", sameBuild);
+    fs.mkdirSync(sameRelease, { recursive: true });
+    fs.writeFileSync(path.join(sameRelease, "index.html"), '<body><div id="root"></div></body>');
+    fs.writeFileSync(
+      path.join(target, ".current.json"),
+      JSON.stringify({ buildId: sameBuild, publishedAt: 2, previous: [] }),
+    );
+    const afterSame = JSON.parse((await request("/api/ui", { headers })).body.toString()) as {
+      productionBuildId: string;
+      previews: unknown[];
+    };
+    expect(afterSame.previews).toEqual([]);
+    expect((await get("/")).status).toBe(200);
+    expect(JSON.parse((await get("/api/ui")).body.toString())).toMatchObject({
+      productionBuildId: sameBuild,
+      current: { id, buildId: sameBuild },
+      previews: [],
+    });
+
     fs.rmSync(target, { recursive: true });
     expect((await get("/")).headers.location).toBe("../../");
     expect((await get("/assets/app.js")).status).toBe(404);
