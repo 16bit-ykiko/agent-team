@@ -299,19 +299,28 @@ span.katex-display {
 }
 .code-card-btn {
   position: relative;
-  border: 1px solid var(--border-strong);
-  border-radius: 4px;
-  background: var(--bg-elevated);
-  color: var(--text-secondary);
+  border: 1px solid var(--control-edge);
+  border-radius: 5px;
+  background: var(--control-bg);
+  color: var(--control-fg);
   font-family: var(--font-ui);
   font-size: 11px;
   line-height: 16px;
   padding: 2px 7px;
   cursor: pointer;
+  transition:
+    background 0.12s,
+    color 0.12s,
+    border-color 0.12s;
 }
-.code-card-btn:hover {
-  color: var(--text-strong);
-  border-color: var(--accent);
+.code-card-btn:active {
+  background: var(--control-pressed);
+}
+@media (hover: hover) {
+  .code-card-btn:hover {
+    color: var(--text-strong);
+    background: var(--control-hover);
+  }
 }
 .code-card-btn.code-card-js {
   color: var(--warning);

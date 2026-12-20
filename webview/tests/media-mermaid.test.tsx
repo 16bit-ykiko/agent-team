@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, fireEvent, waitFor } from "@testing-library/react";
+import { act, render, fireEvent, waitFor } from "@testing-library/react";
 import { FilesPanel, type FileView } from "../src/panels/FilesPanel";
 import { SidePanel } from "../src/panels/SidePanel";
 import { FilePreview } from "../src/project/NotesView";
@@ -196,6 +196,68 @@ describe("FilesPanel video, audio, image preview & lightbox", () => {
     expect(container.querySelector("img")!.getAttribute("src")).toBe(
       "api/file/raw?ws=w1&path=%2Fw%2Fbig.png",
     );
+  });
+
+  it("supports non-passive touch panning, 2->1 finger pinch-to-pan handoff, and rapid consecutive drags without misfiring double-tap reset", async () => {
+    views["big.png"] = { kind: "image", path: "/w/big.png", size: 4 * 1024 * 1024 };
+    const { container } = render(<FilesPanel wsId="w1" target={{ path: "big.png" }} roots={[]} />);
+    await waitFor(() => expect(container.querySelector(".media-image-trigger")).not.toBeNull());
+    fireEvent.click(container.querySelector(".media-image-trigger")!);
+
+    const dialog = document.body.querySelector<HTMLElement>(".media-lightbox")!;
+    const stage = dialog.querySelector<HTMLElement>(".media-lightbox-stage")!;
+    const content = dialog.querySelector<HTMLElement>(".media-lightbox-content")!;
+    vi.spyOn(stage, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 300,
+      height: 400,
+      right: 300,
+      bottom: 400,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+
+    const mkTouch = (id: number, x: number, y: number) => ({
+      identifier: id,
+      target: stage,
+      clientX: x,
+      clientY: y,
+    });
+    const dispatchTouch = (
+      type: string,
+      touches: Array<{ identifier: number; target: EventTarget; clientX: number; clientY: number }>,
+      changed = touches,
+    ) => {
+      const ev = new Event(type, { bubbles: true, cancelable: true });
+      Object.defineProperty(ev, "touches", { value: touches });
+      Object.defineProperty(ev, "changedTouches", { value: changed });
+      act(() => {
+        stage.dispatchEvent(ev);
+      });
+      return ev;
+    };
+
+    // 1. Pinch zoom from distance 100 -> 200 (200%)
+    dispatchTouch("touchstart", [mkTouch(1, 100, 200), mkTouch(2, 200, 200)]);
+    const pinchMove = dispatchTouch("touchmove", [mkTouch(1, 50, 200), mkTouch(2, 250, 200)]);
+    expect(pinchMove.defaultPrevented).toBe(true);
+    expect(dialog.querySelector(".media-lb-pct")!.textContent).toBe("200%");
+
+    // 2. Lift finger 2 only -> seamless 1-finger pan handoff with finger 1!
+    dispatchTouch("touchend", [mkTouch(1, 50, 200)], [mkTouch(2, 250, 200)]);
+    const panMove1 = dispatchTouch("touchmove", [mkTouch(1, 90, 230)]);
+    expect(panMove1.defaultPrevented).toBe(true);
+    expect(content.style.transform).toContain("translate3d(40px, 30px, 0) scale(2)");
+    dispatchTouch("touchend", [], [mkTouch(1, 90, 230)]);
+
+    // 3. Immediately start a second pan drag (< 280ms later): must NOT trigger double-tap reset!
+    dispatchTouch("touchstart", [mkTouch(3, 120, 200)]);
+    dispatchTouch("touchmove", [mkTouch(3, 150, 220)]);
+    dispatchTouch("touchend", [], [mkTouch(3, 150, 220)]);
+    expect(dialog.querySelector(".media-lb-pct")!.textContent).toBe("200%");
+    expect(content.style.transform).toContain("translate3d(70px, 50px, 0) scale(2)");
   });
 
   it("closes only the lightbox on Escape when open over a SidePanel and restores focus", async () => {

@@ -6,7 +6,6 @@ import {
   useState,
   type MouseEvent,
   type PointerEvent,
-  type TouchEvent,
   type WheelEvent,
 } from "react";
 import { createPortal } from "react-dom";
@@ -87,10 +86,14 @@ function viewportBox(): { width: number; height: number } {
 export function MediaLightbox({ item, onClose }: { item: LightboxItem; onClose: () => void }) {
   const [scale, setScale] = useState(1);
   const [offset, setOffset] = useState({ x: 0, y: 0 });
+  const [dismissY, setDismissY] = useState(0);
   const [showOriginal, setShowOriginal] = useState(false);
   const [originalLoaded, setOriginalLoaded] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [viewport, setViewport] = useState(viewportBox);
+
+  const stageRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const update = () => setViewport(viewportBox());
@@ -131,28 +134,84 @@ export function MediaLightbox({ item, onClose }: { item: LightboxItem; onClose: 
     moved: boolean;
   } | null>(null);
   const justDraggedRef = useRef(false);
-  const pinchRef = useRef<{ startDist: number; startScale: number } | null>(null);
+  const pinchRef = useRef<{
+    startDist: number;
+    startScale: number;
+    startMidX: number;
+    startMidY: number;
+    startOx: number;
+    startOy: number;
+  } | null>(null);
   const touchPanRef = useRef<{
+    id: number;
     startX: number;
     startY: number;
+    startTime: number;
     ox: number;
     oy: number;
     moved: boolean;
   } | null>(null);
-  const lastTapRef = useRef(0);
+  const lastTapRef = useRef<{ time: number; x: number; y: number } | null>(null);
+  const dismissYRef = useRef(0);
+  dismissYRef.current = dismissY;
+
+  const clampOffset = useCallback((x: number, y: number, nextScale: number) => {
+    if (nextScale <= 1.01) return { x: 0, y: 0 };
+    const stage = stageRef.current;
+    const content = contentRef.current;
+    if (!stage || !content) return { x, y };
+    const stageW = stage.clientWidth;
+    const stageH = stage.clientHeight;
+    const baseW = content.offsetWidth;
+    const baseH = content.offsetHeight;
+    if (!stageW || !stageH || !baseW || !baseH) return { x, y };
+    const maxX = Math.max(0, (baseW * nextScale - stageW) / 2 + 24);
+    const maxY = Math.max(0, (baseH * nextScale - stageH) / 2 + 24);
+    return { x: clamp(x, -maxX, maxX), y: clamp(y, -maxY, maxY) };
+  }, []);
 
   const resetView = useCallback(() => {
     setScale(1);
     setOffset({ x: 0, y: 0 });
+    setDismissY(0);
   }, []);
 
-  const zoomBy = useCallback((factor: number) => {
-    setScale((prev) => {
-      const next = clamp(Number((prev * factor).toFixed(2)), MIN_SCALE, MAX_SCALE);
-      if (next <= 1) setOffset({ x: 0, y: 0 });
-      return next;
-    });
-  }, []);
+  const zoomAtPoint = useCallback(
+    (nextScaleRaw: number, clientX?: number, clientY?: number) => {
+      const prevScale = scaleRef.current;
+      const nextScale = clamp(Number(nextScaleRaw.toFixed(2)), MIN_SCALE, MAX_SCALE);
+      if (nextScale <= 1.01) {
+        setScale(nextScale);
+        setOffset({ x: 0, y: 0 });
+        return;
+      }
+      const stage = stageRef.current;
+      let nextX = offsetRef.current.x;
+      let nextY = offsetRef.current.y;
+      if (stage && clientX !== undefined && clientY !== undefined && prevScale > 0) {
+        const rect = stage.getBoundingClientRect();
+        const cx = rect.left + rect.width / 2;
+        const cy = rect.top + rect.height / 2;
+        const ratio = nextScale / prevScale;
+        nextX = (clientX - cx) * (1 - ratio) + nextX * ratio;
+        nextY = (clientY - cy) * (1 - ratio) + nextY * ratio;
+      } else if (prevScale > 0) {
+        const ratio = nextScale / prevScale;
+        nextX *= ratio;
+        nextY *= ratio;
+      }
+      setScale(nextScale);
+      setOffset(clampOffset(nextX, nextY, nextScale));
+    },
+    [clampOffset],
+  );
+
+  const zoomBy = useCallback(
+    (factor: number, clientX?: number, clientY?: number) => {
+      zoomAtPoint(scaleRef.current * factor, clientX, clientY);
+    },
+    [zoomAtPoint],
+  );
 
   const dialogRef = useRef<HTMLDivElement>(null);
 
@@ -189,12 +248,12 @@ export function MediaLightbox({ item, onClose }: { item: LightboxItem; onClose: 
 
   const onWheel = (e: WheelEvent<HTMLDivElement>) => {
     const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
-    zoomBy(factor);
+    zoomBy(factor, e.clientX, e.clientY);
   };
 
   const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
     if (e.pointerType === "touch") return;
-    if (e.button !== 0 || scaleRef.current <= 1) return;
+    if (e.button !== 0 || scaleRef.current <= 1.01) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     setDragging(true);
     dragRef.current = {
@@ -212,7 +271,7 @@ export function MediaLightbox({ item, onClose }: { item: LightboxItem; onClose: 
     const dx = e.clientX - d.startX;
     const dy = e.clientY - d.startY;
     if (Math.hypot(dx, dy) > 4) d.moved = true;
-    setOffset({ x: d.ox + dx, y: d.oy + dy });
+    setOffset(clampOffset(d.ox + dx, d.oy + dy, scaleRef.current));
   };
 
   const onPointerUp = () => {
@@ -223,73 +282,176 @@ export function MediaLightbox({ item, onClose }: { item: LightboxItem; onClose: 
     }
   };
 
-  const onTouchStart = (e: TouchEvent<HTMLDivElement>) => {
-    if (e.touches.length === 2) {
+  // Native non-passive touch listeners so iOS Safari never steals pan/pinch
+  // gestures, supports focal-point pinch+pan, seamless 2->1 finger handoff,
+  // drag-safe double-tap, and live swipe-down dismiss feedback.
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (!stage) return;
+
+    const startPinch = (t1: Touch, t2: Touch) => {
       touchPanRef.current = null;
+      setDismissY(0);
       pinchRef.current = {
-        startDist: touchDistance(e.touches[0], e.touches[1]),
+        startDist: Math.max(1, touchDistance(t1, t2)),
         startScale: scaleRef.current,
+        startMidX: (t1.clientX + t2.clientX) / 2,
+        startMidY: (t1.clientY + t2.clientY) / 2,
+        startOx: offsetRef.current.x,
+        startOy: offsetRef.current.y,
       };
-      return;
-    }
-    if (e.touches.length === 1) {
-      const now = Date.now();
-      if (now - lastTapRef.current < 280) {
-        lastTapRef.current = 0;
-        if (scaleRef.current > 1.05) resetView();
-        else setScale(2.5);
-        return;
-      }
-      lastTapRef.current = now;
-      const t = e.touches[0];
+    };
+
+    const startSingleTouch = (t: Touch) => {
       touchPanRef.current = {
+        id: t.identifier,
         startX: t.clientX,
         startY: t.clientY,
+        startTime: Date.now(),
         ox: offsetRef.current.x,
         oy: offsetRef.current.y,
         moved: false,
       };
-    }
-  };
+    };
 
-  const onTouchMove = (e: TouchEvent<HTMLDivElement>) => {
-    if (e.touches.length === 2 && pinchRef.current) {
-      const dist = touchDistance(e.touches[0], e.touches[1]);
-      if (pinchRef.current.startDist > 0) {
-        const next = clamp(
-          pinchRef.current.startScale * (dist / pinchRef.current.startDist),
-          MIN_SCALE,
-          MAX_SCALE,
-        );
-        setScale(next);
-        if (next <= 1) setOffset({ x: 0, y: 0 });
+    const onTouchStart = (e: globalThis.TouchEvent) => {
+      if (e.touches.length === 2) {
+        lastTapRef.current = null;
+        startPinch(e.touches[0], e.touches[1]);
+        return;
       }
-      return;
-    }
-    if (e.touches.length === 1 && touchPanRef.current) {
-      const t = e.touches[0];
-      const dx = t.clientX - touchPanRef.current.startX;
-      const dy = t.clientY - touchPanRef.current.startY;
-      if (Math.hypot(dx, dy) > 6) touchPanRef.current.moved = true;
-      if (scaleRef.current > 1.02) {
-        setOffset({ x: touchPanRef.current.ox + dx, y: touchPanRef.current.oy + dy });
+      if (e.touches.length === 1) {
+        pinchRef.current = null;
+        startSingleTouch(e.touches[0]);
       }
-    }
-  };
+    };
 
-  const onTouchEnd = (e: TouchEvent<HTMLDivElement>) => {
-    if (e.touches.length < 2) pinchRef.current = null;
-    if (e.touches.length === 0 && touchPanRef.current) {
+    const onTouchMove = (e: globalThis.TouchEvent) => {
+      if (e.cancelable) e.preventDefault();
+      if (e.touches.length === 2) {
+        if (!pinchRef.current) {
+          startPinch(e.touches[0], e.touches[1]);
+          return;
+        }
+        const p = pinchRef.current;
+        const dist = touchDistance(e.touches[0], e.touches[1]);
+        const midX = (e.touches[0].clientX + e.touches[1].clientX) / 2;
+        const midY = (e.touches[0].clientY + e.touches[1].clientY) / 2;
+        const nextScale = clamp(p.startScale * (dist / p.startDist), MIN_SCALE, MAX_SCALE);
+        const rect = stage.getBoundingClientRect();
+        const cx = rect.left + rect.width / 2;
+        const cy = rect.top + rect.height / 2;
+        const ratio = nextScale / p.startScale;
+        const rawX = midX - cx - (p.startMidX - cx - p.startOx) * ratio;
+        const rawY = midY - cy - (p.startMidY - cy - p.startOy) * ratio;
+        setScale(nextScale);
+        setOffset(clampOffset(rawX, rawY, nextScale));
+        return;
+      }
+      if (e.touches.length === 1) {
+        const t = e.touches[0];
+        if (!touchPanRef.current || touchPanRef.current.id !== t.identifier) {
+          startSingleTouch(t);
+          return;
+        }
+        const pan = touchPanRef.current;
+        const dx = t.clientX - pan.startX;
+        const dy = t.clientY - pan.startY;
+        if (Math.hypot(dx, dy) > 6) pan.moved = true;
+        if (scaleRef.current > 1.01) {
+          setOffset(clampOffset(pan.ox + dx, pan.oy + dy, scaleRef.current));
+        } else if (dy > 0 && dy > Math.abs(dx) * 1.1) {
+          setDismissY(dy);
+        } else if (dismissYRef.current !== 0) {
+          setDismissY(0);
+        }
+      }
+    };
+
+    const onTouchEnd = (e: globalThis.TouchEvent) => {
+      if (e.touches.length === 2) {
+        startPinch(e.touches[0], e.touches[1]);
+        return;
+      }
+      if (e.touches.length === 1) {
+        // Seamless pinch -> 1-finger pan handoff when lifting one finger first.
+        pinchRef.current = null;
+        startSingleTouch(e.touches[0]);
+        return;
+      }
+      const hadPinch = pinchRef.current !== null;
+      pinchRef.current = null;
       const pan = touchPanRef.current;
       touchPanRef.current = null;
-      const last = e.changedTouches[0];
-      if (scaleRef.current <= 1.02 && last) {
-        const dy = last.clientY - pan.startY;
-        const dx = Math.abs(last.clientX - pan.startX);
-        if (dy > 90 && dy > dx * 1.5) onClose();
+
+      if (scaleRef.current < 1) {
+        resetView();
+        return;
       }
-    }
-  };
+
+      if (!hadPinch && pan) {
+        const last = e.changedTouches[0];
+        if (pan.moved) {
+          justDraggedRef.current = true;
+          lastTapRef.current = null;
+          if (scaleRef.current <= 1.01 && last) {
+            const dy = last.clientY - pan.startY;
+            const dx = Math.abs(last.clientX - pan.startX);
+            if (dy > 90 && dy > dx * 1.3) {
+              setDismissY(0);
+              onClose();
+              return;
+            }
+          }
+          setDismissY(0);
+          return;
+        }
+        setDismissY(0);
+        const now = Date.now();
+        if (last && now - pan.startTime < 280) {
+          const prev = lastTapRef.current;
+          if (
+            prev &&
+            now - prev.time < 300 &&
+            Math.hypot(last.clientX - prev.x, last.clientY - prev.y) < 36
+          ) {
+            lastTapRef.current = null;
+            if (scaleRef.current > 1.05) resetView();
+            else zoomAtPoint(2.5, last.clientX, last.clientY);
+          } else {
+            lastTapRef.current = { time: now, x: last.clientX, y: last.clientY };
+          }
+        }
+      } else {
+        setDismissY(0);
+      }
+    };
+
+    const onTouchCancel = () => {
+      pinchRef.current = null;
+      touchPanRef.current = null;
+      setDismissY(0);
+    };
+
+    const blockSafariGesture = (e: Event) => {
+      if (e.cancelable) e.preventDefault();
+    };
+
+    stage.addEventListener("touchstart", onTouchStart, { passive: true });
+    stage.addEventListener("touchmove", onTouchMove, { passive: false });
+    stage.addEventListener("touchend", onTouchEnd, { passive: true });
+    stage.addEventListener("touchcancel", onTouchCancel, { passive: true });
+    stage.addEventListener("gesturestart", blockSafariGesture, { passive: false });
+    stage.addEventListener("gesturechange", blockSafariGesture, { passive: false });
+    return () => {
+      stage.removeEventListener("touchstart", onTouchStart);
+      stage.removeEventListener("touchmove", onTouchMove);
+      stage.removeEventListener("touchend", onTouchEnd);
+      stage.removeEventListener("touchcancel", onTouchCancel);
+      stage.removeEventListener("gesturestart", blockSafariGesture);
+      stage.removeEventListener("gesturechange", blockSafariGesture);
+    };
+  }, [clampOffset, onClose, resetView, zoomAtPoint]);
 
   const onStageClick = (e: MouseEvent<HTMLDivElement>) => {
     if (justDraggedRef.current) {
@@ -330,21 +492,21 @@ export function MediaLightbox({ item, onClose }: { item: LightboxItem; onClose: 
         </button>
       </div>
       <div
-        className={`media-lightbox-stage${scale > 1 ? " zoomed" : ""}${dragging ? " dragging" : ""}`}
+        ref={stageRef}
+        className={`media-lightbox-stage${scale > 1.01 ? " zoomed" : ""}${dragging ? " dragging" : ""}`}
         onClick={onStageClick}
         onWheel={onWheel}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerUp}
-        onTouchStart={onTouchStart}
-        onTouchMove={onTouchMove}
-        onTouchEnd={onTouchEnd}
       >
         <div
+          ref={contentRef}
           className="media-lightbox-content"
           style={{
-            transform: `translate3d(${offset.x}px, ${offset.y}px, 0) scale(${scale})`,
+            transform: `translate3d(${offset.x}px, ${offset.y + dismissY}px, 0) scale(${scale})`,
+            opacity: dismissY > 0 ? Math.max(0.45, 1 - dismissY / 260) : 1,
           }}
         >
           {item.kind === "image" ? (
@@ -360,18 +522,18 @@ export function MediaLightbox({ item, onClose }: { item: LightboxItem; onClose: 
                   setShowOriginal(true);
                 }
               }}
-              onDoubleClick={() => {
+              onDoubleClick={(e) => {
                 if (scale > 1.05) resetView();
-                else setScale(2.5);
+                else zoomAtPoint(2.5, e.clientX, e.clientY);
               }}
             />
           ) : (
             <div
               className="media-lightbox-svg"
               style={svgBoxStyle}
-              onDoubleClick={() => {
+              onDoubleClick={(e) => {
                 if (scale > 1.05) resetView();
-                else setScale(2.5);
+                else zoomAtPoint(2.5, e.clientX, e.clientY);
               }}
               dangerouslySetInnerHTML={{ __html: preparedSvg?.svg ?? item.svg }}
             />
