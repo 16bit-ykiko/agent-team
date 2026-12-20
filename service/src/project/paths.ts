@@ -1,7 +1,7 @@
-import { execFile } from "child_process";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
+import { listRepoFiles } from "../repo/file-index";
 
 // A path as a project's board writes it, made absolute: notes/... in the
 // project's notes (./notes/... is the repository's), other relative paths
@@ -67,34 +67,12 @@ export async function findBySuffix(
     }
   };
   const inRepo = (rel: string) => (/^(notes|~)(\/|$)/.test(rel) ? `./${rel}` : rel);
-  look(root, inRepo, await repoFiles(root));
+  look(root, inRepo, await listRepoFiles(root));
   if (found.size <= limit) look(notesDir, (rel) => `notes/${rel}`, listFiles(notesDir));
   return [...found]
     .filter(([ref, abs]) => fs.existsSync(abs) && resolveProjectPath(ref, root, notesDir) === abs)
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([ref, abs]) => ({ ref, abs }));
-}
-
-const listed = new Map<string, { at: number; files: Promise<string[]> }>();
-
-function repoFiles(root: string): Promise<string[]> {
-  const hit = listed.get(root);
-  if (hit && Date.now() - hit.at < 30_000) return hit.files;
-  const files = new Promise<string[]>((resolve) => {
-    try {
-      execFile(
-        "git",
-        ["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-        { cwd: root, encoding: "utf-8", timeout: 5000, maxBuffer: 64 * 1024 * 1024 },
-        (err, stdout) => resolve(err ? [] : stdout.split("\0").filter(Boolean)),
-      );
-    } catch {
-      // Some spawn failures (a cwd that is a file: ENOTDIR) throw at once.
-      resolve([]);
-    }
-  });
-  listed.set(root, { at: Date.now(), files });
-  return files;
 }
 
 function listFiles(dir: string, rel = ""): string[] {

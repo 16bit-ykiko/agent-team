@@ -3,7 +3,21 @@ import * as os from "os";
 import type * as http from "http";
 import * as path from "path";
 import { NotRegularFile, readFileView, resolveFilePath } from "../../repo/files";
-import { changes, fileDiff, NotARepository } from "../../repo/diff";
+import {
+  changes,
+  fileDiff,
+  localChanges,
+  NotARepository,
+  scopedFileDiff,
+  type DiffScope,
+} from "../../repo/diff";
+import {
+  resolveAuthorizedRoots,
+  resolveScopedPath,
+  type FileRootDescriptor,
+  type WorkspaceRootSource,
+} from "../../repo/file-roots";
+import { indexDirectory } from "../../repo/file-index";
 import { VSCodeUnavailable } from "../../repo/vscode";
 import { boardRef, findBySuffix, resolveProjectPath } from "../../project/paths";
 import { json } from "./response";
@@ -16,6 +30,8 @@ export interface ProjectPaths {
   notesDir: string;
 }
 
+const VALID_DIFF_SCOPES = new Set<DiffScope>(["staged", "unstaged", "untracked", "branch"]);
+
 export class Files {
   constructor(
     private mediaCache: MediaPreviewCache,
@@ -27,7 +43,60 @@ export class Files {
     private openFile: (file: string, line: number | undefined) => Promise<void>,
     // The notes of the project a workspace belongs to.
     private notesOf: (workspaceId: string) => string | undefined,
+    // Authorized checkout sources visible to a workspace (itself + project siblings).
+    private rootsOf?: (workspaceId: string) => WorkspaceRootSource[],
   ) {}
+
+  private rootSources(ws: string): WorkspaceRootSource[] {
+    if (this.rootsOf) return this.rootsOf(ws);
+    const cwd = this.cwdOf(ws);
+    return cwd ? [{ workspaceId: ws, cwd, isPrimary: true }] : [];
+  }
+
+  private async authorizedRoot(
+    ws: string,
+    rootId: string | null,
+  ): Promise<
+    { root: FileRootDescriptor; roots: FileRootDescriptor[] } | { status: number; error: string }
+  > {
+    const sources = this.rootSources(ws);
+    if (sources.length === 0) return { status: 404, error: "Unknown workspace" };
+    const { roots, activeRootId } = await resolveAuthorizedRoots(sources);
+    const id = rootId || activeRootId;
+    const found = id ? roots.find((r) => r.id === id) : undefined;
+    if (!found) return { status: 404, error: "Unknown root" };
+    return { root: found, roots };
+  }
+
+  handleRoots(url: URL, res: http.ServerResponse): void {
+    const ws = url.searchParams.get("ws") ?? "";
+    const sources = this.rootSources(ws);
+    if (sources.length === 0) {
+      return json(res, 404, { error: "Unknown workspace" });
+    }
+    resolveAuthorizedRoots(sources).then(
+      (body) => {
+        res.setHeader("Cache-Control", "no-store");
+        json(res, 200, body);
+      },
+      (e: unknown) => json(res, 500, { error: e instanceof Error ? e.message : String(e) }),
+    );
+  }
+
+  handleList(url: URL, res: http.ServerResponse): void {
+    const ws = url.searchParams.get("ws") ?? "";
+    const rootId = url.searchParams.get("root");
+    const force = url.searchParams.get("refresh") === "1";
+    this.authorizedRoot(ws, rootId).then(
+      async (found) => {
+        if ("error" in found) return json(res, found.status, { error: found.error });
+        const result = await indexDirectory(found.root.path, { force });
+        res.setHeader("Cache-Control", "no-store");
+        json(res, 200, { rootId: found.root.id, ...result });
+      },
+      (e: unknown) => json(res, 500, { error: e instanceof Error ? e.message : String(e) }),
+    );
+  }
 
   // File preview: a view (listing, text, or what kind of file it is) as JSON,
   // or the raw bytes for images and downloads. Relative paths are resolved
@@ -38,7 +107,21 @@ export class Files {
     const input = url.searchParams.get("path") ?? "";
     const project = url.searchParams.get("project");
     if (project === null) {
-      const found = this.workspacePath(url.searchParams.get("ws") ?? "", input);
+      const ws = url.searchParams.get("ws") ?? "";
+      const rootId = url.searchParams.get("root");
+      if (rootId !== null) {
+        this.authorizedRoot(ws, rootId).then(
+          async (found) => {
+            if ("error" in found) return json(res, found.status, { error: found.error });
+            const abs = await resolveScopedPath(found.root.path, input || ".");
+            if (!abs) return json(res, 403, { error: "Outside the authorized checkout" });
+            this.sendFile(req, url, abs, raw, res, undefined, undefined, found.root.id);
+          },
+          (e: unknown) => json(res, 500, { error: e instanceof Error ? e.message : String(e) }),
+        );
+        return;
+      }
+      const found = this.workspacePath(ws, input);
       return this.sendFile(req, url, found.abs, raw, res, undefined, found.ref);
     }
     this.projectPath(project, input).then(
@@ -77,6 +160,7 @@ export class Files {
     res: http.ServerResponse,
     candidates?: string[],
     ref?: string,
+    rootId?: string,
   ): void {
     const fail = (e: unknown) => {
       const code = (e as NodeJS.ErrnoException).code;
@@ -107,7 +191,10 @@ export class Files {
     readFileView(abs).then((view) => {
       res.setHeader("Content-Type", "application/json; charset=utf-8");
       res.setHeader("Cache-Control", "no-store");
-      res.end(JSON.stringify(ref === undefined ? view : { ...view, ref }));
+      const extra: Record<string, string> = {};
+      if (ref !== undefined) extra.ref = ref;
+      if (rootId !== undefined) extra.rootId = rootId;
+      res.end(JSON.stringify(Object.keys(extra).length ? { ...view, ...extra } : view));
     }, fail);
   }
 
@@ -182,11 +269,11 @@ export class Files {
   }
 
   // The changes of the repository holding `dir` (the workspace's folder by
-  // default) against its base branch, or one file's diff.
+  // default, or an authorized `root`) against its base branch or local
+  // index/working tree, or one file's diff.
   handleDiff(url: URL, one: boolean, res: http.ServerResponse): void {
     const ws = url.searchParams.get("ws") ?? "";
-    const cwd = this.cwdOf(ws) ?? os.homedir();
-    const dir = resolveFilePath(cwd, url.searchParams.get("dir") || ".");
+    const rootId = url.searchParams.get("root");
     const reply = (status: number, body: unknown) => {
       res.statusCode = status;
       res.setHeader("Content-Type", "application/json; charset=utf-8");
@@ -194,8 +281,23 @@ export class Files {
       res.end(JSON.stringify(body));
     };
     const q = (k: string) => url.searchParams.get(k) ?? "";
-    const work = one
-      ? fileDiff(
+
+    const runFor = async (dir: string, usePrBase: boolean) => {
+      if (one) {
+        const rawScope = url.searchParams.get("scope");
+        if (rawScope !== null) {
+          if (!VALID_DIFF_SCOPES.has(rawScope as DiffScope)) {
+            return reply(400, { error: `Invalid diff scope: ${rawScope}` });
+          }
+          const body = await scopedFileDiff(
+            dir,
+            { path: q("path"), ...(q("old") && { oldPath: q("old") }) },
+            rawScope as DiffScope,
+            q("against"),
+          );
+          return reply(200, body);
+        }
+        const body = await fileDiff(
           dir,
           {
             path: q("path"),
@@ -203,14 +305,36 @@ export class Files {
             untracked: q("untracked") === "1",
           },
           q("against"),
-        )
-      : changes(dir, dir === cwd ? this.prBaseOf(ws) : null);
-    work.then(
-      (body) => reply(200, body),
-      (e: unknown) =>
-        reply(e instanceof NotARepository ? 404 : 400, {
-          error: e instanceof Error ? e.message : String(e),
-        }),
+        );
+        return reply(200, body);
+      }
+
+      const mode = url.searchParams.get("mode") || "branch";
+      if (mode === "local") {
+        return reply(200, await localChanges(dir));
+      }
+      if (mode === "branch") {
+        return reply(200, await changes(dir, usePrBase ? this.prBaseOf(ws) : null));
+      }
+      return reply(400, { error: `Invalid diff mode: ${mode}` });
+    };
+
+    const start = async () => {
+      if (rootId !== null) {
+        const found = await this.authorizedRoot(ws, rootId);
+        if ("error" in found) return reply(found.status, { error: found.error });
+        await runFor(found.root.path, found.root.workspaceIds.includes(ws));
+        return;
+      }
+      const cwd = this.cwdOf(ws) ?? os.homedir();
+      const dir = resolveFilePath(cwd, url.searchParams.get("dir") || ".");
+      await runFor(dir, dir === cwd);
+    };
+
+    start().catch((e: unknown) =>
+      reply(e instanceof NotARepository ? 404 : 400, {
+        error: e instanceof Error ? e.message : String(e),
+      }),
     );
   }
 }

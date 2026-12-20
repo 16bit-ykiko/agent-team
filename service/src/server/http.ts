@@ -9,6 +9,7 @@ import { Assets } from "./http/assets";
 import { Files, type ProjectPaths } from "./http/files";
 import { HtmlPreviews } from "./http/html-previews";
 import { hasUiRequestHeader, isTrustedRequestOrigin } from "./http/request-policy";
+import type { WorkspaceRootSource } from "../repo/file-roots";
 import { handleSnapshot } from "./http/snapshots";
 import { handleTranscribe } from "./http/transcription";
 import { handleUpload, serveUpload } from "./http/uploads";
@@ -49,10 +50,11 @@ export class HttpHandler {
     private voiceContextOf: (workspaceId: string) => VoiceContext | undefined = () => undefined,
     private previews = new Previews(),
     private workspacesOf: () => WorkspaceMatchInfo[] = () => [],
+    rootsOf?: (workspaceId: string) => WorkspaceRootSource[],
   ) {
     this.mediaCache = mediaCache ?? new MediaPreviewCache();
     this.assets = new Assets(webDir);
-    this.files = new Files(this.mediaCache, cwdOf, prBaseOf, projectOf, openFile, notesOf);
+    this.files = new Files(this.mediaCache, cwdOf, prBaseOf, projectOf, openFile, notesOf, rootsOf);
     this.htmlPreviews = new HtmlPreviews(cwdOf, projectOf, notesOf);
   }
 
@@ -205,6 +207,16 @@ export class HttpHandler {
 
     if (req.method === "POST" && pathname === "/debug/snapshot") {
       await handleSnapshot(this.baseDir, req, res).catch((e: unknown) => writeError(req, res, e));
+      return;
+    }
+
+    if (req.method === "GET" && pathname === "/api/files/roots") {
+      this.files.handleRoots(url, res);
+      return;
+    }
+
+    if (req.method === "GET" && pathname === "/api/files/list") {
+      this.files.handleList(url, res);
       return;
     }
 

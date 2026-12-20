@@ -169,6 +169,30 @@ export class Server {
           hostId: w.hostId,
           archived: w.isArchived,
         })),
+      (id) => {
+        const ws = this.workspaces.get(id);
+        if (!ws) return [];
+        const projectId = ws.projectLink?.projectId;
+        if (!projectId) {
+          return [
+            {
+              workspaceId: ws.id,
+              cwd: ws.cwd,
+              branch: ws.git?.branch ?? null,
+              isPrimary: true,
+            },
+          ];
+        }
+        const siblings = [...this.workspaces.values()].filter(
+          (w) => w.projectLink?.projectId === projectId && (w.archivedAt == null || w.id === ws.id),
+        );
+        return siblings.map((w) => ({
+          workspaceId: w.id,
+          cwd: w.cwd,
+          branch: w.git?.branch ?? null,
+          isPrimary: w.id === ws.id,
+        }));
+      },
     );
     this.httpServer = http.createServer((req, res) => this.http.handle(req, res));
     this.wss = new WebSocketServer({

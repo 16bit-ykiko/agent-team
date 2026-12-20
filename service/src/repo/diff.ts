@@ -9,6 +9,8 @@ import * as path from "path";
 
 export type ChangeStatus = "added" | "modified" | "deleted" | "renamed" | "untracked";
 
+export type DiffScope = "staged" | "unstaged" | "untracked" | "branch";
+
 export interface ChangedFile {
   // From the repository's top folder.
   path: string;
@@ -27,6 +29,16 @@ export interface Changes {
   // What the files are compared with: a commit, or HEAD without a base.
   against: string;
   files: ChangedFile[];
+  truncated: boolean;
+}
+
+export interface LocalChanges {
+  top: string;
+  branch: string | null;
+  mode: "local";
+  staged: ChangedFile[];
+  unstaged: ChangedFile[];
+  untracked: ChangedFile[];
   truncated: boolean;
 }
 
@@ -125,18 +137,38 @@ function parseNumstat(out: string): Map<string, { added: number | null; removed:
   return stats;
 }
 
-// Lines of a file not in git yet; null when it looks binary or is huge.
-function lineCount(file: string): number | null {
+// Lines of a file not in git yet; 1 for symlinks (git stores the link target
+// as a single line), null when binary or huge. Async so large untracked trees
+// do not block the event loop.
+async function lineCount(file: string): Promise<number | null> {
   try {
-    const stat = fs.statSync(file);
+    const stat = await fs.promises.lstat(file);
+    if (stat.isSymbolicLink()) return 1;
     if (!stat.isFile() || stat.size > MAX_DIFF) return null;
-    const data = fs.readFileSync(file);
+    const data = await fs.promises.readFile(file);
     if (data.includes(0)) return null;
     const text = data.toString("utf-8");
     return text ? text.split("\n").length - (text.endsWith("\n") ? 1 : 0) : 0;
   } catch {
     return null;
   }
+}
+
+async function mapBounded<T, R>(
+  items: T[],
+  concurrency: number,
+  fn: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const idx = next++;
+      out[idx] = await fn(items[idx]);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, () => worker()));
+  return out;
 }
 
 export async function changes(dir: string, prBase?: string | null): Promise<Changes> {
@@ -152,22 +184,155 @@ export async function changes(dir: string, prBase?: string | null): Promise<Chan
     git(top, ["diff", "--numstat", "-z", "-M", against]),
     git(top, ["ls-files", "--others", "--exclude-standard", "-z"]),
   ]);
+  if (names === null) throw new Error("git diff failed");
   const stats = parseNumstat(nums ?? "");
-  const files = parseNameStatus(names ?? "").map((f) => ({
+  const tracked = parseNameStatus(names).map((f) => ({
     ...f,
     ...(stats.get(f.path) ?? { added: null, removed: null }),
   }));
-  for (const p of (others ?? "").split("\0").filter(Boolean)) {
-    files.push({ path: p, status: "untracked", added: lineCount(path.join(top, p)), removed: 0 });
-  }
-  files.sort((a, b) => a.path.localeCompare(b.path));
+  const untrackedPaths = (others ?? "").split("\0").filter(Boolean);
+  const combined: ChangedFile[] = [
+    ...tracked,
+    ...untrackedPaths.map((p): ChangedFile => ({
+      path: p,
+      status: "untracked",
+      added: null,
+      removed: 0,
+    })),
+  ];
+  combined.sort((a, b) => a.path.localeCompare(b.path));
+  const truncated = combined.length > MAX_FILES;
+  const bounded = combined.slice(0, MAX_FILES);
+  const files = await mapBounded(bounded, 16, async (f) =>
+    f.status === "untracked" ? { ...f, added: await lineCount(path.join(top, f.path)) } : f,
+  );
   return {
     top,
     branch,
     base: fork ? base : null,
     against,
-    files: files.slice(0, MAX_FILES),
-    truncated: files.length > MAX_FILES,
+    files,
+    truncated,
+  };
+}
+
+function nthSpaceTail(record: string, spaces: number): string {
+  let idx = -1;
+  for (let n = 0; n < spaces; n++) {
+    idx = record.indexOf(" ", idx + 1);
+    if (idx < 0) return "";
+  }
+  return record.slice(idx + 1);
+}
+
+function statusFromChar(ch: string): ChangeStatus {
+  if (ch === "A" || ch === "C") return "added";
+  if (ch === "D") return "deleted";
+  if (ch === "R") return "renamed";
+  return "modified";
+}
+
+export function parsePorcelainV2(out: string): {
+  staged: ChangedFile[];
+  unstaged: ChangedFile[];
+  untracked: ChangedFile[];
+} {
+  const parts = out.split("\0");
+  const staged: ChangedFile[] = [];
+  const unstaged: ChangedFile[] = [];
+  const untracked: ChangedFile[] = [];
+
+  for (let i = 0; i < parts.length;) {
+    const rec = parts[i++];
+    if (!rec) continue;
+    const tag = rec[0];
+    if (tag === "1") {
+      const xy = rec.slice(2, 4);
+      const p = nthSpaceTail(rec, 8);
+      if (!p) continue;
+      if (xy[0] && xy[0] !== ".") {
+        staged.push({ path: p, status: statusFromChar(xy[0]), added: 0, removed: 0 });
+      }
+      if (xy[1] && xy[1] !== ".") {
+        unstaged.push({ path: p, status: statusFromChar(xy[1]), added: 0, removed: 0 });
+      }
+    } else if (tag === "2") {
+      const xy = rec.slice(2, 4);
+      const p = nthSpaceTail(rec, 9);
+      const origPath = parts[i++] ?? "";
+      if (!p) continue;
+      if (xy[0] && xy[0] !== ".") {
+        staged.push({
+          path: p,
+          ...(xy[0] === "R" && origPath ? { oldPath: origPath } : {}),
+          status: statusFromChar(xy[0]),
+          added: 0,
+          removed: 0,
+        });
+      }
+      if (xy[1] && xy[1] !== ".") {
+        unstaged.push({ path: p, status: statusFromChar(xy[1]), added: 0, removed: 0 });
+      }
+    } else if (tag === "u") {
+      const p = nthSpaceTail(rec, 10);
+      if (p) unstaged.push({ path: p, status: "modified", added: 0, removed: 0 });
+    } else if (tag === "?") {
+      const p = rec.slice(2);
+      if (p) untracked.push({ path: p, status: "untracked", added: null, removed: 0 });
+    }
+  }
+
+  return { staged, unstaged, untracked };
+}
+
+export async function localChanges(dir: string): Promise<LocalChanges> {
+  const top = (await git(dir, ["rev-parse", "--show-toplevel"]))?.trim();
+  if (!top) throw new NotARepository(dir);
+  const branch = (await git(top, ["symbolic-ref", "--quiet", "--short", "HEAD"]))?.trim() || null;
+  const [statusOut, stagedNum, unstagedNum] = await Promise.all([
+    git(top, ["status", "--porcelain=v2", "-z", "--untracked-files=all"]),
+    git(top, ["diff", "--cached", "--numstat", "-z", "-M"]),
+    git(top, ["diff", "--numstat", "-z", "-M"]),
+  ]);
+  if (statusOut === null) throw new Error("git status failed");
+
+  const parsed = parsePorcelainV2(statusOut);
+  const stagedStats = parseNumstat(stagedNum ?? "");
+  const unstagedStats = parseNumstat(unstagedNum ?? "");
+
+  const stagedAll = parsed.staged
+    .map((f) => ({ ...f, ...(stagedStats.get(f.path) ?? { added: 0, removed: 0 }) }))
+    .sort((a, b) => a.path.localeCompare(b.path));
+  const unstagedAll = parsed.unstaged
+    .map((f) => ({ ...f, ...(unstagedStats.get(f.path) ?? { added: 0, removed: 0 }) }))
+    .sort((a, b) => a.path.localeCompare(b.path));
+  const untrackedAll = [...parsed.untracked].sort((a, b) => a.path.localeCompare(b.path));
+
+  const total = stagedAll.length + unstagedAll.length + untrackedAll.length;
+  let remaining = MAX_FILES;
+  const take = (list: ChangedFile[]) => {
+    const out = list.slice(0, remaining);
+    remaining = Math.max(0, remaining - out.length);
+    return out;
+  };
+
+  const staged = take(stagedAll);
+  const unstaged = take(unstagedAll);
+  const untrackedBounded = take(untrackedAll);
+  const untracked = await mapBounded(untrackedBounded, 16, async (f) => ({
+    ...f,
+    added: await lineCount(path.join(top, f.path)),
+    removed: 0,
+  }));
+
+  return {
+    top,
+    branch,
+    mode: "local",
+    staged,
+    unstaged,
+    untracked,
+    truncated: total > MAX_FILES,
   };
 }
 
@@ -178,6 +343,60 @@ function checkPath(p: string): string {
     throw new Error(`Not a path in the repository: ${p}`);
   }
   return n;
+}
+
+function formatDiffOutput(p: string, out: string | null): FileDiff {
+  if (out === null) throw new Error(`git could not compare ${p}`);
+  // Match both standard unified `@@ ` hunks and combined `@@@ ` conflict hunks.
+  const at = out.search(/^@{2,} /m);
+  const binary = at < 0 && /^Binary files /m.test(out);
+  const diff = at < 0 ? "" : out.slice(at);
+  return {
+    path: p,
+    diff: diff.length > MAX_DIFF ? diff.slice(0, MAX_DIFF) : diff,
+    binary,
+    truncated: diff.length > MAX_DIFF,
+  };
+}
+
+export async function scopedFileDiff(
+  dir: string,
+  file: { path: string; oldPath?: string },
+  scope: DiffScope,
+  against?: string,
+): Promise<FileDiff> {
+  if (scope === "branch") {
+    return fileDiff(dir, file, against ?? "");
+  }
+  const top = (await git(dir, ["rev-parse", "--show-toplevel"]))?.trim();
+  if (!top) throw new NotARepository(dir);
+  const p = checkPath(file.path);
+  let out: string | null;
+  if (scope === "untracked") {
+    out = await git(top, ["diff", "--no-index", "--no-color", "--", "/dev/null", p], [1]);
+  } else if (scope === "staged") {
+    out = await git(top, [
+      "diff",
+      "--cached",
+      "--no-color",
+      "--no-ext-diff",
+      "-M",
+      "--",
+      ...(file.oldPath ? [checkPath(file.oldPath)] : []),
+      p,
+    ]);
+  } else {
+    out = await git(top, [
+      "diff",
+      "--no-color",
+      "--no-ext-diff",
+      "-M",
+      "--",
+      ...(file.oldPath ? [checkPath(file.oldPath)] : []),
+      p,
+    ]);
+  }
+  return formatDiffOutput(p, out);
 }
 
 export async function fileDiff(
@@ -201,14 +420,5 @@ export async function fileDiff(
         ...(file.oldPath ? [checkPath(file.oldPath)] : []),
         p,
       ]);
-  if (out === null) throw new Error(`git could not compare ${p}`);
-  const at = out.search(/^@@ /m);
-  const binary = at < 0 && /^Binary files /m.test(out);
-  const diff = at < 0 ? "" : out.slice(at);
-  return {
-    path: p,
-    diff: diff.length > MAX_DIFF ? diff.slice(0, MAX_DIFF) : diff,
-    binary,
-    truncated: diff.length > MAX_DIFF,
-  };
+  return formatDiffOutput(p, out);
 }

@@ -56,23 +56,37 @@ export class NotRegularFile extends Error {
   }
 }
 
+const DIR_STAT_CONCURRENCY = 32;
+
+async function statDirEntries(abs: string, dirents: fs.Dirent[]): Promise<DirEntry[]> {
+  const entries = new Array<DirEntry>(dirents.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < dirents.length) {
+      const idx = next++;
+      const d = dirents[idx];
+      try {
+        const s = await fs.promises.stat(path.join(abs, d.name));
+        entries[idx] = { name: d.name, dir: s.isDirectory(), size: s.size };
+      } catch {
+        // A dangling symlink: listed, not followed.
+        entries[idx] = { name: d.name, dir: d.isDirectory(), size: 0 };
+      }
+    }
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(DIR_STAT_CONCURRENCY, dirents.length) }, () => worker()),
+  );
+  return entries;
+}
+
 // Asynchronous throughout: a huge folder or a slow mount must not stall the
 // server's event loop.
 export async function readFileView(abs: string): Promise<FileView> {
   const stat = await fs.promises.stat(abs);
   if (stat.isDirectory()) {
     const dirents = await fs.promises.readdir(abs, { withFileTypes: true });
-    const entries = await Promise.all(
-      dirents.map(async (d): Promise<DirEntry> => {
-        try {
-          const s = await fs.promises.stat(path.join(abs, d.name));
-          return { name: d.name, dir: s.isDirectory(), size: s.size };
-        } catch {
-          // A dangling symlink: listed, not followed.
-          return { name: d.name, dir: d.isDirectory(), size: 0 };
-        }
-      }),
-    );
+    const entries = await statDirEntries(abs, dirents);
     entries.sort((a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name));
     return {
       kind: "dir",
