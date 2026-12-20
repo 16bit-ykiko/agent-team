@@ -244,7 +244,7 @@ it("hides all preview controls in production when no distinct previews exist", a
     });
     expect(document.querySelector(".ui-previews-entry")).toBeNull();
     expect(document.querySelector(".status-footer-preview")).toBeNull();
-    expect(document.querySelector(".preview-split")).toBeNull();
+    expect(document.querySelector(".preview-chip")).toBeNull();
     expect(document.querySelector(".task-preview-btn")).toBeNull();
   } finally {
     vi.unstubAllEnvs();

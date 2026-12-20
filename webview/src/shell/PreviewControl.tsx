@@ -4,12 +4,10 @@ import { formatRelative } from "../format";
 import { Icon } from "../panels/Icon";
 import type { PreviewTarget, UiBuildsController } from "./useUiBuilds";
 
-export type HeaderPreviewCompaction = "full" | "compact" | "tight";
+export type HeaderPreviewCompaction = "full" | "compact";
 
 export function previewCompactionFor(width: number): HeaderPreviewCompaction {
-  if (width < 460) return "tight";
-  if (width < 600) return "compact";
-  return "full";
+  return width < 520 ? "compact" : "full";
 }
 
 export function previewDisplayMeta(
@@ -89,44 +87,29 @@ export function PreviewHeaderControl({
   const fullBranch = builds.currentPreview?.branch || builds.currentPreview?.label || "Preview";
 
   return (
-    <div className="preview-split" data-compaction={compaction}>
-      <button
-        ref={triggerRef}
-        type="button"
-        className={`preview-split-main${switcherOpen ? " is-open" : ""}`}
-        aria-expanded={switcherOpen}
-        aria-haspopup="dialog"
-        aria-label={`Preview ${fullBranch}, switch UI build`}
-        title={`Preview · ${fullBranch}`}
-        onClick={onOpenSwitcher}
-      >
-        <Icon name="preview" className="preview-split-icon" />
-        <span className="preview-split-text">
-          <span className="preview-split-kind">Preview</span>
-          {compaction === "full" && branch && (
-            <span className="preview-split-branch clip"> · {branch}</span>
-          )}
-        </span>
-        {builds.pendingPreviewIndicator && (
-          <span className="preview-split-dot" aria-label="Update ready" />
+    <button
+      ref={triggerRef}
+      type="button"
+      className={`preview-chip${switcherOpen ? " is-open" : ""}`}
+      data-compaction={compaction}
+      aria-expanded={switcherOpen}
+      aria-haspopup="dialog"
+      aria-label={`Preview ${fullBranch}, switch UI build`}
+      title={`Preview · ${fullBranch}`}
+      onClick={onOpenSwitcher}
+    >
+      <Icon name="preview" className="preview-chip-icon" />
+      <span className="preview-chip-text">
+        <span className="preview-chip-kind">Preview</span>
+        {compaction === "full" && branch && (
+          <span className="preview-chip-branch clip"> · {branch}</span>
         )}
-        <Icon name="chevronDown" className="preview-split-chevron" />
-      </button>
-      <span className="preview-split-sep" aria-hidden="true" />
-      <button
-        type="button"
-        className="preview-split-exit"
-        title="Return to Production UI"
-        onClick={() => builds.navigate("production")}
-      >
-        <span className="preview-split-exit-full">
-          {compaction === "tight" ? "Prod" : "Production"}
-        </span>
-        <span className="preview-split-exit-mobile" aria-hidden="true">
-          Prod
-        </span>
-      </button>
-    </div>
+      </span>
+      {builds.pendingPreviewIndicator && (
+        <span className="preview-chip-dot" aria-label="Update ready" />
+      )}
+      <Icon name="chevronDown" className="preview-chip-chevron" />
+    </button>
   );
 }
 

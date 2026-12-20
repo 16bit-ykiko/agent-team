@@ -415,11 +415,10 @@ describe("the transcript's rules", () => {
     expect(rule(".input-area").body).toMatch(/background:\s*transparent/);
     expect(rule(".input-row").body).toMatch(/flex-wrap:\s*wrap/);
 
-    // Permanent 44px preview bar styling is gone; header split control is integrated at 30px desktop / 44px mobile inset.
+    // Permanent 44px preview bar styling is gone; header preview chip matches .agents-chip at 30px.
     expect(css).not.toContain('nav#ui-preview[data-managed="true"]');
     expect(css).not.toContain(".ui-previews-entry");
-    expect(rule(".preview-split").body).toMatch(/height:\s*30px/);
-    expect(rule(".preview-split", phone).body).toMatch(/height:\s*44px/);
-    expect(rule(".preview-split", phone).body).toMatch(/width:\s*116px/);
+    expect(rule(".preview-chip").body).toMatch(/height:\s*30px/);
+    expect(rule(".preview-chip").body).toMatch(/border-radius:\s*var\(--radius-control\)/);
   });
 });

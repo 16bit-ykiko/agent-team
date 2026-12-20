@@ -116,7 +116,7 @@ const SEMANTIC_UNIT_SELECTOR = [
   ".sidebar-footer",
   ".status-footer-trigger",
   ".status-footer-preview",
-  ".preview-split",
+  ".preview-chip",
   ".task-preview-btn",
   ".status-chip",
   ".message-header",

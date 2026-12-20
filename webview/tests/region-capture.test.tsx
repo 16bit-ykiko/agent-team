@@ -198,7 +198,7 @@ describe("regionCapture unit tests", () => {
         </div>
         <div class="panel-header">
           <span class="panel-title">agent-team — main</span>
-          <div class="preview-split"><button class="preview-split-main">Preview · demo</button></div>
+          <button class="preview-chip">Preview · demo</button>
           <button class="agents-chip">Alice · idle</button>
         </div>
         <div class="input-area">
@@ -218,8 +218,7 @@ describe("regionCapture unit tests", () => {
     const footerBtn = document.querySelector(".status-footer-trigger")!;
     const header = document.querySelector(".panel-header")!;
     const title = document.querySelector(".panel-title")!;
-    const previewSplit = document.querySelector(".preview-split")!;
-    const previewBtn = document.querySelector(".preview-split-main")!;
+    const previewBtn = document.querySelector(".preview-chip")!;
     const chip = document.querySelector(".agents-chip")!;
     const inputRow = document.querySelector(".input-row")!;
     const draft = document.querySelector("textarea")!;
@@ -233,7 +232,6 @@ describe("regionCapture unit tests", () => {
     vi.spyOn(footerBtn, "getBoundingClientRect").mockReturnValue(rect(12, 750, 176, 40));
     vi.spyOn(header, "getBoundingClientRect").mockReturnValue(rect(200, 0, 600, 50));
     vi.spyOn(title, "getBoundingClientRect").mockReturnValue(rect(210, 10, 150, 24));
-    vi.spyOn(previewSplit, "getBoundingClientRect").mockReturnValue(rect(365, 10, 130, 30));
     vi.spyOn(previewBtn, "getBoundingClientRect").mockReturnValue(rect(365, 10, 90, 30));
     vi.spyOn(chip, "getBoundingClientRect").mockReturnValue(rect(510, 10, 120, 24));
     vi.spyOn(inputRow, "getBoundingClientRect").mockReturnValue(rect(200, 740, 600, 52));

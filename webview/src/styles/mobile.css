@@ -113,45 +113,14 @@
   .panel-header.is-preview-mode .panel-header-top {
     gap: 6px;
   }
-  /* Integrated mobile preview split control: 116px total (72px switcher + 44px Prod),
-     visually inset 30px control inside 44px touch area. */
-  .preview-split {
-    height: 44px;
-    width: 116px;
-    border: 0;
-    background: transparent;
-    border-radius: 0;
-    position: relative;
-    z-index: 0;
+  /* Compact mobile preview pill matching .agents-chip (30px, clean rounded focus/open). */
+  .preview-chip {
+    padding: 0 7px 0 8px;
+    gap: 4px;
   }
-  .preview-split::before {
-    content: "";
-    position: absolute;
-    inset: 7px 0;
-    border-radius: var(--radius-control);
-    background: var(--control-bg);
-    border: 1px solid var(--control-edge);
-    z-index: -1;
-  }
-  .preview-split-main {
-    width: 72px;
-    padding: 0 5px 0 7px;
-    gap: 3px;
-  }
-  .preview-split-icon,
-  .preview-split-branch,
-  .preview-split-exit-full {
+  .preview-chip-icon,
+  .preview-chip-branch {
     display: none;
-  }
-  .preview-split-exit {
-    width: 44px;
-    padding: 0;
-  }
-  .preview-split-exit-mobile {
-    display: inline;
-  }
-  .preview-split-sep {
-    margin: 7px 0;
   }
   .panel-header.is-preview-mode .agents-chip {
     max-width: none;
