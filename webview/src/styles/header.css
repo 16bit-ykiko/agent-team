@@ -465,8 +465,8 @@
   .agents-chip-compact-count {
     display: inline;
   }
-  .ws-archive-btn,
-  .ws-report-btn {
+  .workspace-info-bar .ws-archive-btn,
+  .workspace-info-bar .ws-report-btn {
     display: none;
   }
 }

@@ -187,8 +187,8 @@
   .pr-closed .pr-number {
     color: var(--error);
   }
-  .ws-archive-btn,
-  .ws-report-btn {
+  .workspace-info-bar .ws-archive-btn,
+  .workspace-info-bar .ws-report-btn {
     display: none;
   }
   .archived-banner {

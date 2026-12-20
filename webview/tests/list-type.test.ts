@@ -301,6 +301,16 @@ describe("the lists' type", () => {
     )!;
     expect(mobileHeader.body).toMatch(/font-size:\s*var\(--fs-meta\)/);
   });
+
+  it("hides desktop-only workspace info buttons on mobile with specificity matching .workspace-info-bar .btn-ghost", () => {
+    const mobileHidden = all
+      .filter((r) => r.media === PHONE && /display:\s*none/.test(r.body))
+      .flatMap((r) => r.selectors);
+    expect(mobileHidden).toContain(".workspace-info-bar .ws-archive-btn");
+    expect(mobileHidden).toContain(".workspace-info-bar .ws-report-btn");
+    expect(mobileHidden).toContain(".workspace-info-bar .ws-board-btn");
+    expect(mobileHidden).toContain(".workspace-info-bar .wb-reopen-btn");
+  });
 });
 
 describe("the bundled font", () => {

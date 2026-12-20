@@ -1,4 +1,4 @@
-import { memo, useContext, useState } from "react";
+import { memo, useContext, useState, type ReactNode } from "react";
 import type { StreamEvent } from "../../state/useServer";
 import { toolNameOf, toolSummary } from "../../state/stream";
 import { formatDuration, formatRunTime } from "../../format";
@@ -28,6 +28,22 @@ function afterFirstLine(content: string): string {
 
 function resultLabel(len: number): string {
   return len > 1000 ? `${Math.round(len / 1000)}k chars` : `${len} chars`;
+}
+
+// Insert <wbr> after "/" so WebKit breaks long file paths at directory
+// boundaries instead of bailing out early at an earlier hyphen.
+function formatWrappableSummary(text: string): ReactNode {
+  if (!text.includes("/")) return text;
+  const parts = text.split("/");
+  const out: ReactNode[] = [];
+  for (let i = 0; i < parts.length; i++) {
+    if (i > 0) {
+      out.push("/");
+      out.push(<wbr key={i} />);
+    }
+    if (parts[i]) out.push(parts[i]);
+  }
+  return out;
 }
 
 function formatSize(len: number): string {
@@ -121,7 +137,7 @@ export const EventItem = memo(function EventItem({
       {isToolUse && summary && (
         <div className="event-summary-line">
           {!summaryCut && <CopyButton text={() => summary} />}
-          <code>{summary}</code>
+          <code>{formatWrappableSummary(summary)}</code>
         </div>
       )}
       {(bodyMissing || (toolBodyMissing && !bodyOpen)) && (

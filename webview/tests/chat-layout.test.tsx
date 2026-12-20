@@ -101,7 +101,10 @@ describe("the transcript", () => {
       />,
     ).container;
     expect(write.querySelector(".event-row .event-chip")!.textContent).toBe("Write");
-    expect(write.querySelector(".event-summary-line code")!.textContent).toBe(path);
+    const summaryCode = write.querySelector(".event-summary-line code")!;
+    expect(summaryCode.textContent).toBe(path);
+    // Slash boundaries get <wbr> so WebKit wraps at "/" instead of retreating to an earlier hyphen.
+    expect(summaryCode.querySelectorAll("wbr").length).toBe(path.split("/").length - 1);
     // The body is the file's content, without the path again.
     expect(write.querySelector(".event-content")!.textContent).not.toContain(path);
     // A Bash call has no summary: its command is the body already.
