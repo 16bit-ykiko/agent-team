@@ -53,22 +53,29 @@ export function useServer() {
     prefix: "",
     dirs: [],
   });
-  const buildIdRef = useRef<string | null>(null);
+  const pendingWork = useRef<() => "busy" | "draft" | null>(() => null);
+  const [build, setBuild] = useState<{ loaded: string; current: string }>();
+  const loaded = useRef<string>(undefined);
+  const reloading = useRef(false);
   const handleServerMessage = useCallback(
     (msg: Record<string, unknown>) => {
       switch (msg.type) {
         case "init": {
           const buildId = msg.buildId as string | undefined;
-          if (buildId && buildIdRef.current && buildIdRef.current !== buildId) {
-            // The server was redeployed while we were connected; pick up the
-            // new bundle instead of running stale code against it.
-            try {
-              sessionStorage.setItem(AUTO_RELOAD, "1");
-            } catch {}
-            window.location.reload();
-            return;
+          if (buildId && !import.meta.env.DEV) {
+            loaded.current ||=
+              document.querySelector<HTMLMetaElement>('meta[name="agent-team-build"]')?.content ||
+              buildId;
+            setBuild({ loaded: loaded.current, current: buildId });
+            if (loaded.current !== buildId && !pendingWork.current() && !reloading.current) {
+              reloading.current = true;
+              try {
+                sessionStorage.setItem(AUTO_RELOAD, "1");
+              } catch {}
+              window.location.reload();
+              return;
+            }
           }
-          if (buildId) buildIdRef.current = buildId;
 
           scheduler.flush();
           dispatch({ type: "frame", frame: msg });
@@ -246,6 +253,8 @@ export function useServer() {
   }, [useMock, useReplay, handleServerMessage]);
 
   return {
+    build,
+    pendingWork,
     workspaces,
     projects,
     issues,

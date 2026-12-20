@@ -22,13 +22,13 @@ export function useSuggestions(
   const { setText, insertText, send } = composer;
   const [caret, setCaret] = useState<number | null>(null);
   const [index, setIndex] = useState(0);
-  const composingRef = useRef(false);
+  const { composingRef } = composer;
   const compositionEndTsRef = useRef(0);
   useLayoutEffect(() => {
     setCaret(null);
     composingRef.current = false;
     compositionEndTsRef.current = 0;
-  }, [activeWs.id, pickMode]);
+  }, [activeWs.id, pickMode, composingRef]);
   const token = caret === null || pickMode ? null : tokenAt(text, caret);
   const mentionAgents =
     token?.prefix === "@"

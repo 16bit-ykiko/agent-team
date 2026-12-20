@@ -123,6 +123,7 @@ export interface VoiceRecorderController {
   level: number;
   error: string | null;
   canRetry: boolean;
+  isBusy: () => boolean;
   start: () => void;
   cancel: () => void;
   finish: (mode: VoiceFinishMode) => void;
@@ -474,6 +475,7 @@ export function useVoiceRecorder({
     level,
     error,
     canRetry: Boolean(failedClip),
+    isBusy: () => Boolean(acquiringRef.current || recorderRef.current || pending.current),
     start,
     cancel,
     finish,

@@ -11,13 +11,10 @@ const RECONNECT_DELAY_MS = 2_000;
 // load, so it is no sign that someone is at the screen.
 export const AUTO_RELOAD = "agentTeamAutoReload";
 
-function resolveWsUrl(): string {
-  const loc = window.location;
-  if (loc.port === "5173" || loc.port === "9800") {
-    return `ws://${loc.hostname}:9800`;
-  }
-  const proto = loc.protocol === "https:" ? "wss:" : "ws:";
-  return `${proto}//${loc.host}${loc.pathname}`;
+export function resolveWsUrl(href = window.location.href): string {
+  const url = new URL("./ws", href);
+  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+  return url.href;
 }
 
 export function useConnection(enabled: boolean, receive: (frame: Record<string, unknown>) => void) {

@@ -46,6 +46,19 @@ class Drafts {
     };
   };
 
+  isSending() {
+    return this.sending.size > 0;
+  }
+
+  hasPendingWork() {
+    return (
+      this.isSending() ||
+      [...this.entries.values()].some(
+        (d) => d.text.length > 0 || d.context.length > 0 || d.uploading,
+      )
+    );
+  }
+
   get(id: string) {
     return this.entries.get(id) ?? empty;
   }
@@ -164,6 +177,7 @@ export function useComposer(
   { workspaces, sendMessage }: Server,
   textareaRef: React.RefObject<HTMLTextAreaElement | null>,
 ) {
+  const composingRef = useRef(false);
   const [drafts] = useState(() => new Drafts());
   const id = activeWsId ?? "";
   const context = useSyncExternalStore(drafts.subscribe, () => drafts.get(id).context);
@@ -231,6 +245,7 @@ export function useComposer(
   );
   const getText = useCallback((wsId: string) => drafts.get(wsId).text, [drafts]);
   return {
+    composingRef,
     drafts,
     id,
     focus,

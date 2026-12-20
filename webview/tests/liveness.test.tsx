@@ -70,6 +70,53 @@ describe("connection liveness", () => {
     vi.useRealTimers();
   });
 
+  it("uses the embedded ID and still applies init while work is pending", () => {
+    vi.stubEnv("DEV", false);
+    const meta = document.createElement("meta");
+    meta.name = "agent-team-build";
+    meta.content = "loaded";
+    document.head.appendChild(meta);
+    try {
+      const { result } = renderHook(() => useServer());
+      result.current.pendingWork.current = () => "draft";
+      const first = FakeSocket.instances.at(-1)!;
+      first.receive({ ...init, buildId: "new", workspaces: [W] });
+      expect(result.current.build).toEqual({ loaded: "loaded", current: "new" });
+      expect(result.current.workspaces[0].id).toBe("w");
+      first.receive({ ...init, buildId: "newer", config: { ...init.config, voiceEnabled: true } });
+      expect(result.current.voiceEnabled).toBe(true);
+      expect(result.current.build?.loaded).toBe("loaded");
+      expect(sessionStorage.getItem("agentTeamAutoReload")).toBeNull();
+    } finally {
+      meta.remove();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("reloads once on a clean reconnect and leaves the attendance flag", () => {
+    vi.stubEnv("DEV", false);
+    const reload = vi.fn();
+    const { ws } = connected();
+    try {
+      ws.receive({ ...init, buildId: "a" });
+      const original = window;
+      vi.stubGlobal(
+        "window",
+        Object.create(original, {
+          location: { value: { href: original.location.href, reload } },
+        }) as Window,
+      );
+      ws.receive({ ...init, buildId: "b" });
+      ws.receive({ ...init, buildId: "b" });
+      expect(reload).toHaveBeenCalledOnce();
+      expect(sessionStorage.getItem("agentTeamAutoReload")).toBe("1");
+    } finally {
+      sessionStorage.removeItem("agentTeamAutoReload");
+      vi.unstubAllEnvs();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("replaces a socket that stops answering when the app returns to the foreground", () => {
     const { result } = renderHook(() => useServer());
     const first = FakeSocket.instances[0];

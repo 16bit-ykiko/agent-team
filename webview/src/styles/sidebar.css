@@ -547,3 +547,101 @@
   background: var(--bg-active);
   color: var(--text-primary);
 }
+
+.ui-previews-entry,
+.ui-picker button,
+.ui-update button {
+  border: 0;
+  background: transparent;
+  color: var(--accent-hover);
+  padding: 0 12px;
+  min-height: 44px;
+  cursor: pointer;
+  font-size: var(--fs-name);
+}
+.ui-previews-entry {
+  text-align: left;
+  flex-shrink: 0;
+  border-top: 1px solid var(--border);
+  color: var(--text-primary);
+  padding-left: 16px;
+}
+.ui-previews-entry:hover,
+.ui-picker button:hover,
+.ui-update button:hover {
+  background: var(--bg-hover);
+}
+.ui-update {
+  position: absolute;
+  top: calc(6px + env(safe-area-inset-top, 0px));
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  padding-left: 14px;
+  font-size: var(--fs-name);
+  white-space: nowrap;
+  color: var(--text-strong);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-lg);
+  z-index: 110;
+}
+.dialog-overlay.ui-picker {
+  z-index: 150;
+}
+.ui-picker .dialog {
+  width: 420px;
+  padding: 8px 12px 12px;
+  max-height: 75dvh;
+}
+.ui-picker header,
+.ui-target {
+  display: flex;
+  align-items: center;
+}
+.ui-picker strong {
+  margin-right: auto;
+  padding-left: 12px;
+  color: var(--text-strong);
+}
+.ui-picker p,
+.ui-picker small {
+  display: block;
+  color: var(--text-secondary);
+  font-size: var(--fs-text);
+}
+.ui-picker p {
+  padding: 0 12px 12px;
+}
+.ui-picker small {
+  margin-top: 4px;
+}
+.ui-picker .ui-target {
+  width: 100%;
+  border-radius: var(--radius);
+  color: var(--text-strong);
+  text-align: left;
+  padding: 12px;
+  gap: 12px;
+  justify-content: space-between;
+}
+.ui-target[aria-current="true"] {
+  background: var(--accent-soft);
+}
+.ui-target b {
+  color: var(--success);
+  font-size: var(--fs-meta);
+}
+@media (max-width: 768px) {
+  .dialog-overlay.ui-picker {
+    align-items: flex-end;
+  }
+  .ui-picker .dialog {
+    max-width: 100%;
+    width: 100%;
+    padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+    border-radius: 16px 16px 0 0;
+  }
+}

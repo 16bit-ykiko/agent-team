@@ -335,3 +335,27 @@ it("uses a clean PNG suffix after compression fails", async () => {
     /^[a-zA-Z0-9_-]+\.png$/,
   );
 });
+
+it.each(["text", "image", "quote", "attached", "selected", "composition", "send"])(
+  "guards manual reload during %s across the composer",
+  (kind) => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const alert = vi.spyOn(window, "alert").mockImplementation(() => {});
+    if (kind === "text") edit("draft");
+    if (kind === "image") image("unsent.png");
+    if (kind === "quote") click("#msg-m20 .btn-quote");
+    if (kind === "attached") attach("m20");
+    if (kind === "selected") {
+      click(".btn-pick-toggle");
+      click("#msg-m20 .pick-msg-toggle");
+    } else if (kind === "composition") fireEvent.compositionStart(input());
+    else if (kind === "send") {
+      edit("sending");
+      fireEvent(window, new Event("online"));
+      click(".btn-primary-slot");
+    } else select("beta");
+    fireEvent(window, new Event("ui:reload"));
+    if (["composition", "send"].includes(kind)) expect(alert).toHaveBeenCalledTimes(1);
+    else expect(confirm).toHaveBeenCalledTimes(1);
+  },
+);

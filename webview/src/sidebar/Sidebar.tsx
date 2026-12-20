@@ -41,6 +41,7 @@ export interface SidebarProps {
   onCreate: () => void;
   // Create a workspace in a group's folder (the "+" on the group header).
   onCreateIn: (cwd: string) => void;
+  onPreviews?: () => void;
   onReplayDemo: () => void;
   // Save a layout snapshot on the server (see debugSnapshot.ts).
   onDebugSnapshot: () => void;
@@ -322,6 +323,11 @@ export const Sidebar = memo(function Sidebar(p: SidebarProps) {
           {live.map((g) => renderGroup(g))}
           {renderArchives(renderGroup)}
         </div>
+      )}
+      {p.onPreviews && (
+        <button className="ui-previews-entry" onClick={p.onPreviews}>
+          UI Previews
+        </button>
       )}
       {p.systemStatus && (
         <SystemStatusPanel

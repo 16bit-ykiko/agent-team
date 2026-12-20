@@ -47,9 +47,10 @@ it("discovers published registered worktrees only and rechecks releases inside t
   publish(sibling, "first");
   const [a, b] = await Promise.all([previews.list(), previews.list()]);
   expect(a[0].assets).toBe(b[0].assets);
+  expect(a[0].info.id).toMatch(/^[a-f0-9]{8}$/);
   expect(a.map((t) => t.info)).toEqual([
     {
-      id: expect.stringMatching(/^[a-f0-9]{8}$/),
+      id: a[0].info.id,
       label: "other tree",
       branch: "feature/test",
       buildId: "first",

@@ -56,7 +56,8 @@ export class LazyView extends Component<Props, { failed: boolean }> {
     const { children, name, closeBoard } = this.props;
     const status = this.state.failed ? (
       <div className="file-note" role="alert">
-        Could not load {name}. <button onClick={() => window.location.reload()}>Reload page</button>
+        Could not load {name}.{" "}
+        <button onClick={() => window.dispatchEvent(new Event("ui:reload"))}>Reload page</button>
       </div>
     ) : (
       <div className="file-note" role="status">

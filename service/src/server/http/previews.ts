@@ -112,7 +112,8 @@ export function previewHtml(html: string, label: string, buildId: string) {
 #ui-preview{position:absolute;top:0;left:0;right:0;z-index:2147483647;display:flex;align-items:center;gap:8px;padding:env(safe-area-inset-top,0px) 12px 0;background:#373040;color:#f5eaff;font:14px system-ui}
 #ui-preview strong{flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 #ui-preview button,#ui-preview a{font:inherit;color:inherit;background:none;border:0;padding:0 8px;line-height:44px;cursor:pointer}
-#ui-preview~#root{position:relative;top:calc(44px + env(safe-area-inset-top,0px));height:calc(100% - 44px - env(safe-area-inset-top,0px))}
+#ui-preview~#root{position:relative;top:44px;height:calc(100% - 44px)}
+@media(max-width:768px),(max-height:500px){#ui-preview~#root .sidebar{top:calc(var(--app-offset,0px) + 44px);height:calc(var(--app-height,100%) - 44px)}}
 </style><nav id="ui-preview"><strong>◉ ${escaped}</strong><span role="status"></span><button>Reload</button><a href="../../">Exit</a></nav>
 <script>(() => {
  const bar=document.getElementById("ui-preview"),status=bar.querySelector("span");

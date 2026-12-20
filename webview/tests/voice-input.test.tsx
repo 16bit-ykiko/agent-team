@@ -1,3 +1,4 @@
+import { deferred } from "./deferred";
 import { FakeSocket } from "./fakeSocket";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { render, act, fireEvent } from "@testing-library/react";
@@ -150,6 +151,33 @@ describe("keyboard-less mobile voice input", () => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     vi.useRealTimers();
+  });
+
+  it("guards acquisition, recording, transcription and a retryable clip", async () => {
+    const alert = vi.spyOn(window, "alert").mockImplementation(() => {});
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const reload = () => fireEvent(window, new Event("ui:reload"));
+    const stream = deferred<FakeStream>();
+    const response = deferred<Response>();
+    getUserMedia.mockReturnValueOnce(stream.promise);
+    fetchMock.mockReturnValueOnce(response.promise);
+    bootApp(true);
+    fireEvent.click(document.querySelector(".btn-voice")!);
+    reload();
+    await act(async () => {
+      stream.resolve(new FakeStream());
+      await stream.promise;
+    });
+    reload();
+    fireEvent.click(document.querySelector(".voice-btn-done")!);
+    reload();
+    expect(alert).toHaveBeenCalledTimes(3);
+    await act(async () => {
+      response.resolve(new Response("{}", { status: 503 }));
+      await response.promise;
+    });
+    reload();
+    expect(confirm).toHaveBeenCalledTimes(1);
   });
 
   it("hides the mic button when voiceEnabled is false and toggles live via config_update", () => {

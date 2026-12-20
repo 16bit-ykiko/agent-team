@@ -65,6 +65,26 @@ export function Composer(props: ComposerProps) {
     onNotice: setNotice,
   });
 
+  const { pendingWork } = props.server;
+  const { drafts, composingRef } = composer;
+  const selected = props.picks.draftPicks.length;
+  useLayoutEffect(() => {
+    pendingWork.current = () => {
+      if (voice.isBusy() || drafts.isSending() || composingRef.current) return "busy";
+      if (
+        voice.canRetry ||
+        selected ||
+        drafts.hasPendingWork() ||
+        document.querySelector(".dialog input, .dialog textarea, .bp-name-input")
+      )
+        return "draft";
+      return null;
+    };
+    return () => {
+      pendingWork.current = () => null;
+    };
+  }, [pendingWork, voice, drafts, composingRef, selected]);
+
   const { phase: voicePhase, cancel: cancelVoice } = voice;
   useEffect(() => {
     if (pickMode && voicePhase !== "idle") cancelVoice();

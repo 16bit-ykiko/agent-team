@@ -32,3 +32,11 @@ describe("PWA metadata", () => {
     expect(shipped).toContain("icons/apple-touch-icon.png");
   });
 });
+
+it("resolves the installed app to production under a reverse proxy", () => {
+  const preview = new URL("https://host/80493545-prefix/preview/abcd1234/");
+  const manifest = new URL("../../manifest.webmanifest", preview);
+  const { start_url, scope } = JSON.parse(manifestRaw) as { start_url: string; scope: string };
+  for (const value of [start_url, scope])
+    expect(new URL(value, manifest).href).toBe("https://host/80493545-prefix/");
+});

@@ -1,7 +1,8 @@
-import { lazy, useCallback, useMemo } from "react";
+import { lazy, useCallback, useMemo, useState } from "react";
 import { useServer } from "./state/useServer";
 import { SidePanel } from "./panels/SidePanel";
 import { Rail } from "./panels/Rail";
+import { UiBuilds } from "./shell/UiBuilds";
 import { LazyView } from "./shell/LazyView";
 import type { CodeQuote } from "./panels/FilesPanel";
 import { SessionLinkContext } from "./chat/messages";
@@ -29,6 +30,9 @@ const FilesPanel = lazy(async () => ({
 
 export function App() {
   const server = useServer();
+  const [picker, setPicker] = useState(false);
+  const openPreviews = useCallback(() => setPicker(true), []);
+  const closePreviews = useCallback(() => setPicker(false), []);
   const {
     workspaces,
     projects,
@@ -142,6 +146,13 @@ export function App() {
   return (
     <SessionLinkContext.Provider value={sessionLinks}>
       <div className="app" ref={appRef}>
+        <UiBuilds
+          build={server.build}
+          pendingWork={server.pendingWork}
+          activeWsId={activeWsId}
+          open={picker}
+          close={closePreviews}
+        />
         <Notices overlays={overlays} server={server} />
         {(sidebarOpen || sidebarShield) && (
           <div
@@ -173,6 +184,7 @@ export function App() {
             onJump={jumpToMessage}
             onCreate={onCreateWorkspace}
             onCreateIn={onCreateWorkspaceIn}
+            onPreviews={import.meta.env.DEV ? undefined : openPreviews}
             onReplayDemo={onReplayDemo}
             onPurgeArchived={onPurgeArchived}
             onArchiveProject={onArchiveProject}
