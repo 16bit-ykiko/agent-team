@@ -9,7 +9,9 @@
     "webview"
   ],
   "scripts": {
-    "build": "npm run build -w webview && npm run build -w service",
+    "build": "npm run build -w service && npm run build -w webview",
+    "build:ui": "node scripts/build-web.mjs",
+    "preview:ui": "node scripts/build-web.mjs --preview",
     "test": "node scripts/test.mjs",
     "typecheck": "tsc -p tsconfig.json && npm run typecheck --workspaces",
     "lint": "eslint .",

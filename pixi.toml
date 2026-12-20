@@ -16,7 +16,7 @@ build-webview = { cmd = "npm run build", cwd = "webview" }
 build-service = { cmd = "npm run build", cwd = "service" }
 
 # Build everything (server needs dist/webview to serve)
-build = { depends-on = ["build-webview", "build-service"] }
+build = { cmd = "npm run build" }
 
 # Run the server (serves HTTP + WS on :9800)
 serve = { cmd = "node dist/server.js", depends-on = ["build"] }
