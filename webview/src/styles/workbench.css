@@ -287,14 +287,7 @@
 }
 
 .wb-split-handle {
-  margin-left: -2px;
-  margin-right: -2px;
   z-index: 5;
-}
-.resize-handle:focus-visible {
-  outline: none;
-  background: var(--accent);
-  opacity: 0.7;
 }
 
 .wb-reopen-btn,

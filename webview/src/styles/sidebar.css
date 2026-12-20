@@ -11,19 +11,38 @@
 }
 
 .resize-handle {
-  width: 4px;
+  width: 6px;
   cursor: col-resize;
   background: transparent;
   flex-shrink: 0;
   position: relative;
-  margin-left: -2px;
-  margin-right: -2px;
+  margin-left: -3px;
+  margin-right: -3px;
   z-index: 2;
 }
-.resize-handle:hover,
-.resize-handle:active {
+.resize-handle::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 2px;
+  transform: translateX(-50%);
   background: var(--accent);
-  opacity: 0.6;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease 0.08s;
+}
+.resize-handle:hover::after {
+  opacity: 0.65;
+}
+.resize-handle:active::after,
+.resize-handle:focus-visible::after {
+  opacity: 0.85;
+  transition-delay: 0s;
+}
+.resize-handle:focus-visible {
+  outline: none;
 }
 
 /* ---- Stacked collapsible panes (Workspaces + Files) --------------------- */
@@ -220,22 +239,29 @@
   top: -3px;
   bottom: -3px;
 }
-.sidebar-pane-sash:hover,
-.sidebar-pane-sash:active,
-.sidebar-pane-sash:focus-visible {
-  outline: none;
-  background: var(--accent);
-}
-.sidebar-pane-sash:hover::after,
-.sidebar-pane-sash:active::after {
+.sidebar-pane-sash::after {
   content: "";
   position: absolute;
   left: 0;
   right: 0;
-  top: -1px;
-  height: 3px;
+  top: 50%;
+  height: 2px;
+  transform: translateY(-50%);
   background: var(--accent);
-  opacity: 0.7;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease 0.08s;
+}
+.sidebar-pane-sash:hover::after {
+  opacity: 0.65;
+}
+.sidebar-pane-sash:active::after,
+.sidebar-pane-sash:focus-visible::after {
+  opacity: 0.85;
+  transition-delay: 0s;
+}
+.sidebar-pane-sash:focus-visible {
+  outline: none;
 }
 
 /* Shared compact overflow / scope popover menus inside the sidebar. */
