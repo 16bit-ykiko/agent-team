@@ -120,6 +120,98 @@
   gap: 8px;
   width: 100%;
 }
+.pick-shell.is-box-armed {
+  position: relative;
+  z-index: 145;
+}
+
+/* Whole-page one-shot Box capture overlay (touch-action: none set before gesture) */
+.box-capture-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 140;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: crosshair;
+  background: rgba(15, 18, 24, 0.14);
+}
+.box-live-rect {
+  position: fixed;
+  pointer-events: none;
+  border-radius: 4px;
+}
+.box-live-rect.intent-ask {
+  background: var(--ink-ask);
+  --box-tick-color: var(--warning);
+}
+.box-live-rect.intent-adopt {
+  background: var(--ink-adopt);
+  --box-tick-color: var(--success);
+}
+.box-live-rect.intent-fix {
+  background: var(--ink-fix);
+  --box-tick-color: var(--error);
+}
+.box-tick {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  border-color: var(--box-tick-color);
+  border-style: solid;
+  border-width: 0;
+}
+.box-tick-tl {
+  top: -1px;
+  left: -1px;
+  border-top-width: 2px;
+  border-left-width: 2px;
+  border-top-left-radius: 3px;
+}
+.box-tick-tr {
+  top: -1px;
+  right: -1px;
+  border-top-width: 2px;
+  border-right-width: 2px;
+  border-top-right-radius: 3px;
+}
+.box-tick-bl {
+  bottom: -1px;
+  left: -1px;
+  border-bottom-width: 2px;
+  border-left-width: 2px;
+  border-bottom-left-radius: 3px;
+}
+.box-tick-br {
+  bottom: -1px;
+  right: -1px;
+  border-bottom-width: 2px;
+  border-right-width: 2px;
+  border-bottom-right-radius: 3px;
+}
+
+.pick-box-hint {
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(35, 40, 49, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: var(--control-fg);
+  font-size: 12px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25);
+  pointer-events: none;
+}
+
+.pick-tray-thumb {
+  width: 34px;
+  height: 34px;
+  border-radius: 6px;
+  object-fit: cover;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  flex-shrink: 0;
+}
+.pick-tray-capture-tag {
+  color: var(--action-top);
+}
 
 .pick-tray {
   width: 100%;
@@ -405,6 +497,16 @@
 }
 .pick-dock-danger {
   color: var(--danger-fg);
+}
+.pick-dock-box {
+  width: 36px;
+}
+.pick-dock-box.is-active {
+  background: var(--control-selected);
+  color: var(--action-top);
+}
+.pick-bar.is-box-armed {
+  border-color: rgba(169, 188, 240, 0.35);
 }
 .pick-dock-text {
   height: 36px;
@@ -809,21 +911,25 @@
   }
 }
 
-@media (max-width: 360px) {
+@media (max-width: 380px) {
   .pick-bar {
     padding: 3px 4px;
     gap: 1px;
   }
   .pick-dock-icon,
   .pick-dock-mic {
-    width: 36px;
-    min-width: 36px;
-    padding: 0 4px;
+    width: 34px;
+    min-width: 34px;
+    padding: 0 3px;
   }
   .pick-pen-btn {
-    min-width: 38px;
+    min-width: 40px;
     padding: 0 5px;
     font-size: 12px;
+  }
+  .pick-count-btn {
+    min-width: 32px;
+    padding: 0 3px;
   }
 }
 

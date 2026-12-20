@@ -1,0 +1,403 @@
+import { FakeSocket } from "./fakeSocket";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { render, act, fireEvent } from "@testing-library/react";
+import { App } from "../src/App";
+import { capturePageRegion, renderedMediaContentRect } from "../src/chat/regionCapture";
+import type { AgentInfo, Message } from "../src/state/useServer";
+
+function rect(left: number, top: number, width: number, height: number): DOMRect {
+  return {
+    left,
+    top,
+    width,
+    height,
+    right: left + width,
+    bottom: top + height,
+    x: left,
+    y: top,
+    toJSON: () => ({}),
+  };
+}
+
+const AGENT: AgentInfo = {
+  id: "a1",
+  name: "Alice",
+  model: "claude-opus-5-5",
+  avatar: "🤖",
+  color: "#528bff",
+  isDefault: true,
+};
+
+describe("regionCapture unit tests", () => {
+  let blobSeq = 0;
+
+  beforeEach(() => {
+    blobSeq = 0;
+    vi.stubGlobal(
+      "URL",
+      class extends URL {
+        static createObjectURL() {
+          return `blob:crop-${++blobSeq}`;
+        }
+        static revokeObjectURL = vi.fn();
+      },
+    );
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    document.body.innerHTML = "";
+  });
+
+  it("computes actual image content rect accounting for object-fit: contain letterboxing", () => {
+    const img = document.createElement("img");
+    img.style.objectFit = "contain";
+    document.body.appendChild(img);
+    vi.spyOn(img, "getBoundingClientRect").mockReturnValue(rect(100, 50, 200, 200));
+
+    // 400x200 landscape image inside a 200x200 box -> drawn at 200x100 centered vertically (top = 100)
+    const r = renderedMediaContentRect(img, 400, 200);
+    expect(r).toEqual({ left: 100, top: 100, width: 200, height: 100 });
+  });
+
+  it("crops origin-clean images with canvas and falls back cleanly for cross-origin images", async () => {
+    document.body.innerHTML = `
+      <div class="app">
+        <div id="msg-m1" class="message">
+          <div class="ink-layer"></div>
+          <span class="media-image-wrap" data-media-path="shots/ui.png">
+            <img id="same" src="/uploads/ui.png" alt="UI screenshot" />
+          </span>
+          <span class="media-image-wrap" data-media-path="https://cdn.other.test/pic.png">
+            <img id="xorigin" src="https://cdn.other.test/pic.png" alt="Remote pic" />
+          </span>
+        </div>
+      </div>
+    `;
+    const app = document.querySelector(".app")!;
+    const layer = document.querySelector(".ink-layer")!;
+    vi.spyOn(layer, "getBoundingClientRect").mockReturnValue(rect(0, 0, 400, 400));
+
+    const sameImg = document.getElementById("same") as HTMLImageElement;
+    Object.defineProperty(sameImg, "complete", { value: true });
+    Object.defineProperty(sameImg, "naturalWidth", { value: 400 });
+    Object.defineProperty(sameImg, "naturalHeight", { value: 200 });
+    vi.spyOn(sameImg, "getBoundingClientRect").mockReturnValue(rect(0, 0, 200, 100));
+
+    const xImg = document.getElementById("xorigin") as HTMLImageElement;
+    Object.defineProperty(xImg, "complete", { value: true });
+    Object.defineProperty(xImg, "naturalWidth", { value: 400 });
+    Object.defineProperty(xImg, "naturalHeight", { value: 200 });
+    vi.spyOn(xImg, "getBoundingClientRect").mockReturnValue(rect(0, 200, 200, 100));
+
+    const drawImage = vi.fn();
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      drawImage,
+    } as unknown as CanvasRenderingContext2D);
+    vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((cb, type) =>
+      cb(new Blob(["png-bytes"], { type: type ?? "image/png" })),
+    );
+
+    const msgs: Message[] = [
+      { id: "m1", kind: "agent", agentId: "a1", content: "", timestamp: 1, status: "done" },
+    ];
+
+    // Origin-clean image -> produces File + previewUrl + hasVisual: true
+    const sameRes = await capturePageRegion(
+      { left: 50, top: 25, width: 100, height: 50 },
+      app,
+      "fix",
+      [AGENT],
+      msgs,
+    );
+    expect(sameRes).not.toBeNull();
+    expect(sameRes!.intent).toBe("fix");
+    expect(sameRes!.region?.hasVisual).toBe(true);
+    expect(sameRes!.region?.file).toBeInstanceOf(File);
+    expect(sameRes!.region?.previewUrl).toBe("blob:crop-1");
+    expect(sameRes!.region?.crop).toEqual({ x: 0.25, y: 0.25, width: 0.5, height: 0.5 });
+    expect(drawImage).toHaveBeenCalledWith(sameImg, 100, 50, 200, 100, 0, 0, 200, 100);
+
+    // Cross-origin image -> no canvas draw, falls back cleanly to structured asset + normalized crop
+    drawImage.mockClear();
+    const xRes = await capturePageRegion(
+      { left: 50, top: 225, width: 100, height: 50 },
+      app,
+      "ask",
+      [AGENT],
+      msgs,
+    );
+    expect(xRes).not.toBeNull();
+    expect(xRes!.region?.hasVisual).toBe(false);
+    expect(drawImage).not.toHaveBeenCalled();
+    expect(xRes!.markdown).toContain("https://cdn.other.test/pic.png");
+    expect(xRes!.markdown).toContain("x=25%, y=25%, w=50%, h=50%");
+  });
+
+  it("captures Mermaid diagrams with source, SVG inverse coordinates, and intersecting node labels", async () => {
+    document.body.innerHTML = `
+      <div class="app">
+        <div id="msg-m1" class="message">
+          <div class="ink-layer"></div>
+          <div class="mermaid-block" data-mermaid-source="graph TD&#10;  A[Worker] --> B[Upload]">
+            <div class="mermaid-diagram">
+              <svg viewBox="0 0 200 100">
+                <text id="t1">Worker</text>
+                <text id="t2">Upload</text>
+              </svg>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+    const app = document.querySelector(".app")!;
+    const mermaid = document.querySelector(".mermaid-block")!;
+    const diagram = document.querySelector(".mermaid-diagram")!;
+    const svg = document.querySelector("svg")!;
+    const t1 = document.getElementById("t1")!;
+    const t2 = document.getElementById("t2")!;
+
+    vi.spyOn(mermaid, "getBoundingClientRect").mockReturnValue(rect(0, 0, 200, 100));
+    vi.spyOn(diagram, "getBoundingClientRect").mockReturnValue(rect(0, 0, 200, 100));
+    vi.spyOn(t1, "getBoundingClientRect").mockReturnValue(rect(20, 20, 50, 20));
+    vi.spyOn(t2, "getBoundingClientRect").mockReturnValue(rect(130, 60, 50, 20));
+    svg.getScreenCTM = () =>
+      ({
+        inverse: () => ({ a: 2, b: 0, c: 0, d: 2, e: 0, f: 0 }),
+      }) as unknown as DOMMatrix;
+
+    const res = await capturePageRegion(
+      { left: 10, top: 10, width: 80, height: 40 },
+      app,
+      "adopt",
+      [AGENT],
+      [{ id: "m1", kind: "agent", agentId: "a1", content: "", timestamp: 1, status: "done" }],
+    );
+    expect(res).not.toBeNull();
+    expect(res!.region?.surface).toBe("Mermaid 图表");
+    expect(res!.markdown).toContain("框内节点：Worker");
+    expect(res!.markdown).not.toContain("框内节点：Worker、Upload");
+    expect(res!.markdown).toContain("SVG(20, 20, 160×80)");
+    expect(res!.markdown).toContain("```mermaid");
+  });
+
+  it("captures arbitrary non-message page regions (header, step cards) while excluding sensitive inputs and Dock", async () => {
+    document.body.innerHTML = `
+      <div class="app">
+        <div class="panel-header">
+          <span class="panel-title">agent-team — main</span>
+          <button class="agents-chip">Alice · idle</button>
+        </div>
+        <div class="input-area">
+          <textarea>Secret WIP draft</textarea>
+          <div class="pick-shell"><button>提问</button></div>
+        </div>
+        <input type="password" value="s3cr3t" />
+      </div>
+    `;
+    const app = document.querySelector(".app")!;
+    const title = document.querySelector(".panel-title")!;
+    const chip = document.querySelector(".agents-chip")!;
+    const draft = document.querySelector("textarea")!;
+    const dockBtn = document.querySelector(".pick-shell button")!;
+    vi.spyOn(app, "getBoundingClientRect").mockReturnValue(rect(0, 0, 390, 844));
+    vi.spyOn(title, "getBoundingClientRect").mockReturnValue(rect(10, 10, 150, 24));
+    vi.spyOn(chip, "getBoundingClientRect").mockReturnValue(rect(200, 10, 120, 24));
+    vi.spyOn(draft, "getBoundingClientRect").mockReturnValue(rect(10, 10, 150, 24));
+    vi.spyOn(dockBtn, "getBoundingClientRect").mockReturnValue(rect(10, 10, 150, 24));
+
+    const res = await capturePageRegion(
+      { left: 0, top: 0, width: 350, height: 50 },
+      app,
+      "ask",
+      [AGENT],
+      [],
+    );
+    expect(res).not.toBeNull();
+    expect(res!.messageId).toBe("__page__");
+    expect(res!.region?.surface).toBe("工作区顶栏");
+    expect(res!.region?.hasVisual).toBe(false);
+    expect(res!.markdown).toContain("agent-team — main");
+    expect(res!.markdown).toContain("Alice · idle");
+    expect(res!.markdown).not.toContain("Secret WIP draft");
+    expect(res!.markdown).not.toContain("提问");
+  });
+});
+
+describe("one-shot Box tool integration in App", () => {
+  beforeEach(() => {
+    FakeSocket.instances = [];
+    vi.useFakeTimers();
+    vi.stubGlobal("WebSocket", FakeSocket);
+    Element.prototype.scrollIntoView = vi.fn();
+    let seq = 0;
+    vi.stubGlobal(
+      "URL",
+      class extends URL {
+        static createObjectURL() {
+          return `blob:app-crop-${++seq}`;
+        }
+        static revokeObjectURL = vi.fn();
+      },
+    );
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("arms Box via Dock button or B key, draws 4-corner live box, auto-returns to pen, distinguishes 已附截图 vs 已附内容引用, and uploads crop on send", async () => {
+    const fetchMock = vi.fn(() =>
+      Promise.resolve({
+        ok: true,
+        json: () => Promise.resolve({ name: "crop.png", url: "uploads/crop.png" }),
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      drawImage: vi.fn(),
+    } as unknown as CanvasRenderingContext2D);
+    vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((cb, type) =>
+      cb(new Blob(["png"], { type: type ?? "image/png" })),
+    );
+
+    const utils = render(<App />);
+    const sock = FakeSocket.instances.at(-1)!;
+    act(() => sock.open());
+    sock.receive({
+      type: "init",
+      workspaces: [
+        {
+          id: "w1",
+          name: "ws-box",
+          project: "proj",
+          hostId: "local",
+          cwd: "/tmp/proj",
+          agents: [AGENT],
+          messages: [],
+          createdAt: 1,
+        },
+      ],
+      config: { presets: [], models: [], commands: [], hosts: {}, voiceEnabled: true },
+      hosts: [],
+    });
+    sock.receive({
+      type: "workspace_messages",
+      workspaceId: "w1",
+      messages: [
+        {
+          id: "m1",
+          kind: "agent",
+          agentId: "a1",
+          content: "Look at this shot:\n\n![Demo](shots/demo.png)",
+          timestamp: 1000,
+          status: "done",
+          events: [],
+        },
+      ],
+      hasMore: false,
+    });
+    act(() => {
+      vi.advanceTimersByTime(30);
+    });
+
+    // Position the header title & the image in viewport space.
+    const title = utils.container.querySelector(".panel-title")!;
+    vi.spyOn(title, "getBoundingClientRect").mockReturnValue(rect(10, 10, 180, 24));
+    const img = utils.container.querySelector<HTMLImageElement>("#msg-m1 img")!;
+    Object.defineProperty(img, "complete", { value: true });
+    Object.defineProperty(img, "naturalWidth", { value: 300 });
+    Object.defineProperty(img, "naturalHeight", { value: 200 });
+    vi.spyOn(img, "getBoundingClientRect").mockReturnValue(rect(20, 100, 300, 200));
+
+    // Enter highlighter mode, arm Box via 'B' shortcut, verify overlay + Escape cancel.
+    fireEvent.click(utils.getByLabelText("选择模式"));
+    fireEvent.keyDown(window, { key: "b" });
+    expect(document.querySelector(".box-capture-overlay")).not.toBeNull();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(document.querySelector(".box-capture-overlay")).toBeNull();
+    expect(utils.container.querySelector(".messages.is-pick-mode")).not.toBeNull();
+
+    // Arm Box via Dock button, switch to coral ("修改"), drag over the header!
+    fireEvent.click(utils.getByLabelText("框选页面区域"));
+    fireEvent.click(utils.getByRole("button", { name: "修改" }));
+    const overlay1 = document.querySelector(".box-capture-overlay")!;
+    fireEvent.pointerDown(overlay1, {
+      pointerId: 1,
+      pointerType: "mouse",
+      button: 0,
+      clientX: 5,
+      clientY: 5,
+    });
+    fireEvent.pointerMove(overlay1, {
+      pointerId: 1,
+      pointerType: "mouse",
+      clientX: 200,
+      clientY: 40,
+    });
+    expect(document.querySelectorAll(".box-tick")).toHaveLength(4);
+    await act(async () => {
+      fireEvent.pointerUp(overlay1, {
+        pointerId: 1,
+        pointerType: "mouse",
+        clientX: 200,
+        clientY: 40,
+      });
+      await Promise.resolve();
+    });
+    // One-shot: Box automatically disarms after release!
+    expect(document.querySelector(".box-capture-overlay")).toBeNull();
+    expect(utils.getByLabelText("已选 1 处")).not.toBeNull();
+
+    // Arm Box again and drag over the image -> creates visual crop attachment (not uploaded yet!).
+    fireEvent.click(utils.getByLabelText("框选页面区域"));
+    const overlay2 = document.querySelector(".box-capture-overlay")!;
+    fireEvent.pointerDown(overlay2, {
+      pointerId: 2,
+      pointerType: "mouse",
+      button: 0,
+      clientX: 40,
+      clientY: 120,
+    });
+    fireEvent.pointerMove(overlay2, {
+      pointerId: 2,
+      pointerType: "mouse",
+      clientX: 200,
+      clientY: 240,
+    });
+    await act(async () => {
+      fireEvent.pointerUp(overlay2, {
+        pointerId: 2,
+        pointerType: "mouse",
+        clientX: 200,
+        clientY: 240,
+      });
+      await Promise.resolve();
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    // Open review drawer -> distinguishes 已附内容引用 vs 已附截图 with thumbnail!
+    fireEvent.click(utils.getByLabelText("已选 2 处"));
+    expect(utils.getByText(/已附内容引用/)).not.toBeNull();
+    expect(utils.getByText(/已附截图/)).not.toBeNull();
+    expect(document.querySelector(".pick-tray-thumb")).not.toBeNull();
+
+    // Direct send uploads the cropped image and sends both regions!
+    await act(async () => {
+      fireEvent.click(utils.getByLabelText("直接发送"));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const sent = [...sock.frames()].reverse().find((f) => f.type === "send_message");
+    expect(sent).toMatchObject({
+      type: "send_message",
+      images: [{ url: "uploads/crop.png" }],
+    });
+    expect(String(sent?.content)).toContain("工作区顶栏");
+    expect(String(sent?.content)).toContain("选定图片区域");
+  });
+});

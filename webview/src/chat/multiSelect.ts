@@ -9,10 +9,13 @@ import {
   type TextIndex,
 } from "./textInk";
 
-export type { Intent, TextAnchor };
+import type { RegionMeta } from "./regionCapture";
+
+export type { Intent, TextAnchor, RegionMeta };
 
 export type PickKind =
   | "text"
+  | "region"
   | "message"
   | "list-item"
   | "paragraph"
@@ -33,6 +36,7 @@ export interface PickItem {
   markdown: string;
   preview: string;
   anchor?: TextAnchor;
+  region?: RegionMeta;
 }
 
 export const INTENT_ORDER: readonly Intent[] = ["adopt", "fix", "ask"];
@@ -63,6 +67,7 @@ export const INTENT_META: Record<
 
 export const PICK_KIND_LABEL: Record<PickKind, string> = {
   text: "节选",
+  region: "框选区域",
   message: "整条消息",
   "list-item": "列表项",
   paragraph: "段落",
@@ -188,7 +193,7 @@ function cleanCellMarkdown(cell: Element): string {
 
 export function extractBlockContent(
   el: Element,
-  kind: Exclude<PickKind, "message" | "text">,
+  kind: Exclude<PickKind, "message" | "text" | "region">,
 ): { markdown: string; preview: string } {
   if (kind === "code") {
     const code = el.querySelector("code") ?? el;
@@ -386,7 +391,7 @@ export function resolveDomPath(msgEl: Element, path: string): Element | null {
 
 export interface ResolvedPickTarget {
   element: Element;
-  kind: Exclude<PickKind, "message" | "text">;
+  kind: Exclude<PickKind, "message" | "text" | "region">;
   blockPath: string;
 }
 
@@ -431,7 +436,7 @@ export function resolvePickTarget(
 
   let cur: Element | null = start;
   while (cur && cur !== container) {
-    let kind: Exclude<PickKind, "message" | "text"> | null = null;
+    let kind: Exclude<PickKind, "message" | "text" | "region"> | null = null;
     if (cur.matches(".media-image-wrap, .file-video, .file-audio")) {
       kind = "media";
     } else if (cur.matches(".mermaid-block")) {

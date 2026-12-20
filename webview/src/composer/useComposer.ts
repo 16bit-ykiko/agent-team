@@ -84,6 +84,13 @@ class Drafts {
       for (const item of draft.context) {
         if (item.kind === "image" && !patch.context.includes(item))
           URL.revokeObjectURL(item.preview);
+        if (
+          item.kind === "pick" &&
+          item.item.region?.previewUrl &&
+          !patch.context.some((c) => c.kind === "pick" && c.item === item.item)
+        ) {
+          URL.revokeObjectURL(item.item.region.previewUrl);
+        }
       }
     for (const listener of this.listeners) listener();
   }
@@ -104,8 +111,11 @@ class Drafts {
   prune(ids: Set<string>) {
     for (const [id, draft] of this.entries) {
       if (ids.has(id)) continue;
-      for (const item of draft.context)
+      for (const item of draft.context) {
         if (item.kind === "image") URL.revokeObjectURL(item.preview);
+        if (item.kind === "pick" && item.item.region?.previewUrl)
+          URL.revokeObjectURL(item.item.region.previewUrl);
+      }
       this.entries.delete(id);
     }
   }
@@ -127,9 +137,10 @@ class Drafts {
     const pendingImages = isDirect ? [] : attached.pendingImages;
     const quotedMsg = isDirect ? undefined : attached.quotedMsg;
     const picks = directPicks ?? attached.attachedPicks;
+    const regionFiles = picks.flatMap((pick) => (pick.region?.file ? [pick.region.file] : []));
     const noteText = isDirect ? directNote.trim() : text.trim();
     const content = picks.length ? formatPicksMessage(picks, noteText, recipientToken) : noteText;
-    if (!content && !pendingImages.length) return false;
+    if (!content && !pendingImages.length && !regionFiles.length) return false;
     const sentImageIds = new Set(pendingImages.map((image) => image.id));
     const sentPickKeys = new Set(picks.map((pick) => pick.key));
     const originalPicks = new Set([...attached.attachedPicks, ...picks]);
@@ -139,10 +150,18 @@ class Drafts {
     this.sending.add(id);
     try {
       let images;
-      if (pendingImages.length) {
+      const uploadTasks: Array<{ file: File; preserveLossless: boolean }> = [
+        ...pendingImages.map(({ file }) => ({ file, preserveLossless: false })),
+        ...regionFiles.map((file) => ({ file, preserveLossless: true })),
+      ];
+      if (uploadTasks.length) {
         this.update(id, { uploading: true });
         try {
-          images = await Promise.all(pendingImages.map(({ file }) => uploadImage(file)));
+          images = await Promise.all(
+            uploadTasks.map(({ file, preserveLossless }) =>
+              uploadImage(file, { preserveLossless }),
+            ),
+          );
         } catch (e) {
           alert("Image upload failed: " + (e instanceof Error ? e.message : String(e)));
           return false;

@@ -1,15 +1,109 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Icon } from "../panels/Icon";
 import { INTENT_META, PICK_KIND_LABEL, type Intent, type PickItem } from "./multiSelect";
+import type { ViewportRect } from "./regionCapture";
 import { formatElapsed } from "../workspace/VoiceRecorder";
 import type { VoiceRecorderController } from "../workspace/useVoiceRecorder";
 
 const PEN_INTENTS: readonly Intent[] = ["ask", "adopt", "fix"];
+const MIN_BOX_PX = 10;
+
+function BoxCaptureOverlay({
+  intent,
+  onCapture,
+  onCancel,
+}: {
+  intent: Intent;
+  onCapture: (box: ViewportRect) => void;
+  onCancel: () => void;
+}) {
+  const overlayRef = useRef<HTMLDivElement>(null);
+  const startRef = useRef<{ id: number; x: number; y: number } | null>(null);
+  const [box, setBox] = useState<ViewportRect | null>(null);
+
+  const computeBox = (x1: number, y1: number, x2: number, y2: number): ViewportRect => ({
+    left: Math.min(x1, x2),
+    top: Math.min(y1, y2),
+    width: Math.abs(x2 - x1),
+    height: Math.abs(y2 - y1),
+  });
+
+  const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 && e.pointerType === "mouse") return;
+    e.preventDefault();
+    startRef.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
+    setBox({ left: e.clientX, top: e.clientY, width: 0, height: 0 });
+    try {
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+    } catch {}
+  };
+
+  const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const start = startRef.current;
+    if (!start || start.id !== e.pointerId) return;
+    e.preventDefault();
+    setBox(computeBox(start.x, start.y, e.clientX, e.clientY));
+  };
+
+  const finish = (e: React.PointerEvent<HTMLDivElement>, commit: boolean) => {
+    const start = startRef.current;
+    if (!start || start.id !== e.pointerId) return;
+    startRef.current = null;
+    try {
+      if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {}
+    const rect = computeBox(start.x, start.y, e.clientX, e.clientY);
+    setBox(null);
+    if (!commit || rect.width < MIN_BOX_PX || rect.height < MIN_BOX_PX) {
+      if (!commit) onCancel();
+      return;
+    }
+    if (overlayRef.current) overlayRef.current.style.visibility = "hidden";
+    onCapture(rect);
+  };
+
+  return createPortal(
+    <div
+      ref={overlayRef}
+      className="box-capture-overlay"
+      role="application"
+      aria-label="框选页面任意区域"
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={(e) => finish(e, true)}
+      onPointerCancel={(e) => finish(e, false)}
+    >
+      {box && box.width >= 2 && box.height >= 2 && (
+        <div
+          className={`box-live-rect intent-${intent}`}
+          style={{
+            left: `${box.left}px`,
+            top: `${box.top}px`,
+            width: `${box.width}px`,
+            height: `${box.height}px`,
+          }}
+        >
+          <span className="box-tick box-tick-tl" aria-hidden="true" />
+          <span className="box-tick box-tick-tr" aria-hidden="true" />
+          <span className="box-tick box-tick-bl" aria-hidden="true" />
+          <span className="box-tick box-tick-br" aria-hidden="true" />
+        </div>
+      )}
+    </div>,
+    document.body,
+  );
+}
 
 export function SelectionBar({
   picks,
   activeIntent,
   onSelectIntent,
+  boxArmed = false,
+  onToggleBox,
+  onCaptureBox,
   editingPick,
   onCancelEdit,
   adjustEdge,
@@ -40,6 +134,9 @@ export function SelectionBar({
   picks: PickItem[];
   activeIntent: Intent;
   onSelectIntent: (intent: Intent) => void;
+  boxArmed?: boolean;
+  onToggleBox?: () => void;
+  onCaptureBox?: (box: ViewportRect) => void;
   editingPick: PickItem | null;
   onCancelEdit: () => void;
   adjustEdge: "start" | "end" | null;
@@ -82,12 +179,36 @@ export function SelectionBar({
   };
 
   return (
-    <div className="pick-shell" role="region" aria-label="选择模式操作栏">
-      {trayOpen && (count > 0 || note.length > 0 || isRecording || isTranscribing) && (
+    <div
+      className={`pick-shell${boxArmed ? " is-box-armed" : ""}`}
+      role="region"
+      aria-label="选择模式操作栏"
+    >
+      {boxArmed && onCaptureBox && onToggleBox && (
+        <BoxCaptureOverlay intent={activeIntent} onCapture={onCaptureBox} onCancel={onToggleBox} />
+      )}
+
+      {boxArmed && (
+        <div className="pick-box-hint" role="status">
+          拖动框选页面任意区域 · 完成后自动回到荧光笔
+        </div>
+      )}
+
+      {trayOpen && !boxArmed && (count > 0 || note.length > 0 || isRecording || isTranscribing) && (
         <div className="pick-tray" role="region" aria-label="已选内容列表">
           <div className="pick-tray-head">
             <span className="pick-tray-title">已选 {count} 处</span>
             <div className="pick-tray-head-actions">
+              {onToggleBox && (
+                <button
+                  type="button"
+                  className="pick-tray-link"
+                  onClick={onToggleBox}
+                  title="框选页面任意区域"
+                >
+                  框选
+                </button>
+              )}
               {canUndo && (
                 <button
                   type="button"
@@ -137,15 +258,29 @@ export function SelectionBar({
                       <span className="pick-intent-num">{i + 1}</span>
                       <span>{intentMeta.label}</span>
                     </button>
+                    {pick.region?.previewUrl && (
+                      <img
+                        className="pick-tray-thumb"
+                        src={pick.region.previewUrl}
+                        alt={pick.preview}
+                      />
+                    )}
                     <button
                       type="button"
                       className="pick-tray-body"
                       onClick={() => onJump(pick)}
-                      title="定位到消息"
+                      title="定位到来源"
                     >
                       <span className="pick-tray-preview">{pick.preview}</span>
                       <span className="pick-tray-meta">
-                        {pick.author} · {PICK_KIND_LABEL[pick.kind]}
+                        {pick.author} ·{" "}
+                        {pick.region ? pick.region.surface : PICK_KIND_LABEL[pick.kind]}
+                        {pick.region && (
+                          <span className="pick-tray-capture-tag">
+                            {" · "}
+                            {pick.region.hasVisual ? "已附截图" : "已附内容引用"}
+                          </span>
+                        )}
                       </span>
                     </button>
                     <div className="pick-tray-actions">
@@ -159,7 +294,7 @@ export function SelectionBar({
                           整块
                         </button>
                       )}
-                      {pick.kind !== "message" && (
+                      {pick.kind !== "message" && pick.messageId !== "__page__" && (
                         <button
                           type="button"
                           className="pick-tray-text-btn"
@@ -253,7 +388,7 @@ export function SelectionBar({
       )}
 
       <div
-        className={`pick-bar${editingPick ? " is-editing" : ""}${liveExcerpt ? " is-painting" : ""}`}
+        className={`pick-bar${editingPick ? " is-editing" : ""}${liveExcerpt ? " is-painting" : ""}${boxArmed ? " is-box-armed" : ""}`}
       >
         {liveExcerpt ? (
           <>
@@ -380,9 +515,9 @@ export function SelectionBar({
             <button
               type="button"
               className="pick-dock-icon"
-              aria-label="退出"
-              title="退出标注 (Esc)"
-              onClick={onExit}
+              aria-label={boxArmed ? "取消框选" : "退出"}
+              title={boxArmed ? "取消框选 (Esc)" : "退出标注 (Esc)"}
+              onClick={boxArmed && onToggleBox ? onToggleBox : onExit}
             >
               <Icon name="close" />
             </button>
@@ -400,6 +535,18 @@ export function SelectionBar({
                 </button>
               ))}
             </div>
+            {onToggleBox && (
+              <button
+                type="button"
+                className={`pick-dock-icon pick-dock-box${boxArmed ? " is-active" : ""}`}
+                aria-pressed={boxArmed}
+                aria-label="框选页面区域"
+                title="框选页面任意区域 (B)"
+                onClick={onToggleBox}
+              >
+                <Icon name="box" />
+              </button>
+            )}
             <button
               type="button"
               className={`pick-count-btn${count > 0 || note.length > 0 ? " has-picks" : ""}`}

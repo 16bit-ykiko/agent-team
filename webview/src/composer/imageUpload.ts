@@ -32,22 +32,24 @@ function compressToBlob(file: File, src: string, maxDim = 1600, quality = 0.85):
   });
 }
 
-export async function uploadImage(file: File) {
-  const src = URL.createObjectURL(file);
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let blob: Blob;
-  try {
-    blob = await Promise.race([
-      compressToBlob(file, src),
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error("Compression timeout")), 10000);
-      }),
-    ]);
-  } catch {
-    blob = file;
-  } finally {
-    clearTimeout(timer);
-    URL.revokeObjectURL(src);
+export async function uploadImage(file: File, options?: { preserveLossless?: boolean }) {
+  let blob: Blob = file;
+  if (!options?.preserveLossless) {
+    const src = URL.createObjectURL(file);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      blob = await Promise.race([
+        compressToBlob(file, src),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error("Compression timeout")), 10000);
+        }),
+      ]);
+    } catch {
+      blob = file;
+    } finally {
+      clearTimeout(timer);
+      URL.revokeObjectURL(src);
+    }
   }
   const contentType = blob.type || "image/jpeg";
   const subtype = /^image\/(?:x-)?([a-z0-9]+)(?:\+xml)?(?:;|$)/i

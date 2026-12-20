@@ -127,6 +127,9 @@ function ComposerInput({
     pickMode,
     activeIntent,
     setActiveIntent,
+    boxArmed,
+    toggleBoxArmed,
+    handleCaptureBox,
     draftPicks,
     editingPick,
     setEditingKey,
@@ -285,6 +288,11 @@ function ComposerInput({
           picks={draftPicks}
           activeIntent={activeIntent}
           onSelectIntent={setActiveIntent}
+          boxArmed={boxArmed}
+          onToggleBox={toggleBoxArmed}
+          onCaptureBox={(box) => {
+            void handleCaptureBox(box);
+          }}
           editingPick={editingPick}
           onCancelEdit={() => {
             setEditingKey(null);

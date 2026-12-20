@@ -43,6 +43,7 @@ export interface InkOverlayItem {
   intent: Intent;
   anchor?: TextAnchor;
   blockPath?: string | null;
+  regionRect?: { left: number; top: number; width: number; height: number };
   wholeMessage?: boolean;
   editing?: boolean;
   live?: boolean;
@@ -865,6 +866,14 @@ export function paintInkLayers(
         if (restored) {
           rects = measureAnchorRects(layer, index, restored.start, restored.end);
         }
+      } else if (item.regionRect) {
+        rects = [
+          {
+            ...item.regionRect,
+            surface: "prose",
+            cell: null,
+          },
+        ];
       } else if (item.wholeMessage) {
         const body = msgEl.querySelector(".message-body");
         if (body) rects = measureElementRects(layer, body);

@@ -30,6 +30,7 @@ import {
   type PaintedHit,
   type TextIndex,
 } from "../chat/textInk";
+import { capturePageRegion, type ViewportRect } from "../chat/regionCapture";
 
 const HOLD_ARM_MS = 180;
 const SCROLL_SLOP_PX = 8;
@@ -84,6 +85,7 @@ export function useMessagePicks(
 
   const [pickMode, setPickMode] = useState(false);
   const [activeIntent, setActiveIntent] = useState<Intent>("ask");
+  const [boxArmed, setBoxArmed] = useState(false);
   const [draftPicks, setDraftPicks] = useState<PickItem[]>([]);
   const [undoStack, setUndoStack] = useState<PickItem[][]>([]);
   const [editingKey, setEditingKey] = useState<string | null>(null);
@@ -94,6 +96,8 @@ export function useMessagePicks(
 
   const activeIntentRef = useRef(activeIntent);
   activeIntentRef.current = activeIntent;
+  const boxArmedRef = useRef(boxArmed);
+  boxArmedRef.current = boxArmed;
   const draftPicksRef = useRef(draftPicks);
   draftPicksRef.current = draftPicks;
   const editingKeyRef = useRef(editingKey);
@@ -142,6 +146,7 @@ export function useMessagePicks(
       intent: p.intent,
       anchor: p.anchor,
       blockPath: p.blockPath,
+      regionRect: p.region?.messageRect,
       wholeMessage: p.kind === "message",
       editing: p.key === editingKeyRef.current,
     }));
@@ -185,6 +190,7 @@ export function useMessagePicks(
     originAttachedRef.current = attachedPicks;
     setDraftPicks(attachedPicks);
     setUndoStack([]);
+    setBoxArmed(false);
     setEditingKey(null);
     setAdjustEdge(null);
     setLiveExcerpt(null);
@@ -197,6 +203,7 @@ export function useMessagePicks(
     isPaintingRef.current = false;
     originAttachedRef.current = [];
     setPickMode(false);
+    setBoxArmed(false);
     setDraftPicks([]);
     setUndoStack([]);
     setEditingKey(null);
@@ -859,7 +866,9 @@ export function useMessagePicks(
       if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return;
       if (e.key === "Escape") {
         e.preventDefault();
-        if (liveStrokeRef.current) {
+        if (boxArmedRef.current) {
+          setBoxArmed(false);
+        } else if (liveStrokeRef.current) {
           clearLiveStroke();
         } else if (adjustEdgeRef.current) {
           setAdjustEdge(null);
@@ -881,6 +890,13 @@ export function useMessagePicks(
         if (e.key === "1") setActiveIntent("ask");
         else if (e.key === "2") setActiveIntent("adopt");
         else if (e.key === "3") setActiveIntent("fix");
+        else if (e.key.toLowerCase() === "b") {
+          e.preventDefault();
+          setEditingKey(null);
+          setAdjustEdge(null);
+          setPickTrayOpen(false);
+          setBoxArmed((v) => !v);
+        }
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -1027,12 +1043,42 @@ export function useMessagePicks(
     [exitPickMode, send],
   );
 
+  const toggleBoxArmed = useCallback(() => {
+    setEditingKey(null);
+    setAdjustEdge(null);
+    setPickTrayOpen(false);
+    setBoxArmed((v) => !v);
+  }, []);
+
+  const handleCaptureBox = useCallback(
+    async (box: ViewportRect) => {
+      setBoxArmed(false);
+      const ws = activeWsRef.current;
+      const appRoot = document.querySelector(".app") ?? document.body;
+      if (!ws || !appRoot) return;
+      const item = await capturePageRegion(
+        box,
+        appRoot,
+        activeIntentRef.current,
+        ws.agents,
+        ws.messages,
+      );
+      if (!item) return;
+      commitPicks((prev) => [...prev, item]);
+    },
+    [commitPicks],
+  );
+
   const editingPick = editingKey ? (draftPicks.find((p) => p.key === editingKey) ?? null) : null;
 
   return {
     pickMode,
     activeIntent,
     setActiveIntent,
+    boxArmed,
+    setBoxArmed,
+    toggleBoxArmed,
+    handleCaptureBox,
     draftPicks,
     editingKey,
     editingPick,

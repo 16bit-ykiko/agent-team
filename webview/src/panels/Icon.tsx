@@ -18,6 +18,7 @@ export const ICONS = {
   snapshot: "M6 2.5v11M10 2.5v11M2.5 6h11M2.5 10h11",
   checklist: "M2.5 2.5h11v11h-11zM5.2 8.2l2 2 3.8-4.2",
   pen: "M3 13.5h10M10.5 2.5l3 3-6.5 6.5H4v-3z",
+  box: "M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4",
   menu: "M2.5 4h11M2.5 8h11M2.5 12h11",
   folder: "M2.5 4.5h4l1.5 1.5h5.5v6.5h-11z",
   branch:
