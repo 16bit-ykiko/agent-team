@@ -588,7 +588,7 @@ export function App() {
           {/* Chat stays mounted across Chat-only, Split, Editor-only, and mobile
               full-screen document view so drafts, scroll, and streams survive. */}
           <div
-            className={`main-panel${wb.layout.showChat ? "" : " wb-pane-hidden"}`}
+            className={`main-panel${wb.layout.showChat ? "" : " wb-pane-hidden"}${wb.layout.showEditor && wb.layout.showChat && wb.layout.chatWidth <= 640 ? " main-panel-narrow" : ""}`}
             style={chatStyle}
             aria-hidden={!wb.layout.showChat || undefined}
           >
@@ -606,6 +606,9 @@ export function App() {
                   boardAction={boardAction}
                   openTabsCount={!wb.layout.showEditor ? wb.group.tabs.length : 0}
                   onShowEditor={() => wb.setLayoutMode(wb.layout.canSplit ? "split" : "editor")}
+                  narrowChat={
+                    wb.layout.showEditor && wb.layout.showChat && wb.layout.chatWidth <= 500
+                  }
                   builds={builds}
                   previewSwitcherOpen={
                     statusSurface?.placement === "header" && statusSurface.mode === "previews"

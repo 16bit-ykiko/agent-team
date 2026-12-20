@@ -302,7 +302,7 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 2px 8px;
+  padding: 0 8px;
   font-size: var(--fs-meta);
 }
 .wb-reopen-btn .icon,
@@ -313,6 +313,25 @@
 .ws-board-btn.active {
   color: var(--accent);
   background: var(--accent-soft);
+}
+
+/* Narrow split Chat pane: align header, messages, and composer margins to
+   mobile-like proportions without changing fixed-overlay containment. */
+.main-panel-narrow .panel-header {
+  padding-inline: 12px;
+}
+.main-panel-narrow .message {
+  padding-inline: 14px;
+}
+.main-panel-narrow .message-header {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+.main-panel-narrow .message-header .activity-label {
+  flex: 1 1 auto;
+}
+.main-panel-narrow .input-area {
+  padding-inline: 12px;
 }
 
 /* ---- Editor stage, tabs, toolbar & status bar --------------------------- */

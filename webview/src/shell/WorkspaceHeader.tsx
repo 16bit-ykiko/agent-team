@@ -30,6 +30,7 @@ export function WorkspaceHeader({
   boardAction,
   openTabsCount = 0,
   onShowEditor,
+  narrowChat = false,
   builds,
   previewSwitcherOpen = false,
   previewTriggerRef,
@@ -46,6 +47,7 @@ export function WorkspaceHeader({
   boardAction?: { label: string; open: boolean; count: number; onClick: () => void };
   openTabsCount?: number;
   onShowEditor?: () => void;
+  narrowChat?: boolean;
   builds?: UiBuildsController;
   previewSwitcherOpen?: boolean;
   previewTriggerRef?: Ref<HTMLButtonElement>;
@@ -131,7 +133,7 @@ export function WorkspaceHeader({
           </span>
           <span className={`agent-status-dot agent-status-${chipDot(activeWs, connected)}`} />
           <span className="agents-chip-label">{chipLabel(activeWs, connected)}</span>
-          {builds?.isPreview && activeWs.agents.length > 0 && (
+          {(builds?.isPreview || narrowChat) && activeWs.agents.length > 0 && (
             <span className="agents-chip-compact-count" aria-hidden="true">
               {activeWs.agents.length}
             </span>
