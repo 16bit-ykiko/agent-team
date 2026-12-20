@@ -361,9 +361,17 @@ export async function replay(backend: Backend, rec: Recording, fixture: Fixture)
     CursorSession.sdk = cursor.sdk;
   } else if (backend === "agy") {
     const found = new Map<string, unknown[]>();
+    const webSearches = new Map<string, unknown[]>();
     for (const e of rec.entries) {
-      if (!("control" in e) || e.control.op !== "subagent" || !e.control.taskId) continue;
-      found.set(e.control.taskId, [...(found.get(e.control.taskId) ?? []), e.control.response]);
+      if (!("control" in e) || !e.control.taskId) continue;
+      if (e.control.op === "subagent") {
+        found.set(e.control.taskId, [...(found.get(e.control.taskId) ?? []), e.control.response]);
+      } else if (e.control.op === "webSearch") {
+        webSearches.set(e.control.taskId, [
+          ...(webSearches.get(e.control.taskId) ?? []),
+          e.control.response,
+        ]);
+      }
     }
     AgySession.hooks = {
       transport: (session) => {
@@ -374,6 +382,8 @@ export async function replay(backend: Backend, rec: Recording, fixture: Fixture)
       timers: false,
       // The subagents' conversations as the recorder found them, in order.
       findSubagent: (callId) => (found.get(callId)?.shift() as string | null | undefined) ?? null,
+      readWebSearch: (_convId, query) =>
+        (webSearches.get(query)?.shift() as string | null | undefined) ?? null,
     };
   } else {
     // Only this replay's sessions: one a failed replay left behind must not

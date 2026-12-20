@@ -35,7 +35,7 @@ import {
   type McpCallMeta,
   type StdioServer,
 } from "./panel-mcp";
-import { findSubagentConversation } from "./agy-store";
+import { findSubagentConversation, readWebSearchSummary } from "./agy-store";
 import {
   ShellTask,
   TASK_INSTRUCTIONS,
@@ -164,6 +164,8 @@ interface Call {
   command?: string;
   // Path of a read_file call, kept in case the completing tool_call_update omits args.
   readPath?: string;
+  // Query of a search_web call, kept in case the completing tool_call_update omits args.
+  searchQuery?: string;
   // A panel call's tool and arguments, as its MCP request names them.
   key?: string;
   // The panel task a `run` call left in the background.
@@ -247,6 +249,8 @@ export class AgySession extends EventEmitter {
     onRelease?: (session: AgySession) => void;
     // The conversation of the subagent a call started (agy-store.ts).
     findSubagent?: (callId: string, since: number) => string | null;
+    // The markdown summary agy wrote to transcript_full.jsonl for a search_web call.
+    readWebSearch?: (conversationId: string, query: string, sinceMs?: number) => string | null;
     onToolAnswer?: (tool: string, args: unknown, text: string, isError: boolean) => void;
     onTaskBackground?: (run: BackgroundRun) => void;
     onTaskEnd?: (id: string, end: TaskEnd) => void;
@@ -1364,15 +1368,17 @@ export class AgySession extends EventEmitter {
     if (!call) {
       this.flushThought();
       this.afterText = false;
-      const use = toolUse(u, this.panelToolNames());
+      const use = toolUse(u, this.panelToolNames(), this.config.cwd);
       const panel = panelCall(u);
-      const readPath =
-        u.name === "read_file" ? str(obj(u.args ?? u.rawInput).Path) || undefined : undefined;
+      const args = obj(u.args ?? u.rawInput);
+      const readPath = u.name === "read_file" ? str(args.Path) || undefined : undefined;
+      const searchQuery = u.name === "search_web" ? str(args.query).trim() || undefined : undefined;
       call = {
         startedAt: Date.now(),
         name: use.toolName ?? "tool",
         command: commandOf(u),
         ...(readPath && { readPath }),
+        ...(searchQuery && { searchQuery }),
         ...(panel && { key: callKey(panel.tool, panel.args) }),
         ...(u.name === "schedule" && { timer: timerOf(u) }),
         background: false,
@@ -1491,7 +1497,11 @@ export class AgySession extends EventEmitter {
     const stopped = this.interruptRequested && u.status === "failed";
     const result: StreamEvent & { content: string } = stopped
       ? { kind: "tool_result", content: "Interrupted", isError: true }
-      : resolveToolResult(u, answer);
+      : resolveToolResult(u, answer, {
+          conversationId: this.sessionId,
+          query: call.searchQuery,
+          sinceMs: call.startedAt,
+        });
     const durationMs = Date.now() - call.startedAt;
     this.emit("event", { ...result, toolUseId: u.toolCallId, durationMs });
     const readPath =
@@ -1711,7 +1721,7 @@ export class AgySession extends EventEmitter {
         call = { startedAt: Date.now(), done: false };
         child.calls.set(u.toolCallId, call);
         this.emitInner(taskId, {
-          ...toolUse(u, this.panelToolNames()),
+          ...toolUse(u, this.panelToolNames(), this.config.cwd),
           toolUseId: u.toolCallId,
           startedAt: call.startedAt,
         });
@@ -1725,7 +1735,10 @@ export class AgySession extends EventEmitter {
         const at = key ? this.answers.findIndex((a) => a.key === key) : -1;
         const answer = at >= 0 ? this.answers.splice(at, 1)[0] : undefined;
         this.emitInner(taskId, {
-          ...resolveToolResult(u, answer),
+          ...resolveToolResult(u, answer, {
+            conversationId: child.conversation,
+            sinceMs: call.startedAt,
+          }),
           toolUseId: u.toolCallId,
           durationMs: Date.now() - call.startedAt,
         });
@@ -2160,6 +2173,7 @@ function panelCall(u: ToolCall): { tool: string; args: Obj } | null {
 function resolveToolResult(
   u: ToolCall,
   answer: { text: string; isError: boolean } | undefined,
+  webSearch?: { conversationId: string | null; query?: string; sinceMs?: number },
 ): StreamEvent & { content: string } {
   const hasContent = (u.content ?? []).some(
     (c) => (c.type === "content" && Boolean(str(c.content?.text))) || c.type === "diff",
@@ -2173,15 +2187,33 @@ function resolveToolResult(
       ...((answer.isError || u.status === "failed") && { isError: true }),
     };
   }
+  if (u.name === "search_web" && !hasContent && !hasRaw && u.status !== "failed") {
+    const query = str(obj(u.args ?? u.rawInput).query).trim() || webSearch?.query || "";
+    const convId = webSearch?.conversationId ?? null;
+    if (convId && query) {
+      const read = AgySession.hooks?.readWebSearch ?? readWebSearchSummary;
+      const summary = read(convId, query, webSearch?.sinceMs);
+      if (summary) {
+        return { kind: "tool_result", content: summary, isMarkdown: true };
+      }
+    }
+  }
   const res = toolResult(u);
   if (answer?.isError && !res.isError) return { ...res, isError: true };
   return res;
 }
 
+function resolveToolPath(raw: string, cwd: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  if (path.isAbsolute(trimmed)) return path.normalize(trimmed);
+  return cwd ? path.resolve(cwd, trimmed) : trimmed;
+}
+
 // agy's tools as the Claude tools they match, so they render alike; the
 // rest by their own name and agy's title for the call. agy adds a
 // toolSummary of its own to every call's arguments.
-function toolUse(u: ToolCall, panel: Set<string>): StreamEvent {
+function toolUse(u: ToolCall, panel: Set<string>, cwd: string): StreamEvent {
   const { toolSummary: _, ...args } = obj(u.args ?? u.rawInput);
   const name = u.name ?? "";
   const claude = (toolName: string, input: Obj): StreamEvent => ({
@@ -2198,9 +2230,18 @@ function toolUse(u: ToolCall, panel: Set<string>): StreamEvent {
   switch (name) {
     case "run_command":
       return claude("Bash", { command: str(args.CommandLine) });
-    case "write_file":
-      return claude("Write", { file_path: str(args.Path), content: str(args.Content) });
+    case "read_file": {
+      const filePath = resolveToolPath(str(args.Path) || u.locations?.[0]?.path || "", cwd);
+      return filePath
+        ? claude("Read", { file_path: filePath })
+        : { kind: "tool_use", toolName: "Read", content: "**Read**" };
+    }
+    case "write_file": {
+      const filePath = resolveToolPath(str(args.Path) || u.locations?.[0]?.path || "", cwd);
+      return claude("Write", { file_path: filePath, content: str(args.Content) });
+    }
     case "edit_file": {
+      const filePath = resolveToolPath(str(args.Path) || u.locations?.[0]?.path || "", cwd);
       const edits = Array.isArray(args.Edits) ? args.Edits.map(obj) : [];
       if (edits.length > 0) {
         const hunks = edits
@@ -2217,14 +2258,24 @@ function toolUse(u: ToolCall, panel: Set<string>): StreamEvent {
         return {
           kind: "tool_use",
           toolName: "Edit",
-          content: `**Edit** \`${str(args.Path)}\`\n${fenced(hunks, "diff")}`,
+          content: `**Edit** \`${filePath}\`\n${fenced(hunks, "diff")}`,
         };
       }
       return claude("Edit", {
-        file_path: str(args.Path),
+        file_path: filePath,
         old_string: str(args.Target),
         new_string: str(args.Replacement),
       });
+    }
+    case "search_web": {
+      const query = str(args.query).trim();
+      const domain = str(args.domain).trim();
+      const detail = [query && `\`${query}\``, domain && `(${domain})`].filter(Boolean).join(" ");
+      return {
+        kind: "tool_use",
+        toolName: "WebSearch",
+        content: detail ? `**WebSearch** ${detail}` : "**WebSearch**",
+      };
     }
     // A subagent agy runs on its own, in a conversation of its own that
     // streams here only once loaded; the call returns at once

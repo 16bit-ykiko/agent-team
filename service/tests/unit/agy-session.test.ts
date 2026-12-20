@@ -10,6 +10,7 @@ import {
   AgySession,
 } from "../../src/session/agy";
 import { createLogTailer, parseAgyRetryLog } from "../../src/session/acp";
+import { extractWebSearchSummary, readWebSearchSummary } from "../../src/session/agy-store";
 import { endedText, logTail } from "../../src/session/agy-tasks";
 import { PanelMcpSocket } from "../../src/session/panel-mcp";
 import { HostRegistry, LocalHost } from "../../src/session/host";
@@ -3305,5 +3306,118 @@ describe("agy 1.5.27+ adaptations", () => {
     expect(s.backgroundTaskCheck(daeId, true)).toEqual({ checkable: false });
     expect(s.backgroundTaskCheck("missing")).toBeNull();
     s.abort();
+  });
+
+  it("formats read_file/write_file/edit_file with resolved absolute paths and reads search_web summaries as markdown", async () => {
+    const tmpBrain = fs.mkdtempSync(path.join(os.tmpdir(), "agent-team-agy-brain-"));
+    try {
+      const logsDir = path.join(tmpBrain, "s1", ".system_generated", "logs");
+      fs.mkdirSync(logsDir, { recursive: true });
+      const query = 'RFC 9110 "418"';
+      const entry = {
+        step_index: 2,
+        source: "MODEL",
+        type: "GENERIC",
+        status: "DONE",
+        created_at: new Date().toISOString(),
+        content: [
+          "Created At: 2026-12-21T01:31:34+08:00",
+          "Completed At: 2026-12-21T01:31:39+08:00",
+          `The search for "${query}" returned the following summary:`,
+          "Status **418** is reserved as Unused.\n\nSources:\n[1] [httpwg.org](https://httpwg.org)",
+        ].join("\n"),
+      };
+      fs.writeFileSync(path.join(logsDir, "transcript_full.jsonl"), JSON.stringify(entry) + "\n");
+
+      expect(extractWebSearchSummary(entry.content, query)).toBe(
+        "Status **418** is reserved as Unused.\n\nSources:\n[1] [httpwg.org](https://httpwg.org)",
+      );
+      expect(readWebSearchSummary("s1", query, Date.now() - 1000, tmpBrain)).toContain(
+        "Status **418** is reserved as Unused.",
+      );
+      expect(readWebSearchSummary("s1", "other query", Date.now() - 1000, tmpBrain)).toBeNull();
+
+      AgySession.hooks = {
+        ...AgySession.hooks,
+        readWebSearch: (convId, q, since) => readWebSearchSummary(convId, q, since, tmpBrain),
+      };
+
+      const s = new AgySession({ model: "agy/gemini-4-neon", cwd: "/repo/pkg", backend: "agy" });
+      const evs: StreamEvent[] = [];
+      s.on("event", (e: StreamEvent) => evs.push(e));
+      void s.send("check files and web");
+      await flush();
+
+      fake.update({
+        sessionUpdate: "tool_call",
+        toolCallId: "rf-1",
+        name: "read_file",
+        title: "File ../shared/a.ts",
+        args: { Path: "../shared/a.ts" },
+        status: "in_progress",
+      });
+      fake.update({
+        sessionUpdate: "tool_call",
+        toolCallId: "wf-1",
+        name: "write_file",
+        args: { Path: "src/out.ts", Content: "export const x = 1;" },
+        status: "completed",
+      });
+      fake.update({
+        sessionUpdate: "tool_call",
+        toolCallId: "ef-1",
+        name: "edit_file",
+        args: { Path: "./src/out.ts", Target: "1", Replacement: "2" },
+        status: "completed",
+      });
+      fake.update({
+        sessionUpdate: "tool_call",
+        toolCallId: "sw-1",
+        name: "search_web",
+        args: { query, domain: "httpwg.org" },
+        status: "in_progress",
+      });
+      fake.update({
+        sessionUpdate: "tool_call_update",
+        toolCallId: "sw-1",
+        name: "search_web",
+        status: "completed",
+      });
+      fake.update({
+        sessionUpdate: "tool_call",
+        toolCallId: "sw-miss",
+        name: "search_web",
+        args: { query: "unmatched query" },
+        status: "completed",
+      });
+      fake.end("end_turn");
+      await flush();
+
+      const rf = evs.find((e) => e.kind === "tool_use" && e.toolUseId === "rf-1")!;
+      expect(rf.toolName).toBe("Read");
+      expect(rf.content).toBe("**Read** `/repo/shared/a.ts`");
+
+      const wf = evs.find((e) => e.kind === "tool_use" && e.toolUseId === "wf-1")!;
+      expect(wf.toolName).toBe("Write");
+      expect(wf.content).toContain("**Write** `/repo/pkg/src/out.ts`");
+
+      const ef = evs.find((e) => e.kind === "tool_use" && e.toolUseId === "ef-1")!;
+      expect(ef.toolName).toBe("Edit");
+      expect(ef.content).toContain("**Edit** `/repo/pkg/src/out.ts`");
+
+      const swUse = evs.find((e) => e.kind === "tool_use" && e.toolUseId === "sw-1")!;
+      expect(swUse.toolName).toBe("WebSearch");
+      expect(swUse.content).toBe(`**WebSearch** \`${query}\` (httpwg.org)`);
+
+      const swRes = evs.find((e) => e.kind === "tool_result" && e.toolUseId === "sw-1")!;
+      expect(swRes.isMarkdown).toBe(true);
+      expect(swRes.content).toContain("Status **418** is reserved as Unused.");
+
+      const swMissRes = evs.find((e) => e.kind === "tool_result" && e.toolUseId === "sw-miss")!;
+      expect(swMissRes.content).toBe("done");
+      s.abort();
+    } finally {
+      fs.rmSync(tmpBrain, { recursive: true, force: true });
+    }
   });
 });

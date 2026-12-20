@@ -672,7 +672,8 @@ function agyFrame(m: unknown): unknown {
 async function agyDriver(tape: Tape, model: string, fixture: Fixture): Promise<Driver> {
   const { AgySession } = await import("../service/src/session/agy.ts");
   const { agyBinary, spawnAgy } = await import("../service/src/session/acp.ts");
-  const { findSubagentConversation } = await import("../service/src/session/agy-store.ts");
+  const { findSubagentConversation, readWebSearchSummary } =
+    await import("../service/src/session/agy-store.ts");
   const version = `agy ${execFileSync(agyBinary(), ["--version"], { encoding: "utf-8" }).trim()}`;
   let lastAt = Date.now();
   let results = 0;
@@ -712,6 +713,11 @@ async function agyDriver(tape: Tape, model: string, fixture: Fixture): Promise<D
       const conversation = findSubagentConversation(callId, since);
       tape.add({ control: { op: "subagent", taskId: callId, response: conversation } });
       return conversation;
+    },
+    readWebSearch: (conversationId, query, sinceMs) => {
+      const summary = readWebSearchSummary(conversationId, query, sinceMs);
+      tape.add({ control: { op: "webSearch", taskId: query, response: summary } });
+      return summary;
     },
     onToolAnswer: (tool, args, text, isError) =>
       tape.add({ control: { op: "toolAnswer", taskId: tool, response: { args, text, isError } } }),
