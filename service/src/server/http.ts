@@ -10,7 +10,8 @@ import { Files, type ProjectPaths } from "./http/files";
 import { handleSnapshot } from "./http/snapshots";
 import { handleTranscribe } from "./http/transcription";
 import { handleUpload, serveUpload } from "./http/uploads";
-import { writeError } from "./http/response";
+import { Previews, localRequest, parseUiRoute } from "./http/previews";
+import { json, writeError } from "./http/response";
 
 export type { ProjectPaths } from "./http/files";
 
@@ -37,6 +38,7 @@ export class HttpHandler {
     mediaCache?: MediaPreviewCache,
     private voiceConfigOf: () => VoiceConfig | null = () => null,
     private voiceContextOf: (workspaceId: string) => VoiceContext | undefined = () => undefined,
+    private previews = new Previews(),
   ) {
     this.mediaCache = mediaCache ?? new MediaPreviewCache();
     this.assets = new Assets(webDir);
@@ -45,6 +47,35 @@ export class HttpHandler {
 
   buildId(): string {
     return this.assets.buildId();
+  }
+
+  private legacy = new Map<string, string>();
+  private sockets = new WeakMap<http.IncomingMessage, string>();
+
+  async authorizeSocket(req: http.IncomingMessage) {
+    if (!this.auth.isAuthenticated(req)) return false;
+    const { id, pathname } = parseUiRoute(
+      decodeURIComponent(new URL(req.url ?? "/", "http://localhost").pathname),
+    );
+    if (pathname !== "/ws" && pathname !== "/") return false;
+    if (id !== null && !this.auth.enabled && !localRequest(req)) return false;
+    const target =
+      id === null
+        ? this.assets
+        : (await this.previews.list()).find((t) => t.info.id === id)?.assets;
+    if (!target) return false;
+    let build = target.buildId();
+    if (pathname === "/") {
+      const key = id ?? "production";
+      build = this.legacy.get(key) ?? build;
+      this.legacy.set(key, build);
+    }
+    this.sockets.set(req, build);
+    return true;
+  }
+
+  socketBuild(req: http.IncomingMessage) {
+    return this.sockets.get(req);
   }
 
   handle(req: http.IncomingMessage, res: http.ServerResponse): void {
@@ -61,22 +92,56 @@ export class HttpHandler {
     const url = new URL(req.url ?? "/", "http://localhost");
     // Normalised before the auth check: "/icons/..%2findex.html" must not
     // count as a public icon.
-    const pathname = path.posix.normalize(decodeURIComponent(url.pathname));
-
-    if (this.auth.enabled) {
-      if (pathname === "/login") {
-        this.auth.handleLogin(req, res);
-        return;
+    const decoded = decodeURIComponent(url.pathname);
+    const full = path.posix.normalize(decoded);
+    const { id, pathname } = parseUiRoute(full);
+    const redirect = (location: string) => {
+      res.writeHead(302, { "Cache-Control": "no-store", Location: location });
+      res.end();
+    };
+    if (
+      (decoded.startsWith("/preview/") || id !== null) &&
+      (decoded !== full || /%2f/i.test(url.pathname))
+    )
+      return json(res, 404, { error: "Invalid preview route" });
+    if (this.auth.enabled && full === "/login") return this.auth.handleLogin(req, res);
+    const publicAsset = full === "/manifest.webmanifest" || full.startsWith("/icons/");
+    const ui = pathname === "/api/ui";
+    if (!publicAsset && !this.auth.isAuthenticated(req)) {
+      if (
+        ui ||
+        (id !== null &&
+          pathname !== "/" &&
+          pathname !== "" &&
+          pathname !== "/index.html" &&
+          req.headers["sec-fetch-dest"] !== "document" &&
+          !req.headers.accept?.includes("text/html"))
+      )
+        return json(res, 401, { error: "Unauthorized" });
+      return redirect(id === null ? "login" : "../".repeat(full.split("/").length - 2) + "login");
+    }
+    if ((id !== null || ui) && !this.auth.enabled && !localRequest(req))
+      return json(res, 401, { error: "Unauthorized" });
+    const targets = id !== null || ui ? await this.previews.list() : [];
+    const preview = targets.find((t) => t.info.id === id);
+    if (id !== null) {
+      if (!preview) {
+        if (pathname === "/" || pathname === "/index.html") return redirect("../../" + url.search);
+        if (pathname === "") return redirect("../" + url.search);
+        return json(res, 404, { error: "Preview removed" });
       }
-      // Install metadata must be fetchable without a session: iOS reads the
-      // manifest and icons when adding to the home screen.
-      const publicAsset = pathname === "/manifest.webmanifest" || pathname.startsWith("/icons/");
-      if (!publicAsset && !this.auth.isAuthenticated(req)) {
-        res.statusCode = 302;
-        res.setHeader("Location", "login");
-        res.end();
-        return;
-      }
+      if (pathname === "") return redirect(id + "/" + url.search);
+    }
+    if (req.method === "GET" && ui) {
+      res.setHeader("Cache-Control", "private, no-store");
+      res.setHeader("Content-Type", "application/json; charset=utf-8");
+      res.end(
+        JSON.stringify({
+          current: preview?.info ?? { id: "production", buildId: this.buildId() },
+          previews: targets.map((t) => t.info),
+        }),
+      );
+      return;
     }
 
     if (req.method === "POST" && pathname === "/debug/snapshot") {
@@ -115,6 +180,7 @@ export class HttpHandler {
     if ((req.method === "GET" || req.method === "HEAD") && pathname.startsWith("/uploads/")) {
       return serveUpload(req, res, url, pathname, this.uploadsDir, this.mediaCache);
     }
+    if (preview) return preview.assets.serve(req, res, pathname, preview.release);
     await this.assets.serve(req, res, pathname);
   }
 }

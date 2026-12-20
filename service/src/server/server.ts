@@ -165,12 +165,17 @@ export class Server {
     this.httpServer = http.createServer((req, res) => this.http.handle(req, res));
     this.wss = new WebSocketServer({
       server: this.httpServer,
-      verifyClient: (info: { req: http.IncomingMessage }) => this.auth.isAuthenticated(info.req),
+      verifyClient: (info: { req: http.IncomingMessage }, done: (ok: boolean) => void) => {
+        void this.http.authorizeSocket(info.req).then(
+          (ok) => done(ok),
+          () => done(false),
+        );
+      },
       // History pages and stream events are highly repetitive JSON; deflate
       // cuts them several-fold, which matters most on mobile links.
       perMessageDeflate: { threshold: 1024 },
     });
-    this.wss.on("connection", (ws) => this.onConnect(ws));
+    this.wss.on("connection", (ws, req) => this.onConnect(ws, req));
     this.heartbeatTimer = setInterval(() => this.sweepDeadClients(), HEARTBEAT_INTERVAL_MS);
 
     this.restoreState();
@@ -258,7 +263,7 @@ export class Server {
     }
   }
 
-  private onConnect(ws: WebSocket): void {
+  private onConnect(ws: WebSocket, req: http.IncomingMessage): void {
     this.uiClients.add(ws);
     this.alive.add(ws);
     ws.on("pong", () => this.alive.add(ws));
@@ -287,9 +292,7 @@ export class Server {
     this.projects.showAllAwaiting();
     this.sendJson(ws, {
       type: "init",
-      // Identifies the served bundle; a client that reconnects and sees a
-      // different id reloads itself (home-screen apps never reload on their own).
-      buildId: this.http.buildId(),
+      buildId: this.http.socketBuild(req),
       workspaces: [...this.workspaces.values()].map((w) => this.listInfo(w)),
       config: {
         accounts: Object.keys(this.config.accounts),

@@ -10,6 +10,7 @@ import * as os from "os";
 import * as path from "path";
 import * as zlib from "zlib";
 import { Auth } from "../../src/server/auth";
+import { Previews } from "../../src/server/http/previews";
 import { HttpHandler } from "../../src/server/http";
 import type { AuthConfig } from "../../src/config/config";
 
@@ -84,7 +85,23 @@ beforeAll(async () => {
   fs.writeFileSync(path.join(web, "logo.png"), "png-bytes");
   authConfig = { ...AUTH };
   const auth = new Auth(() => authConfig);
-  handler = new HttpHandler(auth, web, uploads, base);
+  const repo = path.join(base, "<preview>");
+  execFileSync("git", ["init", "-q", repo]);
+  handler = new HttpHandler(
+    auth,
+    web,
+    uploads,
+    base,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    new Previews(repo),
+  );
   server = http.createServer((req, res) => handler.handle(req, res));
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   port = (server.address() as net.AddressInfo).port;
@@ -508,5 +525,131 @@ describe("file previews", () => {
     };
     expect(view.truncated).toBe(true);
     expect(view.entries[0]).toMatchObject({ name: "zz-sub", dir: true });
+  });
+});
+
+describe("UI publishing", () => {
+  it("requires a session or local peer and keeps login under the deployment prefix", async () => {
+    const preview = "/preview/deadbeef";
+    for (const route of [
+      "/api/ui",
+      preview + "/api/ui",
+      preview + "/manifest.webmanifest",
+      preview + "/icons/icon.png",
+    ])
+      expect((await request(route)).status).toBe(401);
+    expect((await request(preview + "/")).headers.location).toBe("../../login");
+    expect((await request(preview)).headers.location).toBe("../login");
+    expect(
+      (await request(preview + "/foo/page", { headers: { Accept: "text/html" } })).headers.location,
+    ).toBe("../../../login");
+    authConfig = null;
+    try {
+      expect((await request("/api/ui")).status).toBe(200);
+      expect(
+        (await request("/api/ui", { headers: { "X-Forwarded-For": "192.0.2.1" } })).status,
+      ).toBe(401);
+    } finally {
+      authConfig = { ...AUTH };
+    }
+  });
+
+  it("isolates static previews, injects controls before gzip and shares backend routes", async () => {
+    const target = path.join(base, "<preview>/dist/webview-preview");
+    const release = path.join(target, ".releases/demo");
+    fs.mkdirSync(path.join(release, "assets"), { recursive: true });
+    fs.writeFileSync(
+      path.join(release, "index.html"),
+      '<link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icons/apple-touch-icon.png"><body><div id="root"></div></body>',
+    );
+    fs.writeFileSync(path.join(release, "assets/test.js"), "preview");
+    fs.symlinkSync(path.join(web, "assets/app.js"), path.join(release, "assets/link.js"));
+    fs.writeFileSync(
+      path.join(target, ".current.json"),
+      JSON.stringify({ buildId: "demo", publishedAt: 1, previous: [] }),
+    );
+    const headers = { Cookie: await login() };
+    const list = await request("/api/ui", { headers });
+    expect(list.headers["cache-control"]).toBe("private, no-store");
+    expect(list.body.toString()).not.toContain(base);
+    const {
+      previews: [{ id }],
+    } = JSON.parse(list.body.toString()) as { previews: { id: string }[] };
+    const prefix = "/preview/" + id;
+    const get = (route: string) => request(prefix + route, { headers });
+    const post = (route: string) =>
+      request(prefix + route, { headers, method: "POST", body: "{}" });
+    expect((await get("?ws=test")).headers.location).toBe(id + "/?ws=test");
+    expect(JSON.parse((await get("/api/ui")).body.toString())).toMatchObject({
+      current: { id, buildId: "demo" },
+    });
+    const page = await request(prefix + "/", {
+      headers: { ...headers, "Accept-Encoding": "gzip" },
+    });
+    const html = zlib.gunzipSync(page.body).toString();
+    expect(html).toBe((await get("/")).body.toString());
+    for (const part of [
+      "../../manifest.webmanifest",
+      "../../icons/apple-touch-icon.png",
+      "&lt;preview&gt;",
+      'href="../../">Exit',
+      "./api/ui",
+    ])
+      expect(html).toContain(part);
+    expect(html.indexOf("ui-preview")).toBeLessThan(html.indexOf('id="root"'));
+    for (const res of [page, await get("/assets/test.js")])
+      expect(res.headers["cache-control"]).toBe("private, no-store");
+    for (const route of [
+      "/assets/app.js",
+      "/assets/link.js",
+      "/.current.json",
+      "/.releases/demo/index.html",
+    ])
+      expect((await get(route)).status).toBe(404);
+    expect((await post("/api/transcribe")).status).toBe(503);
+    expect((await post("/debug/snapshot")).status).toBe(200);
+    const { url } = JSON.parse((await post("/upload")).body.toString()) as { url: string };
+    expect((await get("/" + url)).body.toString()).toBe("{}");
+    fs.rmSync(target, { recursive: true });
+    expect((await get("/")).headers.location).toBe("../../");
+    expect((await get("/assets/app.js")).status).toBe(404);
+  });
+
+  it("serves complete releases and retained chunks across swaps", async () => {
+    const headers = { Cookie: await login(), "Accept-Encoding": "gzip" };
+    const swaps: Promise<void>[] = [];
+    for (let i = 0; i < 5; i++) {
+      const buildId = "v" + i;
+      const dir = path.join(web, ".releases", buildId);
+      fs.mkdirSync(path.join(dir, "assets"), { recursive: true });
+      fs.writeFileSync(path.join(dir, "index.html"), buildId);
+      fs.writeFileSync(path.join(dir, "assets", buildId + ".js"), buildId);
+      fs.writeFileSync(path.join(dir, "replay.jsonl"), "secret");
+      fs.writeFileSync(
+        path.join(web, ".tmp"),
+        JSON.stringify({
+          buildId,
+          publishedAt: i,
+          previous: Array.from({ length: i }, (_, j) => ({ buildId: "v" + j, retiredAt: i })),
+        }),
+      );
+      fs.renameSync(path.join(web, ".tmp"), path.join(web, ".current.json"));
+      expect(handler.buildId()).toBe(buildId);
+      swaps.push(
+        request("/", { headers }).then(async (res) => {
+          expect(res.headers["cache-control"]).toBe("no-store");
+          const id = zlib.gunzipSync(res.body).toString();
+          const chunk = await request("/assets/" + id + ".js", { headers });
+          expect(zlib.gunzipSync(chunk.body).toString()).toBe(id);
+        }),
+      );
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    await Promise.all(swaps);
+    expect(zlib.gunzipSync((await request("/assets/v0.js", { headers })).body).toString()).toBe(
+      "v0",
+    );
+    for (const route of ["/replay.jsonl", "/.current.json", "/.releases/v4/index.html"])
+      expect((await request(route, { headers })).status).toBe(404);
   });
 });

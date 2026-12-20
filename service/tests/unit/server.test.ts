@@ -2,7 +2,7 @@
 // base dir. HOME points at an empty dir and no agents are seeded, so no
 // Claude/Codex session can ever start from here.
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { spawn, ChildProcess } from "child_process";
+import { execFileSync, spawn, ChildProcess } from "child_process";
 import * as fs from "fs";
 import * as http from "http";
 import * as net from "net";
@@ -55,11 +55,11 @@ function request(
   });
 }
 
-function connect(): Promise<{
+function connect(route = "/"): Promise<{
   ws: WebSocket;
   next: (type: string) => Promise<Record<string, unknown>>;
 }> {
-  const ws = new WebSocket(`ws://127.0.0.1:${port}/`, { headers: { Cookie: cookie } });
+  const ws = new WebSocket(`ws://127.0.0.1:${port}${route}`, { headers: { Cookie: cookie } });
   const inbox: Record<string, unknown>[] = [];
   const waiters: Array<{ type: string; resolve: (m: Record<string, unknown>) => void }> = [];
   ws.on("message", (raw: Buffer) => {
@@ -147,9 +147,20 @@ type = "local"
     AGENT_TEAM_BASE_DIR: base,
     AGENT_TEAM_WEB_DIR: web,
   };
+  const app = path.join(base, "app");
+  fs.cpSync(path.join(ROOT, "service/src"), path.join(app, "service/src"), { recursive: true });
+  fs.symlinkSync(path.join(ROOT, "node_modules"), path.join(app, "node_modules"), "dir");
+  execFileSync("git", ["init", "-q", app]);
+  const preview = path.join(app, "dist/webview-preview");
+  fs.mkdirSync(path.join(preview, ".releases/test"), { recursive: true });
+  fs.writeFileSync(path.join(preview, ".releases/test/index.html"), "<body>preview</body>");
+  fs.writeFileSync(
+    path.join(preview, ".current.json"),
+    JSON.stringify({ buildId: "test", publishedAt: 1, previous: [] }),
+  );
   child = spawn(
     process.execPath,
-    ["--import", TSX_LOADER, path.join(ROOT, "service/src/index.ts")],
+    ["--import", TSX_LOADER, path.join(app, "service/src/index.ts")],
     {
       env,
       cwd: base,
@@ -183,6 +194,29 @@ afterAll(async () => {
 });
 
 describe("server auth", () => {
+  it("initializes production and preview sockets with the same workspaces and independent builds", async () => {
+    const ui = await request("/api/ui", { headers: { Cookie: cookie } });
+    expect(ui.status).toBe(200);
+    const { current, previews } = JSON.parse(ui.body) as {
+      current: { buildId: string };
+      previews: { id: string }[];
+    };
+    expect(previews).toHaveLength(1);
+    const route = "/preview/" + previews[0].id + "/";
+    const prod = await connect("/ws");
+    const preview = await connect(route + "ws");
+    const legacy = await connect(route);
+    const init = await prod.next("init");
+    expect(init.buildId).toBe(current.buildId);
+    expect((await legacy.next("init")).buildId).toBe("test");
+    expect(await preview.next("init")).toMatchObject({
+      buildId: "test",
+      workspaces: init.workspaces,
+    });
+    for (const client of [prod, preview, legacy]) client.ws.close();
+    await expect(connect("/preview/deadbeef/ws")).rejects.toThrow();
+  });
+
   it("serves icons publicly but not files reached through them", async () => {
     const icon = await request("/icons/icon.png");
     expect(icon.status).toBe(200);
