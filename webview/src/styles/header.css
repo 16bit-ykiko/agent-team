@@ -124,6 +124,23 @@
   font-variant-numeric: tabular-nums;
   font-weight: 600;
 }
+.panel-header[data-header-density="tight"] {
+  padding-inline: 12px;
+}
+.panel-header[data-header-density="tight"] .panel-header-top {
+  gap: 6px;
+}
+.panel-header[data-header-density="tight"] .agents-chip {
+  padding: 0 6px 0 4px;
+  gap: 4px;
+}
+.panel-header[data-header-density="tight"] .agents-chip-avatars > :nth-child(n + 2),
+.panel-header[data-header-density="tight"] .agents-chip-label {
+  display: none;
+}
+.panel-header[data-header-density="tight"] .agents-chip-compact-count {
+  display: inline;
+}
 .empty-header.is-preview-mode {
   display: flex;
   align-items: center;

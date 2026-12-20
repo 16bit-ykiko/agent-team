@@ -54,6 +54,9 @@ export interface HostSummary {
 export interface FooterSummary {
   kind: "quota" | "unavailable" | "stale" | "offline" | "connecting";
   label: string;
+  providerLabel: string;
+  shortProviderLabel: string;
+  windowLabel: "5h" | "7d" | null;
   shortLabel: string;
   compactLabel: string;
   pctText: string | null;
@@ -288,6 +291,9 @@ export function buildStatusModel(
     summary = {
       kind: "offline",
       label: "Offline",
+      providerLabel: "Offline",
+      shortProviderLabel: "Offline",
+      windowLabel: null,
       shortLabel: "Offline",
       compactLabel: "Offline",
       pctText: null,
@@ -299,6 +305,9 @@ export function buildStatusModel(
     summary = {
       kind: "connecting",
       label: "Connecting…",
+      providerLabel: "Connecting…",
+      shortProviderLabel: "Connecting…",
+      windowLabel: null,
       shortLabel: "Connecting…",
       compactLabel: "…",
       pctText: null,
@@ -310,6 +319,9 @@ export function buildStatusModel(
     summary = {
       kind: "quota",
       label: `${best.group.displayName} ${best.window.id}`,
+      providerLabel: best.group.displayName,
+      shortProviderLabel: best.group.shortName,
+      windowLabel: best.window.id,
       shortLabel: `${best.group.shortName} ${best.window.id}`,
       compactLabel: "AI",
       pctText: best.window.pctText,
@@ -321,6 +333,9 @@ export function buildStatusModel(
     summary = {
       kind: "stale",
       label: "Quota data stale",
+      providerLabel: "Quota data stale",
+      shortProviderLabel: "Quota stale",
+      windowLabel: null,
       shortLabel: "Quota stale",
       compactLabel: "Stale",
       pctText: null,
@@ -332,6 +347,9 @@ export function buildStatusModel(
     summary = {
       kind: "unavailable",
       label: "AI quota unavailable",
+      providerLabel: "AI quota unavailable",
+      shortProviderLabel: "No AI quota",
+      windowLabel: null,
       shortLabel: "No AI quota",
       compactLabel: "No quota",
       pctText: null,

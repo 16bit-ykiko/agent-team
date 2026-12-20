@@ -172,7 +172,7 @@ export function App() {
       isPaintingRef,
       hasOpenOverlay,
       hasActiveSearch: Boolean(searchQuery.trim()),
-      hasActiveJump: Boolean(search.pendingJump),
+      hasActiveJump: Boolean(search.pendingJump || scroll.highlightMsgId),
       messagesContainerRef,
     },
   });

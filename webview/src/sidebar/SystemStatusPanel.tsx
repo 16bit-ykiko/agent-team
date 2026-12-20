@@ -48,12 +48,13 @@ export function SystemStatusPanel({
   const { summary } = model;
   const showPreview = previewCount > 0 && Boolean(onOpenPreviews);
   const fullLabel = summary.label;
-  const displayLabel =
+  const providerDisplay =
     density === "compact"
       ? summary.compactLabel
       : density === "narrow"
-        ? summary.shortLabel
-        : summary.label;
+        ? summary.shortProviderLabel
+        : summary.providerLabel;
+  const showWindow = density !== "compact" && summary.windowLabel !== null;
   const displaySecondary = density === "compact" ? summary.compactSecondary : summary.secondary;
 
   return (
@@ -72,8 +73,9 @@ export function SystemStatusPanel({
         onClick={onOpenStatus}
       >
         <span className="status-footer-primary">
-          <span className="status-footer-name clip" title={fullLabel}>
-            {displayLabel}
+          <span className="status-footer-name" title={fullLabel}>
+            <span className="status-footer-provider clip">{providerDisplay}</span>
+            {showWindow && <span className="status-footer-win">{summary.windowLabel}</span>}
           </span>
           {summary.pctText && (
             <span className="status-footer-pct" data-severity={summary.severity}>

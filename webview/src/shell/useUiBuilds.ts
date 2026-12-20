@@ -12,7 +12,14 @@ export interface PreviewTarget {
 
 export interface UiInfo {
   productionBuildId?: string;
-  current: { id: string; buildId: string };
+  current: {
+    id: string;
+    buildId: string;
+    label?: string;
+    branch?: string;
+    publishedAt?: number;
+    workspaceIds?: string[];
+  };
   previews: PreviewTarget[];
 }
 
@@ -158,7 +165,7 @@ export function useUiBuilds({
   const [failure, setFailure] = useState("");
   const [expired, setExpired] = useState(false);
   const [deferReason, setDeferReason] = useState<string | null>(null);
-  const [autoLoopBlocked, setAutoLoopBlocked] = useState(false);
+  const [freshAfterShow, setFreshAfterShow] = useState(true);
 
   const isPreview = isPreviewHref(window.location.href) || Boolean(legacyBar);
   const currentTargetId =
@@ -172,7 +179,8 @@ export function useUiBuilds({
   const request = useRef<AbortController | null>(null);
   const reloadingRef = useRef(false);
   const lastInteractionAtRef = useRef(0);
-  const pointerDownRef = useRef(false);
+  const activePointersRef = useRef(new Set<number>());
+  const activeTouchesRef = useRef(0);
   const composingRef = useRef(false);
   const reconnectBuildRef = useRef<string | null>(null);
   const lastInitSeqRef = useRef<number>(build?.initSeq ?? 0);
@@ -189,7 +197,6 @@ export function useUiBuilds({
     latestRef.current = nextId;
     setLatest(nextId);
     setLatestSince(Date.now());
-    setAutoLoopBlocked(false);
   }, []);
 
   // Clear loop-guard record once the expected build is actually running.
@@ -197,10 +204,7 @@ export function useUiBuilds({
     if (!loadedBuild || import.meta.env.DEV) return;
     const key = reloadRecordKey(window.location.href, currentTargetId);
     const { available, record } = readReloadRecord(key);
-    if (!available) {
-      setAutoLoopBlocked(true);
-      return;
-    }
+    if (!available) return;
     if (record && record.attemptedBuildId === loadedBuild) {
       clearReloadRecord(key);
     }
@@ -210,11 +214,15 @@ export function useUiBuilds({
     if (import.meta.env.DEV || document.visibilityState !== "visible" || request.current) return;
     const started = generation.current;
     const controller = new AbortController();
+    let timedOut = false;
     request.current = controller;
-    const timer = setTimeout(() => controller.abort(), 10_000);
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, 10_000);
     try {
       const response = await fetch("./api/ui", { cache: "no-store", signal: controller.signal });
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted || started !== generation.current) return;
       if (!response.ok) {
         setFailure(
           response.status === 401
@@ -226,24 +234,26 @@ export function useUiBuilds({
         return;
       }
       const data = (await response.json()) as UiInfo;
-      if (controller.signal.aborted) return;
-      if (started === generation.current) updateLatest(data.current.buildId);
+      if (controller.signal.aborted || started !== generation.current) return;
+      updateLatest(data.current.buildId);
       setInfo(data);
       setFailure("");
+      setFreshAfterShow(true);
 
       // Compatibility path while an older backend lacks `productionBuildId`.
       if (isPreview && !data.productionBuildId && !legacyProdBuildId) {
         try {
           const prodUrl = new URL("../../api/ui", window.location.href).href;
           const prodRes = await fetch(prodUrl, { cache: "no-store", signal: controller.signal });
-          if (prodRes.ok && !controller.signal.aborted) {
+          if (prodRes.ok && !controller.signal.aborted && started === generation.current) {
             const prodData = (await prodRes.json()) as UiInfo;
             if (prodData.current?.buildId) setLegacyProdBuildId(prodData.current.buildId);
           }
         } catch {}
       }
     } catch {
-      if (!controller.signal.aborted) setFailure("Refresh failed");
+      if (started !== generation.current) return;
+      if (timedOut || !controller.signal.aborted) setFailure("Refresh failed");
     } finally {
       clearTimeout(timer);
       if (request.current === controller) request.current = null;
@@ -252,11 +262,18 @@ export function useUiBuilds({
 
   useEffect(() => {
     if (import.meta.env.DEV) return;
+    const onVisibility = () => {
+      if (document.visibilityState !== "visible") {
+        setFreshAfterShow(false);
+        return;
+      }
+      void refresh();
+    };
     const check = () => {
       void refresh();
     };
     const preload = () => setExpired(true);
-    document.addEventListener("visibilitychange", check);
+    document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("online", check);
     window.addEventListener("pageshow", check);
     window.addEventListener("vite:preloadError", preload);
@@ -266,7 +283,7 @@ export function useUiBuilds({
       clearInterval(timer);
       request.current?.abort();
       request.current = null;
-      document.removeEventListener("visibilitychange", check);
+      document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("online", check);
       window.removeEventListener("pageshow", check);
       window.removeEventListener("vite:preloadError", preload);
@@ -287,9 +304,7 @@ export function useUiBuilds({
       updateLatest(buildCurrent);
       if (buildInitSeq !== undefined && buildInitSeq !== lastInitSeqRef.current) {
         lastInitSeqRef.current = buildInitSeq;
-        if (buildCurrent !== buildLoaded) {
-          reconnectBuildRef.current = buildCurrent;
-        }
+        reconnectBuildRef.current = buildCurrent !== buildLoaded ? buildCurrent : null;
       }
     }
   }, [buildLoaded, buildCurrent, buildInitSeq, updateLatest]);
@@ -297,16 +312,25 @@ export function useUiBuilds({
   // Track user interactions for idle auto-reload safety (ignoring streamed output).
   useEffect(() => {
     if (import.meta.env.DEV) return;
+    const pointers = activePointersRef.current;
     const bump = () => {
       lastInteractionAtRef.current = Date.now();
     };
-    const onPointerDown = () => {
-      pointerDownRef.current = true;
+    const onPointerDown = (e: PointerEvent) => {
+      pointers.add(e.pointerId);
       bump();
     };
-    const onPointerUp = () => {
-      pointerDownRef.current = false;
+    const onPointerUp = (e: PointerEvent) => {
+      pointers.delete(e.pointerId);
       bump();
+    };
+    const onTouch = (e: TouchEvent) => {
+      activeTouchesRef.current = e.touches.length;
+      bump();
+    };
+    const onBlur = () => {
+      pointers.clear();
+      activeTouchesRef.current = 0;
     };
     const onCompStart = () => {
       composingRef.current = true;
@@ -319,22 +343,30 @@ export function useUiBuilds({
     window.addEventListener("pointerdown", onPointerDown, true);
     window.addEventListener("pointerup", onPointerUp, true);
     window.addEventListener("pointercancel", onPointerUp, true);
+    window.addEventListener("lostpointercapture", onPointerUp, true);
     window.addEventListener("keydown", bump, true);
     window.addEventListener("input", bump, true);
     window.addEventListener("wheel", bump, { capture: true, passive: true });
-    window.addEventListener("touchstart", onPointerDown, { capture: true, passive: true });
-    window.addEventListener("touchend", onPointerUp, { capture: true, passive: true });
+    window.addEventListener("touchstart", onTouch, { capture: true, passive: true });
+    window.addEventListener("touchend", onTouch, { capture: true, passive: true });
+    window.addEventListener("touchcancel", onTouch, { capture: true, passive: true });
+    window.addEventListener("blur", onBlur);
     window.addEventListener("compositionstart", onCompStart, true);
     window.addEventListener("compositionend", onCompEnd, true);
     return () => {
+      pointers.clear();
+      activeTouchesRef.current = 0;
       window.removeEventListener("pointerdown", onPointerDown, true);
       window.removeEventListener("pointerup", onPointerUp, true);
       window.removeEventListener("pointercancel", onPointerUp, true);
+      window.removeEventListener("lostpointercapture", onPointerUp, true);
       window.removeEventListener("keydown", bump, true);
       window.removeEventListener("input", bump, true);
       window.removeEventListener("wheel", bump, true);
-      window.removeEventListener("touchstart", onPointerDown, true);
-      window.removeEventListener("touchend", onPointerUp, true);
+      window.removeEventListener("touchstart", onTouch, true);
+      window.removeEventListener("touchend", onTouch, true);
+      window.removeEventListener("touchcancel", onTouch, true);
+      window.removeEventListener("blur", onBlur);
       window.removeEventListener("compositionstart", onCompStart, true);
       window.removeEventListener("compositionend", onCompEnd, true);
     };
@@ -400,6 +432,16 @@ export function useUiBuilds({
     if (!id || id === "production") return null;
     const found = infoPreviews?.find((p) => p.id === id);
     if (found) return found;
+    if (currentInfo && currentInfo.id === id && currentInfo.label) {
+      return {
+        id: currentInfo.id,
+        label: currentInfo.label,
+        branch: currentInfo.branch ?? "",
+        publishedAt: currentInfo.publishedAt ?? 0,
+        buildId: currentInfo.buildId || loadedBuildId || "",
+        workspaceIds: currentInfo.workspaceIds,
+      };
+    }
     return {
       id,
       label: id,
@@ -425,6 +467,7 @@ export function useUiBuilds({
     !import.meta.env.DEV &&
     hasNewBuild &&
     !expired &&
+    !matchesProduction &&
     (isPreview || reconnectBuildRef.current === latest),
   );
 
@@ -442,6 +485,9 @@ export function useUiBuilds({
         reason: failure === "Preview removed" ? "Preview was removed." : "Waiting for connection.",
         retryAfterMs: null,
       };
+    }
+    if (!freshAfterShow) {
+      return { canReload: false, reason: "Checking preview status…", retryAfterMs: null };
     }
     const g = guardsRef.current;
     if (!g.connected) {
@@ -470,7 +516,7 @@ export function useUiBuilds({
     if (composingRef.current || isEditableFocused()) {
       return { canReload: false, reason: "Waiting while typing.", retryAfterMs: 500 };
     }
-    if (pointerDownRef.current) {
+    if (activePointersRef.current.size > 0 || activeTouchesRef.current > 0) {
       return { canReload: false, reason: "Waiting for pointer gesture.", retryAfterMs: 500 };
     }
     if (
@@ -499,15 +545,13 @@ export function useUiBuilds({
     }
 
     const now = Date.now();
-    if (isPreview) {
-      const stableLeft = BUILD_STABILITY_MS - (now - latestSince);
-      if (stableLeft > 0) {
-        return {
-          canReload: false,
-          reason: "Waiting for build to settle…",
-          retryAfterMs: stableLeft + 25,
-        };
-      }
+    const stableLeft = BUILD_STABILITY_MS - (now - latestSince);
+    if (stableLeft > 0) {
+      return {
+        canReload: false,
+        reason: "Waiting for build to settle…",
+        retryAfterMs: stableLeft + 25,
+      };
     }
     if (lastInteractionAtRef.current > 0) {
       const idleLeft = INTERACTION_IDLE_MS - (now - lastInteractionAtRef.current);
@@ -523,7 +567,6 @@ export function useUiBuilds({
     const key = reloadRecordKey(window.location.href, currentTargetId);
     const { available, record } = readReloadRecord(key);
     if (!available) {
-      setAutoLoopBlocked(true);
       return {
         canReload: false,
         reason: "Automatic reload unavailable — reload manually.",
@@ -531,7 +574,6 @@ export function useUiBuilds({
       };
     }
     if (record && record.attemptedBuildId === latest) {
-      setAutoLoopBlocked(true);
       return {
         canReload: false,
         reason: "Previous automatic reload did not apply — reload manually.",
@@ -540,7 +582,7 @@ export function useUiBuilds({
     }
 
     return { canReload: true, reason: null, retryAfterMs: null };
-  }, [wantsAutoReload, build, latest, failure, isPreview, latestSince, currentTargetId]);
+  }, [wantsAutoReload, build, latest, failure, freshAfterShow, latestSince, currentTargetId]);
 
   // Evaluate and schedule safe automatic reload.
   useEffect(() => {
@@ -561,7 +603,6 @@ export function useUiBuilds({
           attemptedAt: Date.now(),
         });
         if (!ok) {
-          setAutoLoopBlocked(true);
           setDeferReason("Automatic reload unavailable — reload manually.");
           return;
         }
@@ -593,6 +634,7 @@ export function useUiBuilds({
     build,
     latest,
     currentTargetId,
+    freshAfterShow,
     evaluateAutoReloadBlock,
     performReload,
     guards.connected,
@@ -646,9 +688,7 @@ export function useUiBuilds({
   }, [latest]);
 
   const hasPreviewsSurface = isPreview || distinctPreviews.length > 0;
-  const pendingPreviewIndicator = Boolean(
-    isPreview && (updateAvailable || statusError || autoLoopBlocked),
-  );
+  const pendingPreviewIndicator = Boolean(isPreview && (updateAvailable || statusError));
 
   return {
     info,

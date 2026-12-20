@@ -866,6 +866,7 @@ export function useMessagePicks(
   useEffect(() => {
     if (!pickMode) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
       const target = e.target;
       if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return;
       if (e.key === "Escape") {

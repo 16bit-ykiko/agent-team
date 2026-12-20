@@ -560,6 +560,18 @@
     color: var(--control-fg);
     background: var(--control-bg);
   }
+  /* Collapse hover-only project actions at rest so narrow 150px sidebars keep
+     the project name and contextual preview button visible without overflow. */
+  .ws-group-header:not(:hover):not(:focus-within) .ws-group-archive {
+    max-width: 0;
+    padding-inline: 0;
+    overflow: hidden;
+  }
+  .ws-group-header:not(:hover):not(:focus-within) .ws-group-add {
+    width: 0;
+    overflow: hidden;
+    margin-left: 0;
+  }
 }
 /* Touch has no hover: the group's actions show, the open project's × too;
    a new session, or archiving, is offered only in the open session's

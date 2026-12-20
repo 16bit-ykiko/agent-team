@@ -136,6 +136,10 @@ describe("connection liveness", () => {
       });
       ws.receive({ ...init, buildId: "b" });
       ws.receive({ ...init, buildId: "b" });
+      expect(reload).not.toHaveBeenCalled();
+      act(() => {
+        vi.advanceTimersByTime(1100);
+      });
       expect(reload).toHaveBeenCalledOnce();
       expect(sessionStorage.getItem("agentTeamAutoReload")).toBe("1");
     } finally {

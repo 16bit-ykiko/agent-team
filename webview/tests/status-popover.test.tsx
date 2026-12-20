@@ -127,12 +127,13 @@ describe("StatusPopover", () => {
     trigger.focus();
     fireEvent.click(trigger);
 
-    expect(screen.getByRole("dialog", { name: "System status" })).toBeTruthy();
+    const dialog = screen.getByRole("dialog", { name: "System status" });
+    expect(dialog).toBeTruthy();
     expect(screen.queryByRole("tab", { name: /Previews/i })).toBeNull();
-    expect(screen.getByText("Claude · local")).toBeTruthy();
-    expect(screen.getByText("Claude · work")).toBeTruthy();
-    expect(screen.getByText("12 / 32 GB")).toBeTruthy();
-    expect(screen.getByText("16 cores · Up 3d 2h")).toBeTruthy();
+    expect(within(dialog).getByText("Claude · local")).toBeTruthy();
+    expect(within(dialog).getByText("Claude · work")).toBeTruthy();
+    expect(within(dialog).getByText("12 / 32 GB")).toBeTruthy();
+    expect(within(dialog).getByText("16 cores · Up 3d 2h")).toBeTruthy();
 
     const select = screen.getByLabelText<HTMLSelectElement>("Default account");
     expect(select.value).toBe("");
@@ -169,5 +170,20 @@ describe("StatusPopover", () => {
     fireEvent.click(screen.getByRole("button", { name: /System status/i }));
     const select = screen.getByLabelText<HTMLSelectElement>("Default account");
     expect(select.disabled).toBe(true);
+  });
+
+  it("consumes Escape without leaking to window listeners such as highlighter pick mode", () => {
+    const windowEscape = vi.fn();
+    window.addEventListener("keydown", windowEscape);
+    try {
+      render(<Harness />);
+      fireEvent.click(screen.getByRole("button", { name: /System status/i }));
+      expect(screen.getByRole("dialog", { name: "System status" })).toBeTruthy();
+      fireEvent.keyDown(document, { key: "Escape" });
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(windowEscape).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener("keydown", windowEscape);
+    }
   });
 });

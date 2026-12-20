@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "../panels/Icon";
 import { INTENT_META, PICK_KIND_LABEL, type Intent, type PickItem } from "./multiSelect";
@@ -167,26 +167,69 @@ export function SelectionBar({
   const shellRef = useRef<HTMLDivElement>(null);
   const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 });
   const [dockBottom, setDockBottom] = useState<number | null>(null);
+
+  const clampOffset = useCallback((x: number, y: number, currentBottom: number | null) => {
+    const vv = window.visualViewport;
+    const vw = vv?.width || window.innerWidth || 390;
+    const vh = vv?.height || window.innerHeight || 844;
+    const vvTop = vv?.offsetTop || 0;
+    const maxDx = Math.max(0, vw / 2 - 40);
+    const nextX = Math.max(-maxDx, Math.min(maxDx, x));
+    const headerRect = document
+      .querySelector(".panel-header, .empty-header")
+      ?.getBoundingClientRect();
+    const composerRect = document.querySelector(".input-area")?.getBoundingClientRect();
+    const dockHeight = shellRef.current?.getBoundingClientRect().height || 52;
+    const baseBottom = currentBottom ?? 72;
+    const baseTop = vh + vvTop - baseBottom - dockHeight;
+    const minTop = (headerRect && headerRect.height > 0 ? headerRect.bottom : vvTop) + 8;
+    const maxBottom = (composerRect && composerRect.height > 0 ? composerRect.top : vh + vvTop) - 8;
+    const maxTop = Math.max(minTop, maxBottom - dockHeight);
+    const minDy = Math.min(0, minTop - baseTop);
+    const maxDy = Math.max(0, maxTop - baseTop);
+    const nextY = Math.max(minDy, Math.min(maxDy, y));
+    return { x: Math.round(nextX), y: Math.round(nextY) };
+  }, []);
+
   useEffect(() => {
     const measure = () => {
       const area = document.querySelector(".input-area");
-      if (!area) return;
-      const rect = area.getBoundingClientRect();
-      if (rect.height <= 0) return;
-      setDockBottom(Math.max(68, Math.round(window.innerHeight - rect.top + 8)));
+      let nextBottom: number | null = null;
+      if (area) {
+        const rect = area.getBoundingClientRect();
+        if (rect.height > 0) {
+          const vh = window.visualViewport?.height || window.innerHeight;
+          const vvTop = window.visualViewport?.offsetTop || 0;
+          nextBottom = Math.max(68, Math.round(vh + vvTop - rect.top + 8));
+          setDockBottom(nextBottom);
+        }
+      }
+      setDragOffset((prev) => {
+        if (prev.x === 0 && prev.y === 0) return prev;
+        const clamped = clampOffset(prev.x, prev.y, nextBottom ?? dockBottom);
+        return clamped.x === prev.x && clamped.y === prev.y ? prev : clamped;
+      });
     };
     measure();
     const area = document.querySelector(".input-area");
+    const header = document.querySelector(".panel-header, .empty-header");
+    const shell = shellRef.current;
     const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
-    if (ro && area) ro.observe(area);
+    if (ro) {
+      if (area) ro.observe(area);
+      if (header) ro.observe(header);
+      if (shell) ro.observe(shell);
+    }
     window.addEventListener("resize", measure);
     window.visualViewport?.addEventListener("resize", measure);
+    window.visualViewport?.addEventListener("scroll", measure);
     return () => {
       ro?.disconnect();
       window.removeEventListener("resize", measure);
       window.visualViewport?.removeEventListener("resize", measure);
+      window.visualViewport?.removeEventListener("scroll", measure);
     };
-  }, []);
+  }, [clampOffset, dockBottom, trayOpen]);
   const dragRef = useRef<{
     id: number;
     startX: number;
@@ -215,24 +258,13 @@ export function SelectionBar({
     const drag = dragRef.current;
     if (!drag || drag.id !== e.pointerId) return;
     e.preventDefault();
-    const vw = window.innerWidth || 390;
-    const vh = window.innerHeight || 844;
-    const maxDx = Math.max(0, vw / 2 - 40);
-    const nextX = Math.max(-maxDx, Math.min(maxDx, drag.origX + (e.clientX - drag.startX)));
-    const headerRect = document
-      .querySelector(".panel-header, .empty-header")
-      ?.getBoundingClientRect();
-    const composerRect = document.querySelector(".input-area")?.getBoundingClientRect();
-    const dockHeight = shellRef.current?.getBoundingClientRect().height || 52;
-    const baseBottom = dockBottom ?? 72;
-    const baseTop = vh - baseBottom - dockHeight;
-    const minTop = (headerRect && headerRect.height > 0 ? headerRect.bottom : 0) + 8;
-    const maxBottom = (composerRect && composerRect.height > 0 ? composerRect.top : vh) - 8;
-    const maxTop = Math.max(minTop, maxBottom - dockHeight);
-    const minDy = Math.min(0, minTop - baseTop);
-    const maxDy = Math.max(0, maxTop - baseTop);
-    const nextY = Math.max(minDy, Math.min(maxDy, drag.origY + (e.clientY - drag.startY)));
-    setDragOffset({ x: Math.round(nextX), y: Math.round(nextY) });
+    setDragOffset(
+      clampOffset(
+        drag.origX + (e.clientX - drag.startX),
+        drag.origY + (e.clientY - drag.startY),
+        dockBottom,
+      ),
+    );
   };
 
   const onGripUp = (e: React.PointerEvent<HTMLButtonElement>) => {

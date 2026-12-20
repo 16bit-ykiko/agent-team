@@ -316,16 +316,92 @@ describe("preview idle auto-reload policy", () => {
     expect(reload).toHaveBeenCalledOnce();
   });
 
-  it("falls back to manual reload if sessionStorage throws", async () => {
+  it("falls back to manual reload if sessionStorage throws and avoids false dots when unchanged", async () => {
     const reload = vi.fn();
-    vi.mocked(fetch).mockImplementation(() => Promise.resolve(previewInfo("b")));
     vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
       throw new Error("blocked");
     });
-    render(<TestShell popoverOpen={false} reloadFn={reload} />);
+    vi.mocked(fetch).mockImplementation(() => Promise.resolve(previewInfo("a")));
+    const view = render(<TestShell popoverOpen={false} reloadFn={reload} />);
     await tick(3000);
     expect(reload).not.toHaveBeenCalled();
+    expect(screen.queryByLabelText("Update ready")).toBeNull();
+
+    vi.mocked(fetch).mockImplementation(() => Promise.resolve(previewInfo("b")));
+    await tick(4000);
+    expect(reload).not.toHaveBeenCalled();
     expect(screen.getByLabelText("Update ready")).toBeTruthy();
+    view.unmount();
+  });
+
+  it("re-verifies preview existence after returning from hidden before auto-reloading", async () => {
+    const reload = vi.fn();
+    vi.mocked(fetch).mockResolvedValueOnce(previewInfo("b"));
+    render(<TestShell reloadFn={reload} />);
+    await tick(200);
+    visible("hidden");
+    await tick(2000);
+    const pendingCheck = deferred<Response>();
+    vi.mocked(fetch).mockReturnValueOnce(pendingCheck.promise);
+    visible("visible");
+    await tick(500);
+    expect(reload).not.toHaveBeenCalled();
+    pendingCheck.resolve(new Response("gone", { status: 404 }));
+    await tick(2000);
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it("keeps auto-reload paused across multi-touch until all pointers release", async () => {
+    const reload = vi.fn();
+    vi.mocked(fetch).mockImplementation(() => Promise.resolve(previewInfo("b")));
+    render(<TestShell reloadFn={reload} />);
+    await tick(200);
+    fireEvent(window, new PointerEvent("pointerdown", { pointerId: 1 }));
+    fireEvent(window, new PointerEvent("pointerdown", { pointerId: 2 }));
+    fireEvent(window, new PointerEvent("pointerup", { pointerId: 1 }));
+    await tick(3000);
+    expect(reload).not.toHaveBeenCalled();
+    fireEvent(window, new PointerEvent("pointerup", { pointerId: 2 }));
+    await tick(2500);
+    expect(reload).toHaveBeenCalledOnce();
+  });
+
+  it("ignores stale 404 poll errors after a newer WS init and preserves metadata on production match", async () => {
+    const reload = vi.fn();
+    const stalePoll = deferred<Response>();
+    vi.mocked(fetch).mockReturnValueOnce(stalePoll.promise);
+    const view = render(<TestShell popoverOpen reloadFn={reload} />);
+    view.rerender(
+      <TestShell build={{ loaded: "a", current: "c", initSeq: 1 }} popoverOpen reloadFn={reload} />,
+    );
+    stalePoll.resolve(new Response("gone", { status: 404 }));
+    await tick(200);
+    expect(screen.queryByText("Preview removed")).toBeNull();
+
+    // Production match retains current metadata (branch) and suppresses auto-reload.
+    vi.mocked(fetch).mockImplementation(() =>
+      Promise.resolve(
+        Response.json({
+          productionBuildId: "b",
+          current: {
+            id: preview.id,
+            label: "agent-team-demo",
+            branch: "feat/demo",
+            publishedAt: 1,
+            buildId: "b",
+            workspaceIds: ["w1"],
+          },
+          previews: [],
+        }),
+      ),
+    );
+    view.rerender(
+      <TestShell build={{ loaded: "a", current: "a", initSeq: 1 }} popoverOpen reloadFn={reload} />,
+    );
+    await tick(4000);
+    expect(reload).not.toHaveBeenCalled();
+    expect(screen.getByText("Latest build matches production.")).toBeTruthy();
+    expect(screen.getByText(/feat\/demo/)).toBeTruthy();
   });
 
   it("surfaces preview removal and production-match state cleanly", async () => {

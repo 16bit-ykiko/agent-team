@@ -134,20 +134,51 @@ export function StatusPopover({
       onClose();
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented || e.isComposing) return;
-      if (document.querySelector(".dialog-overlay")) return;
-      e.preventDefault();
-      onClose();
+      if (e.isComposing) return;
+      if (e.key === "Escape") {
+        if (e.defaultPrevented) return;
+        if (document.querySelector(".dialog-overlay")) return;
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+        return;
+      }
+      if (e.key === "Tab" && popRef.current) {
+        const focusables = [
+          ...popRef.current.querySelectorAll<HTMLElement>(
+            'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])',
+          ),
+        ];
+        if (focusables.length === 0) {
+          e.preventDefault();
+          popRef.current.focus();
+          return;
+        }
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        const active = document.activeElement;
+        if (e.shiftKey) {
+          if (active === first || active === popRef.current || !popRef.current.contains(active)) {
+            e.preventDefault();
+            last.focus();
+          }
+        } else if (active === last || !popRef.current.contains(active)) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
     };
     document.addEventListener("pointerdown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
+    document.addEventListener("keydown", onKeyDown, true);
     return () => {
       document.removeEventListener("pointerdown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("keydown", onKeyDown, true);
     };
   }, [open, anchor, onClose]);
 
   if (!open) return null;
+
+  const isPhone = typeof window !== "undefined" && Boolean(window.matchMedia?.(PHONE).matches);
 
   return createPortal(
     <div className="status-popover-layer">
@@ -156,6 +187,7 @@ export function StatusPopover({
         ref={popRef}
         tabIndex={-1}
         role="dialog"
+        aria-modal={isPhone ? "true" : undefined}
         aria-label={effectiveTab === "previews" ? "UI Previews" : "System status"}
         className={`status-popover${effectiveTab === "previews" ? " is-previews" : ""}`}
         style={pos}

@@ -968,7 +968,8 @@ describe("SystemStatusPanel quota", () => {
         now={NOW}
       />,
     ).container;
-    expect(footer.querySelector(".status-footer-name")?.textContent).toBe("Codex 7d");
+    expect(footer.querySelector(".status-footer-provider")?.textContent).toBe("Codex");
+    expect(footer.querySelector(".status-footer-win")?.textContent).toBe("7d");
     expect(footer.querySelector(".status-footer-pct")?.textContent).toBe("84% left");
     expect(footer.querySelector(".status-footer-host")?.textContent).toBe("CPU 1% · Mem 9%");
   });

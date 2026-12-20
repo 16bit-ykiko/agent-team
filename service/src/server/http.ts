@@ -154,7 +154,9 @@ export class HttpHandler {
         (pathname === "/" || pathname === "" || pathname === "/index.html") &&
         (req.headers["sec-fetch-dest"] === "document" || req.headers.accept?.includes("text/html"))
       ) {
-        const prodHref = pathname === "" ? "../" : "../../";
+        const ws = url.searchParams.get("ws");
+        const prodHref =
+          (pathname === "" ? "../" : "../../") + (ws ? `?ws=${encodeURIComponent(ws)}` : "");
         res.writeHead(403, {
           "Cache-Control": "private, no-store",
           "Content-Type": "text/html; charset=utf-8",

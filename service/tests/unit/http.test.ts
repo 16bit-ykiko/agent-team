@@ -549,11 +549,11 @@ describe("UI publishing", () => {
       expect(
         (await request("/api/ui", { headers: { "X-Forwarded-For": "192.0.2.1" } })).status,
       ).toBe(401);
-      const remoteDoc = await request(preview + "/", {
+      const remoteDoc = await request(preview + "/?ws=w1", {
         headers: { "X-Forwarded-For": "192.0.2.1", Accept: "text/html" },
       });
       expect(remoteDoc.status).toBe(403);
-      expect(remoteDoc.body.toString()).toContain('href="../../"');
+      expect(remoteDoc.body.toString()).toContain('href="../../?ws=w1"');
     } finally {
       authConfig = { ...AUTH };
     }

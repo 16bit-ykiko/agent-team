@@ -48,6 +48,7 @@ export function WorkspaceHeader({
   const isAnyRunning = activeWs.agents.some(isAgentActive);
   const localHeaderRef = useRef<HTMLDivElement | null>(null);
   const [compaction, setCompaction] = useState<HeaderPreviewCompaction>("full");
+  const [headerNarrow, setHeaderNarrow] = useState(false);
 
   const setCombinedHeaderRef = useCallback(
     (node: HTMLDivElement | null) => {
@@ -63,7 +64,10 @@ export function WorkspaceHeader({
     if (!el || !builds?.isPreview) return;
     const update = () => {
       const w = el.getBoundingClientRect().width;
-      if (w > 0) setCompaction(previewCompactionFor(w));
+      if (w > 0) {
+        setCompaction(previewCompactionFor(w));
+        setHeaderNarrow(w < 400);
+      }
     };
     update();
     const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(update) : null;
@@ -78,6 +82,7 @@ export function WorkspaceHeader({
   return (
     <div
       className={`panel-header${builds?.isPreview ? " is-preview-mode" : ""}`}
+      data-header-density={builds?.isPreview && headerNarrow ? "tight" : undefined}
       ref={setCombinedHeaderRef}
     >
       <div className="panel-header-top">

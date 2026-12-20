@@ -186,7 +186,22 @@ export function PreviewsList({
         </div>
       )}
 
-      {!builds.failure && builds.updateAvailable && (
+      {!builds.failure && builds.matchesProduction && (
+        <div className="previews-banner is-info" role="status">
+          <div className="previews-banner-copy">
+            <span>Latest build matches production.</span>
+          </div>
+          <button
+            type="button"
+            className="previews-banner-btn"
+            onClick={() => builds.navigate("production")}
+          >
+            Production
+          </button>
+        </div>
+      )}
+
+      {!builds.failure && !builds.matchesProduction && builds.updateAvailable && (
         <div className="previews-banner is-update" role="status">
           <span className="previews-banner-dot" aria-hidden="true" />
           <div className="previews-banner-copy">
@@ -196,14 +211,6 @@ export function PreviewsList({
           <button type="button" className="previews-banner-btn" onClick={() => builds.navigate()}>
             Reload now
           </button>
-        </div>
-      )}
-
-      {!builds.failure && !builds.updateAvailable && builds.matchesProduction && (
-        <div className="previews-banner is-info" role="status">
-          <div className="previews-banner-copy">
-            <span>Latest build matches production.</span>
-          </div>
         </div>
       )}
 
