@@ -50,6 +50,9 @@ export function useArchives(
                 {ws.name}
               </span>
             </span>
+            <span className="task-age">
+              {formatRelative(ws.lastMessageAt ?? ws.createdAt, now)}
+            </span>
           </div>
         </div>
         <span className="task-hover">

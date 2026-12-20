@@ -23,7 +23,8 @@
 @media (max-width: 768px), (max-height: 500px) {
   .subagent-counts,
   .step-tools,
-  .task-item .task-time {
+  .task-item .task-time,
+  .task-item .task-age {
     display: none;
   }
   .mobile-menu-btn {

@@ -421,6 +421,9 @@ export const Sidebar = memo(function Sidebar(p: SidebarProps) {
                         </span>
                         {unread > 0 && !active && <span className="unread-badge">{unread}</span>}
                       </span>
+                      <span className="task-age">
+                        {formatRelative(ws.lastMessageAt ?? ws.createdAt, now)}
+                      </span>
                     </div>
                   </div>
                   <span className="task-hover">

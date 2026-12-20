@@ -597,7 +597,7 @@
 .task-item {
   position: relative;
   --row-bg: var(--bg-secondary);
-  height: 26px;
+  height: 30px;
   padding: 0 8px 0 28px;
   margin: 0;
   border: 0;
@@ -607,6 +607,24 @@
   align-items: center;
   gap: 4px;
   min-width: 0;
+}
+/* Subtle inset hairline separates consecutive sessions cleanly without boxes
+   or left vertical lines. Hidden on hover/active seams. */
+.task-item + .task-item::before {
+  content: "";
+  position: absolute;
+  left: 48px;
+  right: 8px;
+  top: 0;
+  height: 1px;
+  background: rgba(255, 255, 255, 0.045);
+  pointer-events: none;
+}
+.task-item:hover::before,
+.task-item.active::before,
+.task-item:hover + .task-item::before,
+.task-item.active + .task-item::before {
+  opacity: 0;
 }
 @media (hover: hover) {
   .task-item:hover {
@@ -703,13 +721,23 @@
   gap: 5px;
   min-width: 0;
 }
-.task-time {
+.task-time,
+.task-age {
   flex-shrink: 0;
   font-size: var(--fs-meta);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+}
+.task-time {
   color: var(--text-secondary);
 }
-.task-item.active .task-time {
+.task-item.active .task-time,
+.task-item.active .task-age {
   color: var(--meta-fg);
+}
+.task-item:hover .task-age,
+.task-item:focus-within .task-age {
+  visibility: hidden;
 }
 
 /* Session hover overlay: vertically centered over the trailing edge so text
@@ -750,7 +778,7 @@
   text-overflow: ellipsis;
 }
 .task-item-archived {
-  height: 26px;
+  height: 28px;
   opacity: 0.62;
 }
 .task-item-archived:hover,
@@ -909,6 +937,9 @@
 .ws-archive-items .task-item {
   padding-left: 48px;
 }
+.ws-archive-items .task-item + .task-item::before {
+  left: 68px;
+}
 .ws-shelf-items .ws-group + .ws-group {
   margin-top: 0;
   padding-top: 0;
@@ -945,7 +976,8 @@
 /* Narrow sidebar container adaptation: keep project names & filenames readable. */
 @container (max-width: 249px) {
   .ws-group-branch,
-  .sidebar-pane-meta {
+  .sidebar-pane-meta,
+  .task-age {
     display: none;
   }
 }
