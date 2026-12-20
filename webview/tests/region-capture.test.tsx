@@ -2,7 +2,11 @@ import { FakeSocket } from "./fakeSocket";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { render, act, fireEvent } from "@testing-library/react";
 import { App } from "../src/App";
-import { capturePageRegion, renderedMediaContentRect } from "../src/chat/regionCapture";
+import {
+  capturePageRegion,
+  renderedMediaContentRect,
+  uploadRegionSnapshot,
+} from "../src/chat/regionCapture";
 import type { AgentInfo, Message } from "../src/state/useServer";
 
 function rect(left: number, top: number, width: number, height: number): DOMRect {
@@ -247,6 +251,28 @@ describe("regionCapture unit tests", () => {
     expect(res!.markdown).toContain("Message, or / for commands");
     expect(res!.markdown).not.toContain("提问");
     expect(res!.markdown).not.toContain("s3cr3t");
+
+    // Captures live DOM/HTML/style dump for disk snapshot without Dock or password fields.
+    expect(res!.region?.dump).toBeDefined();
+    expect(res!.region?.dump?.elements.some((e) => e.classes.includes("btn-primary-slot"))).toBe(
+      true,
+    );
+    expect(res!.region?.dump?.html.join("\n")).toContain("btn-primary-slot");
+    expect(res!.region?.dump?.html.join("\n")).not.toContain("pick-shell");
+    expect(res!.region?.dump?.html.join("\n")).not.toContain("s3cr3t");
+
+    const fetchMock = vi.fn(() =>
+      Promise.resolve({
+        ok: true,
+        json: () => Promise.resolve({ path: ".agent-team/debug/snapshot-test.json" }),
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await uploadRegionSnapshot([res!])).toBe(".agent-team/debug/snapshot-test.json");
+    expect(fetchMock).toHaveBeenCalledWith(
+      "debug/snapshot",
+      expect.objectContaining({ method: "POST", credentials: "include" }),
+    );
   });
 
   it("expands image box selections to keep surrounding text instead of shrinking to image-only", async () => {
@@ -319,10 +345,15 @@ describe("one-shot Box tool integration in App", () => {
   });
 
   it("arms Box via Dock button or B key, draws 4-corner live box, auto-returns to pen, distinguishes 已附截图 vs 已附内容引用, and uploads crop on send", async () => {
-    const fetchMock = vi.fn(() =>
+    const fetchMock = vi.fn((url: string) =>
       Promise.resolve({
         ok: true,
-        json: () => Promise.resolve({ name: "crop.png", url: "uploads/crop.png" }),
+        json: () =>
+          Promise.resolve(
+            url === "debug/snapshot"
+              ? { path: ".agent-team/debug/snapshot-region.json" }
+              : { name: "crop.png", url: "uploads/crop.png" },
+          ),
       }),
     );
     vi.stubGlobal("fetch", fetchMock);
@@ -455,19 +486,23 @@ describe("one-shot Box tool integration in App", () => {
     fireEvent.click(utils.getByLabelText("框选页面区域"));
     expect(document.querySelector(".box-capture-overlay")).toBeNull();
 
-    // Open review drawer -> distinguishes 已附内容引用 vs 已附截图 with thumbnail!
+    // Open review drawer -> distinguishes DOM快照 vs 已附截图 · DOM快照 with thumbnail!
     fireEvent.click(utils.getByLabelText("已选 2 处"));
-    expect(utils.getByText(/已附内容引用/)).not.toBeNull();
-    expect(utils.getByText(/已附截图/)).not.toBeNull();
+    expect(utils.getByText(/· 已附DOM快照/)).not.toBeNull();
+    expect(utils.getByText(/已附截图 · DOM快照/)).not.toBeNull();
     expect(document.querySelector(".pick-tray-thumb")).not.toBeNull();
 
-    // Direct send uploads the cropped image and sends both regions!
+    // Direct send uploads both the cropped image AND the HTML/DOM snapshot to disk!
     await act(async () => {
       fireEvent.click(utils.getByLabelText("直接发送"));
       await Promise.resolve();
       await Promise.resolve();
     });
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledWith("upload", expect.objectContaining({ method: "POST" }));
+    expect(fetchMock).toHaveBeenCalledWith(
+      "debug/snapshot",
+      expect.objectContaining({ method: "POST" }),
+    );
     const sent = [...sock.frames()].reverse().find((f) => f.type === "send_message");
     expect(sent).toMatchObject({
       type: "send_message",
@@ -475,5 +510,8 @@ describe("one-shot Box tool integration in App", () => {
     });
     expect(String(sent?.content)).toContain("工作区顶栏");
     expect(String(sent?.content)).toContain("选定图片区域");
+    expect(String(sent?.content)).toContain(
+      "DOM/HTML 快照：`.agent-team/debug/snapshot-region.json`",
+    );
   });
 });

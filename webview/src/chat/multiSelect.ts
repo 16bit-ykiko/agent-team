@@ -663,7 +663,12 @@ function hasMentionToken(text: string): boolean {
   return /(?:^|\s)@\S+/.test(text);
 }
 
-export function formatPicksMessage(picks: PickItem[], note = "", recipientToken?: string): string {
+export function formatPicksMessage(
+  picks: PickItem[],
+  note = "",
+  recipientToken?: string,
+  snapshotPath?: string | null,
+): string {
   const trimmedNote = note.trim();
   if (picks.length === 0) return trimmedNote;
 
@@ -681,6 +686,9 @@ export function formatPicksMessage(picks: PickItem[], note = "", recipientToken?
     const intent = only.intent ?? "ask";
     const quoted = only.markdown.trim() ? quoteLines(only.markdown.trim()) : `> ${only.preview}`;
     body = `${INTENT_META[intent].singlePrompt}\n\n${quoted}`;
+    if (snapshotPath) {
+      body += `\n\nDOM/HTML 快照：\`${snapshotPath}\``;
+    }
   } else {
     const numbered = picks.map((pick, idx) => ({ pick, num: idx + 1 }));
     const groups: string[] = [];
@@ -697,6 +705,7 @@ export function formatPicksMessage(picks: PickItem[], note = "", recipientToken?
       groups.push(`### ${meta.label}\n${entries.join("\n")}`);
     }
     const sections = ["请根据以下标注处理。引用内容是上下文，标注意图是我的要求。", ...groups];
+    if (snapshotPath) sections.push(`DOM/HTML 快照：\`${snapshotPath}\``);
     if (bodyNote) sections.push(`### 补充说明\n${bodyNote}`);
     body = sections.join("\n\n");
   }

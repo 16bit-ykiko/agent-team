@@ -8,6 +8,7 @@ import {
 } from "react";
 import type { Message, Server } from "../state/useServer";
 import { formatPicksMessage, recipientFor, type PickItem } from "../chat/multiSelect";
+import { uploadRegionSnapshot } from "../chat/regionCapture";
 import { installMacCtrlClipboard } from "../chat/clipboard";
 import { installMacTextKeys } from "../chat/textKeys";
 import { uploadImage } from "./imageUpload";
@@ -138,9 +139,12 @@ class Drafts {
     const quotedMsg = isDirect ? undefined : attached.quotedMsg;
     const picks = directPicks ?? attached.attachedPicks;
     const regionFiles = picks.flatMap((pick) => (pick.region?.file ? [pick.region.file] : []));
+    const hasRegionDump = picks.some((pick) => Boolean(pick.region?.dump));
     const noteText = isDirect ? directNote.trim() : text.trim();
-    const content = picks.length ? formatPicksMessage(picks, noteText, recipientToken) : noteText;
-    if (!content && !pendingImages.length && !regionFiles.length) return false;
+    const initialContent = picks.length
+      ? formatPicksMessage(picks, noteText, recipientToken)
+      : noteText;
+    if (!initialContent && !pendingImages.length && !regionFiles.length) return false;
     const sentImageIds = new Set(pendingImages.map((image) => image.id));
     const sentPickKeys = new Set(picks.map((pick) => pick.key));
     const originalPicks = new Set([...attached.attachedPicks, ...picks]);
@@ -150,18 +154,26 @@ class Drafts {
     this.sending.add(id);
     try {
       let images;
+      let snapshotPath: string | null = null;
       const uploadTasks: Array<{ file: File; preserveLossless: boolean }> = [
         ...pendingImages.map(({ file }) => ({ file, preserveLossless: false })),
         ...regionFiles.map((file) => ({ file, preserveLossless: true })),
       ];
-      if (uploadTasks.length) {
+      if (uploadTasks.length || hasRegionDump) {
         this.update(id, { uploading: true });
         try {
-          images = await Promise.all(
-            uploadTasks.map(({ file, preserveLossless }) =>
-              uploadImage(file, { preserveLossless }),
-            ),
-          );
+          const [uploadedImages, dumpedPath] = await Promise.all([
+            uploadTasks.length
+              ? Promise.all(
+                  uploadTasks.map(({ file, preserveLossless }) =>
+                    uploadImage(file, { preserveLossless }),
+                  ),
+                )
+              : Promise.resolve(undefined),
+            hasRegionDump ? uploadRegionSnapshot(picks) : Promise.resolve(null),
+          ]);
+          images = uploadedImages;
+          snapshotPath = dumpedPath;
         } catch (e) {
           alert("Image upload failed: " + (e instanceof Error ? e.message : String(e)));
           return false;
@@ -170,6 +182,10 @@ class Drafts {
         }
         if (!this.entries.has(id)) return false;
       }
+      const content =
+        picks.length && snapshotPath
+          ? formatPicksMessage(picks, noteText, recipientToken, snapshotPath)
+          : initialContent;
       const sent = await sendMessage(
         id,
         content,

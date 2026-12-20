@@ -354,7 +354,13 @@ export function SelectionBar({
                           {pick.region && (
                             <span className="pick-tray-capture-tag">
                               {" · "}
-                              {pick.region.hasVisual ? "已附截图" : "已附内容引用"}
+                              {pick.region.hasVisual
+                                ? pick.region.dump
+                                  ? "已附截图 · DOM快照"
+                                  : "已附截图"
+                                : pick.region.dump
+                                  ? "已附DOM快照"
+                                  : "已附内容引用"}
                             </span>
                           )}
                         </span>

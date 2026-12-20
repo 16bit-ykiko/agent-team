@@ -1,4 +1,5 @@
 import type { AgentInfo, Message } from "../state/useServer";
+import { readViewportFacts, type ViewportFacts } from "../viewport/facts";
 import { domPathOf, messageAuthorOf, type Intent, type PickItem } from "./multiSelect";
 
 export interface ViewportRect {
@@ -15,6 +16,51 @@ export interface NormalizedCrop {
   height: number;
 }
 
+export interface RegionElementDump {
+  selector: string;
+  tag: string;
+  id?: string;
+  classes: string[];
+  ariaLabel?: string;
+  role?: string;
+  text?: string;
+  rect: {
+    left: number;
+    top: number;
+    right: number;
+    bottom: number;
+    width: number;
+    height: number;
+  };
+  styles: {
+    display: string;
+    position: string;
+    zIndex: string;
+    overflow: string;
+    padding: string;
+    margin: string;
+    borderRadius: string;
+    color: string;
+    backgroundColor: string;
+    fontSize: string;
+    pointerEvents: string;
+    opacity: string;
+  };
+}
+
+export interface RegionDomDump {
+  capturedAt: string;
+  url: string;
+  userAgent: string;
+  viewport: ViewportFacts;
+  window: { innerWidth: number; innerHeight: number; devicePixelRatio: number };
+  surface: string;
+  box: ViewportRect;
+  crop: NormalizedCrop;
+  elements: RegionElementDump[];
+  html: string[];
+}
+
 export interface RegionMeta {
   surface: string;
   crop: NormalizedCrop;
@@ -23,10 +69,14 @@ export interface RegionMeta {
   file?: File;
   viewportRect?: ViewportRect;
   messageRect?: { left: number; top: number; width: number; height: number };
+  dump?: RegionDomDump;
 }
 
 const MAX_CROP_DIM = 1600;
 const MAX_REGION_TEXT = 2400;
+const MAX_DUMP_ELEMENTS = 60;
+const MAX_DUMP_HTML_ROOTS = 8;
+const MAX_DUMP_HTML_CHARS = 16_000;
 const EXPAND_HIT_PX = 4;
 
 const REGION_IGNORE_SELECTOR = [
@@ -560,6 +610,193 @@ function captureMermaidAddon(mermaidEl: Element, box: ViewportRect) {
   };
 }
 
+function round1(n: number): number {
+  return Math.round(n * 10) / 10;
+}
+
+function selectorPathOf(el: Element): string {
+  const parts: string[] = [];
+  let cur: Element | null = el;
+  while (cur && cur !== document.body && parts.length < 4) {
+    let seg = cur.tagName.toLowerCase();
+    if (cur.id) {
+      seg += `#${cur.id}`;
+      parts.unshift(seg);
+      break;
+    }
+    const cls = [...cur.classList].filter((c) => !c.startsWith("hljs-")).slice(0, 2);
+    if (cls.length) seg += `.${cls.join(".")}`;
+    parts.unshift(seg);
+    cur = cur.parentElement;
+  }
+  return parts.join(" > ");
+}
+
+function sanitizeSubtreeHtml(el: Element): string {
+  const clone = el.cloneNode(true) as Element;
+  for (const bad of clone.querySelectorAll(REGION_IGNORE_SELECTOR)) bad.remove();
+  const raw = clone.outerHTML;
+  return raw.length > MAX_DUMP_HTML_CHARS
+    ? `${raw.slice(0, MAX_DUMP_HTML_CHARS)}…<!-- truncated -->`
+    : raw;
+}
+
+function buildRegionDomDump(
+  appRoot: Element,
+  box: ViewportRect,
+  crop: NormalizedCrop,
+  surface: string,
+): RegionDomDump {
+  const boxBounds = toBounds(box, EXPAND_HIT_PX);
+  const candidates: Element[] = [];
+  const all = appRoot.querySelectorAll("*");
+  for (let i = 0; i < all.length; i++) {
+    const el = all[i];
+    if (isHiddenElement(el)) continue;
+    const r = el.getBoundingClientRect();
+    if (r.width <= 0 && r.height <= 0) continue;
+    if (!intersect(boxBounds, r)) continue;
+    candidates.push(el);
+  }
+
+  // Keep concise leaf/semantic elements for geometry+styles, capped to avoid bloated dumps.
+  const interesting = candidates.filter((el) => {
+    const tag = el.tagName;
+    if (
+      tag === "BUTTON" ||
+      tag === "A" ||
+      tag === "TEXTAREA" ||
+      tag === "INPUT" ||
+      tag === "SELECT" ||
+      tag === "IMG" ||
+      tag === "VIDEO" ||
+      tag === "SVG" ||
+      tag === "PRE" ||
+      tag === "CODE" ||
+      tag === "TABLE" ||
+      tag === "P" ||
+      tag === "LI" ||
+      /^H[1-6]$/.test(tag)
+    ) {
+      return true;
+    }
+    return el.matches(
+      ".panel-header, .panel-title, .agents-chip, .sidebar, .task-item, .ws-group-header, .input-area, .input-row, .message, .step-group, .subagent-item, .side-panel, .board-page, .mermaid-block, .status-chip",
+    );
+  });
+  const pickedEls = (interesting.length > 0 ? interesting : candidates).slice(0, MAX_DUMP_ELEMENTS);
+
+  const elements: RegionElementDump[] = pickedEls.map((el) => {
+    const r = el.getBoundingClientRect();
+    const cs = typeof getComputedStyle === "function" ? getComputedStyle(el) : null;
+    const ariaLabel = el.getAttribute("aria-label")?.trim() || undefined;
+    const role = el.getAttribute("role")?.trim() || undefined;
+    const rawText =
+      el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement
+        ? el.value || el.placeholder || ""
+        : (el.textContent ?? "");
+    const text = truncate(rawText, 120) || undefined;
+    return {
+      selector: selectorPathOf(el),
+      tag: el.tagName.toLowerCase(),
+      ...(el.id ? { id: el.id } : {}),
+      classes: [...el.classList],
+      ...(ariaLabel ? { ariaLabel } : {}),
+      ...(role ? { role } : {}),
+      ...(text ? { text } : {}),
+      rect: {
+        left: round1(r.left),
+        top: round1(r.top),
+        right: round1(r.right),
+        bottom: round1(r.bottom),
+        width: round1(r.width),
+        height: round1(r.height),
+      },
+      styles: {
+        display: cs?.display ?? "",
+        position: cs?.position ?? "",
+        zIndex: cs?.zIndex ?? "",
+        overflow: cs?.overflow ?? "",
+        padding: cs?.padding ?? "",
+        margin: cs?.margin ?? "",
+        borderRadius: cs?.borderRadius ?? "",
+        color: cs?.color ?? "",
+        backgroundColor: cs?.backgroundColor ?? "",
+        fontSize: cs?.fontSize ?? "",
+        pointerEvents: cs?.pointerEvents ?? "",
+        opacity: cs?.opacity ?? "",
+      },
+    };
+  });
+
+  // Choose disjoint top-most semantic roots so outerHTML captures full context without duplication.
+  const htmlRoots: Element[] = [];
+  for (const el of pickedEls) {
+    if (el === appRoot || el.matches(".main-panel, .messages")) continue;
+    if (htmlRoots.some((root) => root.contains(el))) continue;
+    for (let i = htmlRoots.length - 1; i >= 0; i--) {
+      if (el.contains(htmlRoots[i])) htmlRoots.splice(i, 1);
+    }
+    htmlRoots.push(el);
+    if (htmlRoots.length >= MAX_DUMP_HTML_ROOTS) break;
+  }
+
+  return {
+    capturedAt: new Date().toISOString(),
+    url: typeof window !== "undefined" ? window.location.href : "",
+    userAgent: typeof navigator !== "undefined" ? navigator.userAgent : "",
+    viewport: readViewportFacts(),
+    window: {
+      innerWidth: typeof window !== "undefined" ? window.innerWidth : 0,
+      innerHeight: typeof window !== "undefined" ? window.innerHeight : 0,
+      devicePixelRatio: typeof window !== "undefined" ? window.devicePixelRatio : 1,
+    },
+    surface,
+    box: {
+      left: round1(box.left),
+      top: round1(box.top),
+      width: round1(box.width),
+      height: round1(box.height),
+    },
+    crop,
+    elements,
+    html: htmlRoots.map(sanitizeSubtreeHtml),
+  };
+}
+
+export async function uploadRegionSnapshot(picks: PickItem[]): Promise<string | null> {
+  const dumps = picks
+    .map((pick, idx) =>
+      pick.region?.dump
+        ? {
+            index: idx + 1,
+            intent: pick.intent,
+            preview: pick.preview,
+            ...pick.region.dump,
+          }
+        : null,
+    )
+    .filter((d): d is NonNullable<typeof d> => d !== null);
+  if (dumps.length === 0) return null;
+  try {
+    const res = await fetch("debug/snapshot", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "include",
+      body: JSON.stringify({
+        kind: "region_capture",
+        takenAt: new Date().toISOString(),
+        regions: dumps,
+      }),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { path?: unknown };
+    return typeof data.path === "string" && data.path ? data.path : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function capturePageRegion(
   box: ViewportRect,
   appRoot: Element,
@@ -700,6 +937,7 @@ export async function capturePageRegion(
   const visualAddon = imgAddon?.hasVisual ? imgAddon : vidAddon?.hasVisual ? vidAddon : null;
   const primaryCrop = imgAddon?.crop ?? vidAddon?.crop ?? mermaidAddon?.crop ?? pageCrop;
   const messageRect = onlyMessage ? messageRectFor(onlyMessage, box) : undefined;
+  const dump = buildRegionDomDump(appRoot, box, primaryCrop, surface);
 
   return {
     key: `region:${msgId ?? "page"}:${Date.now()}:${Math.round(box.left)}:${Math.round(box.top)}`,
@@ -718,6 +956,7 @@ export async function capturePageRegion(
       previewUrl: visualAddon?.previewUrl,
       viewportRect: messageRect ? undefined : box,
       messageRect,
+      dump,
     },
   };
 }
