@@ -270,6 +270,7 @@ describe("workbench persistence", () => {
       workspacesExpanded: true,
       filesExpanded: true,
       filesRatio: 0.5,
+      filesDocked: false,
       filesFilter: "changes",
       changesScope: "staged",
     });
@@ -281,6 +282,7 @@ describe("workbench persistence", () => {
       workspacesExpanded: true,
       filesExpanded: true,
       filesRatio: 0.5,
+      filesDocked: false,
       filesFilter: "changes",
       changesScope: "staged",
     });

@@ -22,9 +22,11 @@ export interface SidebarFilesPaneConfig {
   workspacesExpanded: boolean;
   filesExpanded: boolean;
   filesRatio: number;
+  filesDocked: boolean;
   isPhone?: boolean;
   onToggleWorkspaces: () => void;
-  onFilesRatioChange: (ratio: number) => void;
+  onFilesRatioChange: (ratio: number, opts?: { collapsed?: boolean }) => void;
+  onFilesDockedChange: (docked: boolean) => void;
   onResetFilesRatio: () => void;
   filesPane: ReactNode;
 }
@@ -81,6 +83,7 @@ export const Sidebar = memo(function Sidebar(p: SidebarProps) {
   const now = p.now ?? Date.now();
   const known = new Set((p.projects ?? []).map((pr) => pr.id));
   const panesRef = useRef<HTMLDivElement>(null);
+  const wsPaneRef = useRef<HTMLElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   const [searchOpen, setSearchOpen] = useState(false);
@@ -126,17 +129,31 @@ export const Sidebar = memo(function Sidebar(p: SidebarProps) {
       const container = panesRef.current;
       if (!container) return;
       const rect = container.getBoundingClientRect();
-      // Flex ratios divide the full panes container height, so measure against
-      // rect.height for 1:1 pointer tracking with the horizontal sash.
-      const total = Math.max(120, rect.height);
+      // Exclude the 1px sash height so pointer drag tracks the flex split 1:1.
+      const avail = Math.max(120, rect.height - 1);
+      const wsRect = wsPaneRef.current?.getBoundingClientRect();
+      const collapsed = !p.panes.filesExpanded;
+      const filesEl = container.querySelector(".sidebar-files-pane");
+      const filesHeaderH = Math.max(28, filesEl?.getBoundingClientRect().height ?? 28);
       const startY = e.clientY;
-      const startRatio = p.panes.filesRatio;
+      const startWsPx =
+        wsRect && wsRect.height > 0
+          ? wsRect.height
+          : p.panes.filesDocked && collapsed
+            ? Math.max(96, avail - filesHeaderH)
+            : (1 - p.panes.filesRatio) * avail;
+      const maxCollapsedWsPx = Math.max(96, avail - filesHeaderH);
       const onRatio = p.panes.onFilesRatioChange;
+      const onDocked = p.panes.onFilesDockedChange;
 
       const onMove = (ev: PointerEvent) => {
         const deltaY = ev.clientY - startY;
-        const nextFilesPx = startRatio * total - deltaY;
-        onRatio(nextFilesPx / total);
+        const nextWsPx = startWsPx + deltaY;
+        if (collapsed && nextWsPx >= maxCollapsedWsPx - 10) {
+          onDocked(true);
+          return;
+        }
+        onRatio((avail - nextWsPx) / avail, { collapsed });
       };
       const onUp = () => {
         window.removeEventListener("pointermove", onMove);
@@ -459,7 +476,9 @@ export const Sidebar = memo(function Sidebar(p: SidebarProps) {
   const hasFilesPane = !!p.panes;
   const workspacesExpanded = p.panes ? p.panes.workspacesExpanded : true;
   const filesExpanded = p.panes ? p.panes.filesExpanded : false;
+  const filesDocked = p.panes ? p.panes.filesDocked : true;
   const bothExpanded = hasFilesPane && workspacesExpanded && filesExpanded;
+  const showSash = hasFilesPane && workspacesExpanded && !p.panes!.isPhone;
 
   const workspacesStyle: CSSProperties | undefined = !hasFilesPane
     ? { flex: "1 1 0px" }
@@ -467,12 +486,18 @@ export const Sidebar = memo(function Sidebar(p: SidebarProps) {
       ? { flex: "0 0 auto" }
       : bothExpanded
         ? { flex: `${Math.round((1 - p.panes!.filesRatio) * 1000)} 1 0px` }
-        : { flex: "1 1 0px" };
+        : !p.panes!.isPhone && !filesDocked
+          ? {
+              flex: `0 0 calc((100% - 1px) * ${(1 - p.panes!.filesRatio).toFixed(4)})`,
+              maxHeight: "calc(100% - 29px)",
+            }
+          : { flex: "1 1 0px" };
 
   return (
     <>
       <div className="sidebar-panes" ref={panesRef}>
         <section
+          ref={wsPaneRef}
           className={`sidebar-pane sidebar-workspaces-pane${workspacesExpanded ? " is-expanded" : " is-collapsed"}`}
           aria-label="Workspaces"
           style={workspacesStyle}
@@ -647,25 +672,36 @@ export const Sidebar = memo(function Sidebar(p: SidebarProps) {
           )}
         </section>
 
-        {bothExpanded && !p.panes!.isPhone && (
+        {showSash && (
           <div
             className="sidebar-pane-sash"
             role="separator"
             aria-orientation="horizontal"
             aria-label="Resize workspaces and files"
-            aria-valuemin={20}
+            aria-valuemin={filesExpanded ? 20 : 0}
             aria-valuemax={75}
-            aria-valuenow={Math.round(p.panes!.filesRatio * 100)}
+            aria-valuenow={
+              filesDocked && !filesExpanded ? 0 : Math.round(p.panes!.filesRatio * 100)
+            }
             tabIndex={0}
             onPointerDown={onSashPointerDown}
             onDoubleClick={p.panes!.onResetFilesRatio}
             onKeyDown={(e) => {
+              const collapsed = !filesExpanded;
               if (e.key === "ArrowUp") {
                 e.preventDefault();
-                p.panes!.onFilesRatioChange(p.panes!.filesRatio + 0.05);
+                if (collapsed && filesDocked) {
+                  p.panes!.onFilesRatioChange(0.25, { collapsed: true });
+                } else {
+                  p.panes!.onFilesRatioChange(p.panes!.filesRatio + 0.05, { collapsed });
+                }
               } else if (e.key === "ArrowDown") {
                 e.preventDefault();
-                p.panes!.onFilesRatioChange(p.panes!.filesRatio - 0.05);
+                if (collapsed && p.panes!.filesRatio - 0.05 < 0.08) {
+                  p.panes!.onFilesDockedChange(true);
+                } else {
+                  p.panes!.onFilesRatioChange(p.panes!.filesRatio - 0.05, { collapsed });
+                }
               } else if (e.key === "Home") {
                 e.preventDefault();
                 p.panes!.onResetFilesRatio();

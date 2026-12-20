@@ -4,6 +4,7 @@ import type { Project, Workspace } from "../state/useServer";
 import {
   CHAT_MIN,
   EXTERNAL_ROOT_ID,
+  FILES_RATIO_COLLAPSED_MIN,
   FILES_RATIO_DEFAULT,
   FILES_RATIO_MAX,
   FILES_RATIO_MIN,
@@ -56,7 +57,9 @@ export interface WorkbenchController {
   toggleFilesExpanded: () => void;
   openFilesPane: (opts?: { changesOnly?: boolean }) => void;
   filesRatio: number;
-  setFilesRatio: (ratio: number) => void;
+  filesDocked: boolean;
+  setFilesRatio: (ratio: number, opts?: { collapsed?: boolean }) => void;
+  setFilesDocked: (docked: boolean) => void;
   resetFilesRatio: () => void;
   filesFilter: FilesFilter;
   setFilesFilter: (filter: FilesFilter) => void;
@@ -129,14 +132,17 @@ export function useWorkbench(params: {
   const [paneState, setPaneState] = useState<{
     workspacesExpanded: boolean;
     filesExpanded: boolean;
+    filesRatio: number;
+    filesDocked: boolean;
     filesFilter: FilesFilter;
   }>(() => ({
     workspacesExpanded: initialLayout.workspacesExpanded,
     filesExpanded: initialLayout.filesExpanded,
+    filesRatio: initialLayout.filesRatio,
+    filesDocked: initialLayout.filesDocked,
     filesFilter: initialLayout.filesFilter,
   }));
-  const { workspacesExpanded, filesExpanded, filesFilter } = paneState;
-  const [filesRatio, setFilesRatioState] = useState<number>(initialLayout.filesRatio);
+  const { workspacesExpanded, filesExpanded, filesRatio, filesDocked, filesFilter } = paneState;
   const [changesScope, setChangesScopeState] = useState<ChangesScope>(initialLayout.changesScope);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(initialLayout.sidebarCollapsed);
   const [sidebarWidth, setSidebarWidth] = useState<number>(initialLayout.sidebarWidth);
@@ -177,6 +183,7 @@ export function useWorkbench(params: {
       workspacesExpanded,
       filesExpanded,
       filesRatio,
+      filesDocked,
       filesFilter,
       changesScope,
     });
@@ -188,6 +195,7 @@ export function useWorkbench(params: {
     workspacesExpanded,
     filesExpanded,
     filesRatio,
+    filesDocked,
     filesFilter,
     changesScope,
   ]);
@@ -524,6 +532,10 @@ export function useWorkbench(params: {
     setPaneState((prev) => ({
       ...prev,
       filesExpanded: expanded,
+      filesDocked: false,
+      filesRatio: expanded
+        ? Math.max(FILES_RATIO_MIN, Math.min(FILES_RATIO_MAX, prev.filesRatio))
+        : prev.filesRatio,
     }));
   }, []);
 
@@ -535,10 +547,17 @@ export function useWorkbench(params: {
   }, []);
 
   const toggleFilesExpanded = useCallback(() => {
-    setPaneState((prev) => ({
-      ...prev,
-      filesExpanded: !prev.filesExpanded,
-    }));
+    setPaneState((prev) => {
+      const nextExpanded = !prev.filesExpanded;
+      return {
+        ...prev,
+        filesExpanded: nextExpanded,
+        filesDocked: false,
+        filesRatio: nextExpanded
+          ? Math.max(FILES_RATIO_MIN, Math.min(FILES_RATIO_MAX, prev.filesRatio))
+          : prev.filesRatio,
+      };
+    });
   }, []);
 
   const openFilesPane = useCallback((opts?: { changesOnly?: boolean }) => {
@@ -547,30 +566,64 @@ export function useWorkbench(params: {
     setPaneState((prev) => ({
       ...prev,
       filesExpanded: true,
+      filesDocked: false,
+      filesRatio: Math.max(FILES_RATIO_MIN, Math.min(FILES_RATIO_MAX, prev.filesRatio)),
       filesFilter:
         opts?.changesOnly !== undefined ? (opts.changesOnly ? "changes" : "all") : prev.filesFilter,
     }));
   }, []);
 
-  const setFilesRatio = useCallback((ratio: number) => {
-    setFilesRatioState(Math.min(FILES_RATIO_MAX, Math.max(FILES_RATIO_MIN, ratio)));
+  const setFilesRatio = useCallback((ratio: number, opts?: { collapsed?: boolean }) => {
+    setPaneState((prev) => {
+      const min = opts?.collapsed ? FILES_RATIO_COLLAPSED_MIN : FILES_RATIO_MIN;
+      return {
+        ...prev,
+        filesDocked: false,
+        filesRatio: Math.min(FILES_RATIO_MAX, Math.max(min, ratio)),
+      };
+    });
   }, []);
 
-  const resetFilesRatio = useCallback(() => setFilesRatioState(FILES_RATIO_DEFAULT), []);
+  const setFilesDocked = useCallback((docked: boolean) => {
+    setPaneState((prev) => (prev.filesExpanded ? prev : { ...prev, filesDocked: docked }));
+  }, []);
+
+  const resetFilesRatio = useCallback(() => {
+    setPaneState((prev) =>
+      prev.filesExpanded
+        ? { ...prev, filesDocked: false, filesRatio: FILES_RATIO_DEFAULT }
+        : prev.filesDocked
+          ? { ...prev, filesDocked: false, filesRatio: FILES_RATIO_DEFAULT }
+          : { ...prev, filesDocked: true },
+    );
+  }, []);
 
   const setFilesFilter = useCallback((filter: FilesFilter) => {
-    setPaneState((prev) => ({
-      ...prev,
-      filesExpanded: filter === "changes" ? true : prev.filesExpanded,
-      filesFilter: filter,
-    }));
+    setPaneState((prev) => {
+      const nextExpanded = filter === "changes" ? true : prev.filesExpanded;
+      return {
+        ...prev,
+        filesExpanded: nextExpanded,
+        filesDocked: nextExpanded ? false : prev.filesDocked,
+        filesRatio: nextExpanded
+          ? Math.max(FILES_RATIO_MIN, Math.min(FILES_RATIO_MAX, prev.filesRatio))
+          : prev.filesRatio,
+        filesFilter: filter,
+      };
+    });
   }, []);
 
   const toggleFilesFilter = useCallback(() => {
     setPaneState((prev) => {
       if (!prev.filesExpanded) {
         // One-click path from collapsed Files: expand directly into Changes mode.
-        return { ...prev, filesExpanded: true, filesFilter: "changes" };
+        return {
+          ...prev,
+          filesExpanded: true,
+          filesDocked: false,
+          filesRatio: Math.max(FILES_RATIO_MIN, Math.min(FILES_RATIO_MAX, prev.filesRatio)),
+          filesFilter: "changes",
+        };
       }
       return { ...prev, filesFilter: prev.filesFilter === "changes" ? "all" : "changes" };
     });
@@ -749,7 +802,13 @@ export function useWorkbench(params: {
     (rootId: string, relPath: string) => {
       setWorkbenchEngaged(true);
       setSidebarCollapsed(false);
-      setPaneState((prev) => ({ ...prev, filesExpanded: true, filesFilter: "all" }));
+      setPaneState((prev) => ({
+        ...prev,
+        filesExpanded: true,
+        filesDocked: false,
+        filesRatio: Math.max(FILES_RATIO_MIN, Math.min(FILES_RATIO_MAX, prev.filesRatio)),
+        filesFilter: "all",
+      }));
       if (layoutRef.current.sidebarOverlay) openSidebarOverlay();
       setRevealRequest({ rootId, path: relPath, seq: ++revealSeqRef.current });
     },
@@ -902,7 +961,9 @@ export function useWorkbench(params: {
     toggleFilesExpanded,
     openFilesPane,
     filesRatio,
+    filesDocked,
     setFilesRatio,
+    setFilesDocked,
     resetFilesRatio,
     filesFilter,
     setFilesFilter,

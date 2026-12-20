@@ -762,6 +762,47 @@ describe("Phase 1 workbench integration", () => {
     expect(document.querySelector(".sidebar-pane-sash")).not.toBeNull();
   });
 
+  it("keeps the dragged sash position when collapsing Files instead of snapping Files to the bottom", async () => {
+    boot("lead");
+    const wsPane = () => document.querySelector(".sidebar-workspaces-pane") as HTMLElement;
+    const filesToggle = () => document.querySelector(".sidebar-files-pane .sidebar-pane-toggle")!;
+    const sash = () => document.querySelector(".sidebar-pane-sash");
+
+    // Fresh default: Files is collapsed and docked at bottom (Workspaces fills 100%).
+    expect(wsPane().style.flex).toBe("1 1 0px");
+    expect(sash()).not.toBeNull();
+
+    // Expand Files, move the sash up via keyboard (filesRatio 0.45 -> 0.55).
+    fireEvent.click(filesToggle());
+    await act(() => vi.dynamicImportSettled());
+    fireEvent.keyDown(sash()!, { key: "ArrowUp" });
+    fireEvent.keyDown(sash()!, { key: "ArrowUp" });
+    expect(sash()!.getAttribute("aria-valuenow")).toBe("55");
+
+    // Collapse Files: Workspaces keeps the 45% split height and sash stays right there.
+    fireEvent.click(filesToggle());
+    expect(filesToggle().getAttribute("aria-expanded")).toBe("false");
+    expect(sash()).not.toBeNull();
+    expect(sash()!.getAttribute("aria-valuenow")).toBe("55");
+    expect(wsPane().style.flex).toMatch(/^0 0 calc\(.*0\.45/);
+
+    // Re-expanding Files keeps the exact same 55% ratio without jumping.
+    fireEvent.click(filesToggle());
+    expect(filesToggle().getAttribute("aria-expanded")).toBe("true");
+    expect(sash()!.getAttribute("aria-valuenow")).toBe("55");
+    expect((document.querySelector(".sidebar-files-pane") as HTMLElement).style.flex).toBe(
+      "550 1 0px",
+    );
+
+    // Double-clicking the sash while Files is collapsed docks Files cleanly to the bottom,
+    // while preserving the saved split ratio for the next expand.
+    fireEvent.click(filesToggle());
+    fireEvent.doubleClick(sash()!);
+    expect(wsPane().style.flex).toBe("1 1 0px");
+    fireEvent.click(filesToggle());
+    expect(sash()!.getAttribute("aria-valuenow")).toBe("55");
+  });
+
   it("parses combined @@@ conflict diffs into visible hunk/add/del rows", () => {
     const rows = parseDiff(
       "@@@ -1,1 -1,1 +1,5 @@@\n++<<<<<<< HEAD\n +main\n++=======\n+ side\n++>>>>>>> side\n",

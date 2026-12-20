@@ -1,4 +1,5 @@
 import {
+  FILES_RATIO_COLLAPSED_MIN,
   FILES_RATIO_DEFAULT,
   FILES_RATIO_MAX,
   FILES_RATIO_MIN,
@@ -24,6 +25,7 @@ export interface PersistedLayout {
   workspacesExpanded: boolean;
   filesExpanded: boolean;
   filesRatio: number;
+  filesDocked: boolean;
   filesFilter: FilesFilter;
   changesScope: ChangesScope;
 }
@@ -69,10 +71,16 @@ export function loadLayoutState(): PersistedLayout {
   const filesExpanded = Boolean(raw?.filesExpanded);
   const workspacesExpanded =
     typeof raw?.workspacesExpanded === "boolean" ? raw.workspacesExpanded : true;
+  const minRatio = filesExpanded ? FILES_RATIO_MIN : FILES_RATIO_COLLAPSED_MIN;
   const filesRatio =
     typeof raw?.filesRatio === "number" && Number.isFinite(raw.filesRatio)
-      ? Math.min(FILES_RATIO_MAX, Math.max(FILES_RATIO_MIN, raw.filesRatio))
+      ? Math.min(FILES_RATIO_MAX, Math.max(minRatio, raw.filesRatio))
       : FILES_RATIO_DEFAULT;
+  const filesDocked = filesExpanded
+    ? false
+    : typeof raw?.filesDocked === "boolean"
+      ? raw.filesDocked
+      : Math.abs(filesRatio - FILES_RATIO_DEFAULT) < 0.001;
   const filesFilter: FilesFilter = raw?.filesFilter === "changes" ? "changes" : "all";
   const changesScope: ChangesScope =
     raw?.changesScope === "staged" ||
@@ -89,6 +97,7 @@ export function loadLayoutState(): PersistedLayout {
     workspacesExpanded,
     filesExpanded,
     filesRatio,
+    filesDocked,
     filesFilter,
     changesScope,
   };

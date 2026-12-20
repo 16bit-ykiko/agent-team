@@ -374,9 +374,11 @@ export function App() {
         workspacesExpanded: wb.workspacesExpanded,
         filesExpanded: wb.filesExpanded,
         filesRatio: wb.filesRatio,
+        filesDocked: wb.filesDocked,
         isPhone: wb.layout.isPhone,
         onToggleWorkspaces: wb.toggleWorkspacesExpanded,
         onFilesRatioChange: wb.setFilesRatio,
+        onFilesDockedChange: wb.setFilesDocked,
         onResetFilesRatio: wb.resetFilesRatio,
         filesPane: (
           <FilesPane
