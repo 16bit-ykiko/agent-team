@@ -311,6 +311,21 @@ describe("the lists' type", () => {
     expect(mobileHidden).toContain(".workspace-info-bar .ws-board-btn");
     expect(mobileHidden).toContain(".workspace-info-bar .wb-reopen-btn");
   });
+
+  it("applies mobile-sizing.css strictly under @media (max-width: 768px) with harmonious mobile proportions", () => {
+    const MOBILE = "@media (max-width: 768px)";
+    const mRule = (sel: string) =>
+      all.find((r) => r.media === MOBILE && r.selectors.includes(sel))!;
+    expect(mRule(".panel-title").body).toMatch(/font-size:\s*13px/);
+    expect(mRule(".ws-info-branch .git-dirty").body).toMatch(/display:\s*none/);
+    expect(mRule(".sidebar").body).toMatch(/min\(320px,\s*calc\(100vw - 56px\)\)/);
+    expect(mRule(".message-content .event-content .code-card > pre").body).toMatch(
+      /padding:\s*6px 8px/,
+    );
+    expect(mRule(".event-summary-line .copy-btn").body).toMatch(/min-width:\s*50px/);
+    expect(mRule(".quick-open-input").body).toMatch(/var\(--mobile-input-size\)/);
+    expect(mRule(".diff-hunk .diff-gutter").body).toMatch(/\+ 12px \+ 2ch/);
+  });
 });
 
 describe("the bundled font", () => {

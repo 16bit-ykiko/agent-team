@@ -139,13 +139,17 @@ export function computeLayout(params: {
   if (isPhone) {
     const effectiveMode: WorkbenchLayoutMode =
       hasActiveTab && layoutMode !== "chat" ? "editor" : "chat";
+    // Narrow mobile screens get up to 320px drawer width while keeping >= 56px
+    // of backdrop to dismiss; wide-but-short desktop windows keep 280px.
+    const mobileSidebarWidth =
+      viewportWidth <= 768 ? Math.min(320, Math.max(240, viewportWidth - 56)) : 280;
     return {
       isPhone: true,
       sidebarOverlay: true,
       canSplit: false,
       effectiveMode,
-      sidebarWidth: 280,
-      maxSidebarWidth: 280,
+      sidebarWidth: mobileSidebarWidth,
+      maxSidebarWidth: mobileSidebarWidth,
       chatWidth: viewportWidth,
       maxChatWidth: viewportWidth,
       editorWidth: viewportWidth,

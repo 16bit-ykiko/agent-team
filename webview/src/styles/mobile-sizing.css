@@ -1,0 +1,813 @@
+/* ==========================================================================
+   Mobile Sizing & Proportions (<= 768px only)
+   Calibrated for Sarasa Mono SC on mobile viewports (320-430px, iOS standalone
+   402x874 baseline). Strictly scoped to max-width: 768px so desktop and short
+   desktop windows remain untouched.
+   ========================================================================== */
+
+@media (max-width: 768px) {
+  .app {
+    --mobile-input-size: 16px;
+  }
+
+  /* ---- P0: Top Workspace Header (safeTop + 82px) ------------------------- */
+
+  .panel-header {
+    padding: env(safe-area-inset-top, 0px) 12px 0;
+  }
+  .panel-header-top {
+    min-height: 40px;
+    gap: 6px;
+  }
+  .panel-header.is-preview-mode .panel-header-top {
+    gap: 6px;
+  }
+  .panel-title {
+    font-size: 13px;
+    line-height: 18px;
+    font-weight: 600;
+  }
+  .empty-header,
+  .empty-header.is-preview-mode {
+    padding: env(safe-area-inset-top, 0px) 12px 0;
+    min-height: calc(41px + env(safe-area-inset-top, 0px));
+  }
+  .empty-header-title {
+    font-size: 13px;
+    line-height: 18px;
+  }
+
+  .agents-chip,
+  .preview-chip {
+    position: relative;
+    height: 28px;
+    font-size: 11px;
+    border-radius: 8px;
+    gap: 4px;
+  }
+  .agents-chip::after,
+  .preview-chip::after {
+    content: "";
+    position: absolute;
+    inset: -6px 0;
+  }
+  .agents-chip {
+    padding: 0 7px 0 4px;
+  }
+  .preview-chip {
+    padding: 0 6px 0 7px;
+  }
+  .agents-chip .agent-avatar,
+  .agents-chip .agent-avatar img {
+    width: 18px !important;
+    height: 18px !important;
+  }
+  .agents-chip .agent-status-dot,
+  .preview-chip-dot {
+    width: 6px;
+    height: 6px;
+  }
+  .agents-chip .agents-chip-chevron,
+  .preview-chip .preview-chip-chevron {
+    width: 12px;
+    height: 12px;
+  }
+
+  .workspace-info-bar {
+    gap: 6px;
+    min-height: 40px;
+    margin-top: 0;
+    padding-top: 0;
+  }
+  .ws-info-branch {
+    font-size: 11px;
+    gap: 4px;
+  }
+  .ws-info-branch .ws-info-icon .icon {
+    width: 14px;
+    height: 14px;
+  }
+  /* Files rail icon already displays the dirty count badge on mobile. */
+  .ws-info-branch .git-dirty {
+    display: none;
+  }
+  .ws-info-branch .git-badge {
+    font-size: 10px;
+    line-height: 14px;
+    padding: 0 4px;
+  }
+  .pr-card {
+    height: 22px;
+    font-size: 11px;
+    padding: 0 6px;
+  }
+  .workspace-info-bar .header-rail {
+    gap: 0;
+  }
+  .workspace-info-bar .rail-btn {
+    width: 40px;
+    height: 40px;
+  }
+  .workspace-info-bar .rail-btn .icon {
+    width: 17px;
+    height: 17px;
+  }
+  .workspace-info-bar .rail-badge {
+    font-size: 10px;
+    line-height: 14px;
+    min-width: 14px;
+  }
+
+  .archived-banner {
+    margin: 4px 0 6px;
+    padding: 5px 8px;
+    font-size: 11px;
+  }
+  .archived-banner .btn-inline {
+    min-height: 28px;
+    padding: 0 8px;
+    font-size: 11px;
+  }
+
+  /* ---- P0: Chat Transcript & Tool Steps ---------------------------------- */
+
+  .messages {
+    padding: 8px 0;
+  }
+  .message {
+    padding: 6px 16px;
+  }
+  .message-head {
+    gap: 8px;
+  }
+  .message-avatar .avatar-user,
+  .message-avatar-btn,
+  .message-avatar .agent-avatar,
+  .message-avatar .agent-avatar img {
+    width: 26px !important;
+    height: 26px !important;
+  }
+  .message-avatar .avatar-user {
+    font-size: 13px;
+  }
+
+  .message-header {
+    gap: 6px;
+  }
+  .message-author {
+    font-size: 13px;
+  }
+  .message-model {
+    font-size: 11px;
+    line-height: 16px;
+    padding: 0 5px;
+  }
+  .message-time,
+  .activity-label,
+  .message-status .status-chip {
+    font-size: 11px;
+    line-height: 16px;
+  }
+  .message-quote-btn {
+    min-height: 24px;
+    padding: 0 6px;
+    font-size: 11px;
+  }
+
+  .message-content:not(.md-doc) {
+    font-size: 13px;
+    line-height: 20px;
+  }
+  .message-content:not(.md-doc) p {
+    margin: 5px 0;
+  }
+  .message-content:not(.md-doc) h1 {
+    font-size: 17px;
+    line-height: 24px;
+    margin: 12px 0 5px;
+  }
+  .message-content:not(.md-doc) h2 {
+    font-size: 15px;
+    line-height: 22px;
+    margin: 12px 0 5px;
+  }
+  .message-content:not(.md-doc) h3 {
+    font-size: 14px;
+    line-height: 20px;
+    margin: 10px 0 5px;
+  }
+  .message-content:not(.md-doc) h4,
+  .message-content:not(.md-doc) h5 {
+    font-size: 13px;
+    line-height: 20px;
+    margin: 10px 0 4px;
+  }
+  .message-content:not(.md-doc) h6 {
+    font-size: 12px;
+    line-height: 18px;
+    margin: 8px 0 4px;
+  }
+  .message-content:not(.md-doc) ul,
+  .message-content:not(.md-doc) ol {
+    padding-left: 20px;
+  }
+  .message-content:not(.md-doc) blockquote {
+    padding: 2px 10px;
+  }
+  .message-content:not(.md-doc) :not(pre) > code {
+    font-size: 12px;
+    padding: 1px 4px;
+  }
+  .message-content:not(.md-doc) .code-card {
+    margin: 6px 0;
+    border-radius: 6px;
+  }
+  .message-content:not(.md-doc) .code-card > pre {
+    padding: 8px 10px;
+    font-size: 12px;
+    line-height: 18px;
+  }
+  .message-content:not(.md-doc) th,
+  .message-content:not(.md-doc) td {
+    padding: 5px 8px;
+  }
+
+  /* Tool steps: unified 12px body / 11px metadata + tappable 28-32px actions. */
+  .step-group {
+    padding-left: 4px;
+    margin: 4px 0;
+  }
+  .step-header {
+    min-height: 32px;
+    gap: 5px;
+    font-size: 12px;
+    line-height: 18px;
+  }
+  .events-toggle {
+    font-size: 11px;
+  }
+  .events-list {
+    margin-top: 2px;
+    gap: 2px;
+  }
+  .event {
+    padding: 2px 0 2px 2px;
+  }
+  .event-row {
+    min-height: 28px;
+    gap: 6px;
+    row-gap: 4px;
+  }
+  .event-chip {
+    font-size: 11px;
+    line-height: 18px;
+    padding: 0 6px;
+    border-radius: 6px;
+    letter-spacing: 0;
+    max-width: min(180px, 48%);
+  }
+  .event-time,
+  .subagent-time {
+    font-size: 11px;
+  }
+  .event-row .btn-inline {
+    display: inline-flex;
+    align-items: center;
+    min-height: 28px;
+    padding: 0 6px;
+    font-size: 11px;
+    line-height: 16px;
+  }
+
+  .event-summary-line {
+    padding: 7px 8px;
+    font-size: 12px;
+    line-height: 18px;
+    border-radius: 6px;
+  }
+  .event-summary-line .copy-btn {
+    min-width: 50px;
+    height: 28px;
+    padding: 0 6px;
+    margin: -5px -4px -5px 8px;
+    font-size: 11px;
+    line-height: 26px;
+    text-align: center;
+  }
+
+  /* Override markdown.css higher-specificity .message-content .code-card > pre
+     inside tool events so mobile tool code blocks get compact padding and height. */
+  .message-content .event-content .code-card {
+    margin: 4px 0;
+    border-radius: 6px;
+  }
+  .message-content .event-content .code-card > pre {
+    padding: 6px 8px;
+    font-size: 12px;
+    line-height: 18px;
+    max-height: min(320px, calc(var(--app-height, 100%) * 0.4));
+  }
+  .message-content .event-content .code-card > pre code {
+    font-size: inherit;
+    line-height: inherit;
+  }
+  .code-card-label {
+    font-size: 11px;
+  }
+  .code-card-btn {
+    min-height: 24px;
+    font-size: 11px;
+    line-height: 16px;
+  }
+
+  .subagent-item {
+    padding: 3px 8px;
+  }
+  .subagent-header {
+    min-height: 30px;
+    font-size: 12px;
+    line-height: 18px;
+  }
+  .subagent-details {
+    padding-left: 6px;
+  }
+  .subagent-prompt,
+  .subagent-summary {
+    font-size: 12px;
+    line-height: 18px;
+  }
+  .banner {
+    padding: 5px 8px;
+    font-size: 12px;
+    line-height: 18px;
+  }
+  .banner-label {
+    font-size: 10px;
+    line-height: 14px;
+  }
+
+  /* ---- P0: Bottom Composer (44px hit targets, slimmer icons) ------------- */
+
+  .input-row {
+    border-radius: 18px;
+    padding: 0 5px 4px;
+  }
+  .input-row .chat-input {
+    font-size: var(--mobile-input-size);
+    line-height: 22px;
+    padding: 9px 10px 3px;
+    min-height: 34px;
+    max-height: 122px;
+  }
+  html[data-keyboard="open"] .input-row .chat-input {
+    max-height: 78px;
+  }
+  .btn-attach:not(.btn-pick-toggle) .icon {
+    width: 22px;
+    height: 22px;
+  }
+  .btn-pick-toggle .icon,
+  .btn-voice .icon {
+    width: 20px;
+    height: 20px;
+  }
+  .btn-primary-slot::before {
+    inset: 5px;
+  }
+  .btn-primary-slot .icon {
+    width: 22px;
+    height: 22px;
+  }
+  .btn-abort .icon {
+    width: 18px;
+    height: 18px;
+  }
+  .voice-bar {
+    border-radius: 18px;
+  }
+  .voice-btn {
+    font-size: 12px;
+  }
+  .image-preview-item {
+    width: 56px;
+    height: 56px;
+  }
+  .image-preview-remove {
+    width: 28px;
+    height: 28px;
+  }
+  .quote-bar {
+    padding: 5px 10px;
+    margin-bottom: 6px;
+  }
+  .quote-bar-close {
+    width: 28px;
+    height: 28px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .mention-model {
+    font-size: 11px;
+  }
+
+  /* ---- P1: Left Sidebar Drawer (up to 320px, symmetric controls) --------- */
+
+  .sidebar {
+    width: min(320px, calc(100vw - 56px)) !important;
+  }
+  .sidebar-pane-header {
+    min-height: 38px;
+    padding: 0 10px;
+    font-weight: 600;
+    letter-spacing: 0.5px;
+  }
+  .sidebar-workspaces-pane > .sidebar-pane-header {
+    min-height: calc(38px + env(safe-area-inset-top, 0px));
+  }
+  .sidebar-pane-actions,
+  .sidebar-actions {
+    gap: 0;
+  }
+  .sidebar-pane-icon-btn,
+  .sidebar-header .sidebar-actions button {
+    width: 36px;
+    height: 36px;
+  }
+  .sidebar-pane-icon-btn .icon,
+  .sidebar-header .icon {
+    width: 16px;
+    height: 16px;
+  }
+  .files-changes-toggle .icon {
+    width: 15px;
+    height: 15px;
+  }
+  .files-scope-trigger {
+    height: 30px;
+    max-width: 96px;
+    font-size: var(--fs-meta);
+  }
+  .files-scope-trigger > span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .ws-group + .ws-group {
+    margin-top: 3px;
+    padding-top: 3px;
+  }
+  .ws-group-toggle {
+    width: 32px;
+    height: 32px;
+    margin-left: -8px;
+    margin-right: -8px;
+  }
+  .ws-group-add,
+  .ws-group-more,
+  .task-delete {
+    width: 32px;
+    height: 32px;
+  }
+  .ws-group-add .icon,
+  .ws-group-more .icon,
+  .task-delete .icon {
+    width: 14px;
+    height: 14px;
+  }
+  .ws-group-branch {
+    font-size: var(--fs-meta);
+  }
+  .task-preview-btn {
+    width: 32px;
+    height: 32px;
+  }
+  .task-item.active .task-preview-btn {
+    width: 36px;
+    height: 36px;
+  }
+  .ws-archived-purge {
+    min-height: 28px;
+    padding: 0 8px;
+  }
+
+  .explorer-tree {
+    padding: 4px 0;
+  }
+  .explorer-git-status,
+  .explorer-stats {
+    font-size: var(--fs-meta);
+  }
+
+  /* Keep sidebar inputs at 16px so iOS Safari never auto-zooms on focus. */
+  .search-bar input {
+    min-height: 38px;
+    font-size: var(--mobile-input-size);
+    padding-right: 36px;
+  }
+  .search-clear {
+    width: 36px;
+    height: 36px;
+    right: 8px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+  }
+  .ws-group-rename {
+    height: 32px;
+    font-size: var(--mobile-input-size);
+  }
+  .sidebar-popover-menu button {
+    min-height: 36px;
+  }
+
+  /* Status footer: keep 64px height, crisp icon balance on wider drawer. */
+  .sidebar-footer {
+    gap: 10px;
+  }
+  .status-footer-preview {
+    width: 48px;
+    height: 36px;
+  }
+  .status-footer-preview .icon {
+    width: 16px;
+    height: 16px;
+  }
+  .status-footer-chevron {
+    width: 12px;
+    height: 12px;
+  }
+
+  /* ---- P1: Mobile Editor, Diff & Markdown Document Reader ---------------- */
+
+  .wb-mobile-header {
+    min-height: 44px;
+    padding: calc(2px + env(safe-area-inset-top, 0px)) 8px 2px;
+    gap: 4px;
+  }
+  .wb-mobile-back .icon,
+  .wb-mobile-close .icon {
+    width: 18px;
+    height: 18px;
+  }
+  .wb-mobile-name {
+    font-size: 13px;
+    line-height: 18px;
+  }
+  .wb-mobile-sub {
+    font-size: 11px;
+    line-height: 16px;
+  }
+  .wb-mobile-header .fp-btn {
+    min-height: 40px;
+    padding: 0 8px;
+    font-size: var(--fs-meta);
+  }
+
+  .wb-mobile-tabs-sheet {
+    max-height: 40%;
+    padding: 4px 8px;
+  }
+  .wb-mobile-tab-row {
+    border-radius: 6px;
+  }
+  .wb-mobile-tab-pick {
+    gap: 6px;
+    font-size: 12px;
+  }
+
+  .wb-mobile-footer {
+    padding: 4px 12px max(8px, env(safe-area-inset-bottom, 0px));
+    gap: 8px;
+  }
+  .wb-mobile-foot-btn {
+    min-height: 40px;
+    font-size: 12px;
+    border-radius: 8px;
+  }
+  .wb-chat-unread {
+    font-size: 10px;
+    line-height: 16px;
+    min-width: 16px;
+  }
+
+  /* Preserve 12px/18px code line metrics (CodeView LINE_HEIGHT = 18); tighten
+     gutters to reclaim +14px horizontal code/diff width. */
+  .code-gutter {
+    padding: 0 6px 0 8px;
+  }
+  .code-text {
+    padding: 0 10px 0 4px;
+  }
+  .diff-num {
+    padding: 0 2px 0 4px;
+  }
+  .diff-hunk .diff-gutter,
+  .diff-note .diff-gutter {
+    width: calc(2 * var(--diff-digits, 4ch) + 12px + 2ch);
+  }
+  .diff-code {
+    padding-right: 10px;
+  }
+
+  /* Markdown document reader: match mobile chat scale cleanly (13px/21px). */
+  .md-reader-inner {
+    padding: 14px 16px 32px;
+  }
+  .message-content.md-doc {
+    font-size: 13px;
+    line-height: 21px;
+  }
+  .message-content.md-doc p {
+    margin: 10px 0;
+  }
+  .message-content.md-doc .md-heading-h1 {
+    margin: 22px 0 10px;
+  }
+  .message-content.md-doc .md-heading-h2 {
+    margin: 20px 0 8px;
+  }
+  .message-content.md-doc .md-heading-h3 {
+    margin: 16px 0 6px;
+  }
+  .message-content.md-doc .md-heading-h4 {
+    margin: 14px 0 6px;
+  }
+  .message-content.md-doc .md-heading-h5,
+  .message-content.md-doc .md-heading-h6 {
+    margin: 12px 0 4px;
+  }
+  .message-content.md-doc h1 {
+    font-size: 20px;
+    line-height: 28px;
+  }
+  .message-content.md-doc h2 {
+    font-size: 17px;
+    line-height: 24px;
+  }
+  .message-content.md-doc h3 {
+    font-size: 15px;
+    line-height: 22px;
+  }
+  .message-content.md-doc h4 {
+    font-size: 14px;
+    line-height: 20px;
+  }
+  .message-content.md-doc h5 {
+    font-size: 13px;
+    line-height: 20px;
+  }
+  .message-content.md-doc h6 {
+    font-size: 12px;
+    line-height: 18px;
+  }
+  .message-content.md-doc :not(pre) > code {
+    font-size: 12px;
+  }
+  .message-content.md-doc .code-card {
+    margin: 10px 0;
+  }
+  .message-content.md-doc .code-card > pre {
+    font-size: 12px;
+    line-height: 18px;
+    padding: 10px 12px;
+  }
+  .message-content.md-doc table {
+    font-size: 12px;
+  }
+  .message-content.md-doc th,
+  .message-content.md-doc td {
+    padding: 6px 8px;
+  }
+  .message-content.md-doc ul,
+  .message-content.md-doc ol {
+    padding-left: 20px;
+  }
+  .message-content.md-doc blockquote {
+    padding-inline: 10px;
+  }
+  .md-outline-btn {
+    min-height: 40px;
+    font-size: 12px;
+  }
+  .md-frontmatter-toggle {
+    min-height: 36px;
+    font-size: 12px;
+  }
+  .html-preview-banner {
+    padding: 5px 12px;
+  }
+  .html-preview-action {
+    min-height: 36px;
+  }
+  .html-preview.is-compact {
+    min-height: 320px;
+  }
+
+  /* ---- P1: Quick Open (16px input, 2-line path rows, no desktop hints) --- */
+
+  .quick-open-overlay {
+    padding: calc(8px + env(safe-area-inset-top, 0px)) 12px 12px;
+  }
+  .quick-open-dialog {
+    border-radius: 12px;
+  }
+  .quick-open-input-row {
+    min-height: 48px;
+    padding: 6px 12px;
+  }
+  .quick-open-input {
+    font-size: var(--mobile-input-size);
+    line-height: 22px;
+  }
+  .quick-open-kbd {
+    display: none;
+  }
+  .quick-open-item {
+    display: grid;
+    grid-template-columns: 16px minmax(0, 1fr) auto;
+    column-gap: 8px;
+    row-gap: 1px;
+    align-items: center;
+    min-height: 40px;
+    padding: 6px 10px;
+  }
+  .quick-open-item:has(.quick-open-dir) {
+    min-height: 48px;
+  }
+  .quick-open-item .file-icon {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .quick-open-name {
+    grid-column: 2;
+    grid-row: 1;
+    flex-shrink: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 13px;
+    line-height: 18px;
+  }
+  .quick-open-line {
+    grid-column: 3;
+    grid-row: 1;
+    font-size: 11px;
+    line-height: 16px;
+  }
+  .quick-open-dir {
+    grid-column: 2 / 4;
+    grid-row: 2;
+    font-size: 11px;
+    line-height: 16px;
+  }
+  .quick-open-foot > span:first-child:not(.quick-open-warn) {
+    display: none;
+  }
+  .quick-open-foot:not(:has(.quick-open-warn)) {
+    display: none;
+  }
+
+  /* ---- P2: Sheets, Board & Dialogs --------------------------------------- */
+
+  .agent-popover,
+  .status-popover {
+    border-top-left-radius: 16px;
+    border-top-right-radius: 16px;
+  }
+  .status-popover-icon-btn .icon {
+    width: 18px;
+    height: 18px;
+  }
+  .ap-tabs button {
+    min-height: 36px;
+  }
+
+  .bp-head {
+    padding: 6px 12px;
+    gap: 6px;
+  }
+  .bp-search {
+    font-size: var(--mobile-input-size);
+  }
+  .bp-detail {
+    padding-inline: 16px;
+  }
+
+  .dialog {
+    padding: 16px;
+    border-radius: 12px;
+  }
+  .dialog-title {
+    font-size: 14px;
+  }
+  .dialog-field input,
+  .dialog-field select {
+    min-height: 40px;
+    font-size: var(--mobile-input-size);
+  }
+}

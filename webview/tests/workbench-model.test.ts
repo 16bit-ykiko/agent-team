@@ -123,6 +123,18 @@ describe("workbench layout math (Topology A)", () => {
     expect(phone.isPhone).toBe(true);
     expect(phone.effectiveMode).toBe("editor");
     expect(phone.showChat).toBe(false);
+    expect(phone.sidebarWidth).toBe(320);
+
+    const compactPhone = computeLayout({
+      viewportWidth: 320,
+      viewportHeight: 568,
+      layoutMode: "chat",
+      hasActiveTab: false,
+      sidebarCollapsed: false,
+      sidebarWidth: 260,
+      chatWidth: null,
+    });
+    expect(compactPhone.sidebarWidth).toBe(264);
 
     const landscapePhone = computeLayout({
       viewportWidth: 844,
@@ -135,6 +147,7 @@ describe("workbench layout math (Topology A)", () => {
     });
     expect(landscapePhone.isPhone).toBe(true);
     expect(landscapePhone.effectiveMode).toBe("chat");
+    expect(landscapePhone.sidebarWidth).toBe(280);
   });
 });
 
