@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Server } from "../state/useServer";
 import { formatRelative } from "../format";
+import { Icon } from "../panels/Icon";
 
 interface Preview {
   id: string;
@@ -188,39 +189,85 @@ export function UiBuilds({ build, pendingWork, activeWsId, open, close }: Props)
             aria-label="UI Previews"
             onClick={(e) => e.stopPropagation()}
           >
+            <div className="ui-picker-handle" aria-hidden="true" />
             <header>
-              <strong>UI Previews</strong>
-              <button onClick={() => void refresh()}>Refresh</button>
-              <button aria-label="Close" onClick={close}>
-                ×
-              </button>
-            </header>
-            <p>Uses live workspace data</p>
-            {failure && <p role="alert">{failure}</p>}
-            {[
-              { id: "production", label: "Production", branch: "", publishedAt: 0 },
-              ...(info?.previews ?? []),
-            ].map((item) => {
-              const active = item.id === (info?.current.id ?? (!bar ? "production" : undefined));
-              return (
+              <div className="ui-picker-heading">
+                <strong>UI Previews</strong>
+                <p>Uses live workspace data</p>
+              </div>
+              <div className="ui-picker-actions">
                 <button
-                  className="ui-target"
-                  key={item.id}
-                  aria-current={active}
-                  onClick={() => (active ? close() : navigate(item.id))}
+                  type="button"
+                  className="ui-picker-icon-btn"
+                  aria-label="Refresh"
+                  title="Refresh"
+                  onClick={() => void refresh()}
                 >
-                  <span className="clip">
-                    {item.label}
-                    {item.branch && (
-                      <small className="clip">
-                        {item.branch} · {formatRelative(item.publishedAt)}
-                      </small>
-                    )}
-                  </span>
-                  {active ? <b>Active</b> : "→"}
+                  <Icon name="reload" />
                 </button>
-              );
-            })}
+                <button
+                  type="button"
+                  className="ui-picker-icon-btn"
+                  aria-label="Close"
+                  title="Close"
+                  onClick={close}
+                >
+                  <Icon name="close" />
+                </button>
+              </div>
+            </header>
+            {failure && (
+              <p className="ui-picker-error" role="alert">
+                {failure}
+              </p>
+            )}
+            <div className="ui-picker-list">
+              {[
+                { id: "production", label: "Production", branch: "", publishedAt: 0 },
+                ...(info?.previews ?? []),
+              ].map((item, idx) => {
+                const active = item.id === (info?.current.id ?? (!bar ? "production" : undefined));
+                return (
+                  <div
+                    key={item.id}
+                    className={
+                      idx === 0 && (info?.previews.length ?? 0) > 0
+                        ? "ui-target-wrap ui-target-prod"
+                        : "ui-target-wrap"
+                    }
+                  >
+                    <button
+                      type="button"
+                      className="ui-target"
+                      aria-current={active ? "true" : undefined}
+                      onClick={() => (active ? close() : navigate(item.id))}
+                    >
+                      <span
+                        className={`ui-target-dot${active ? " active" : ""}`}
+                        aria-hidden="true"
+                      />
+                      <span className="ui-target-info clip">
+                        <span className="ui-target-label clip">{item.label}</span>
+                        {item.branch && (
+                          <small className="clip">
+                            {item.branch} · {formatRelative(item.publishedAt)}
+                          </small>
+                        )}
+                      </span>
+                      {active ? (
+                        <span className="ui-target-active" aria-label="Active">
+                          <Icon name="check" />
+                        </span>
+                      ) : (
+                        <span className="ui-target-chevron" aria-hidden="true">
+                          <Icon name="chevron" />
+                        </span>
+                      )}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
           </section>
         </div>
       )}

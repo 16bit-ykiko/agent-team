@@ -1,6 +1,7 @@
 import { type Workspace } from "../state/useServer";
 import { agentState, isAgentActive, pillLabel } from "../workspace/agents";
 import { Rail, type RailItem } from "../panels/Rail";
+import { Icon } from "../panels/Icon";
 import { workCount } from "../panels/SessionTasks";
 import { sessionState, stateSummary } from "../panels/scope";
 import { AgentAvatar } from "../workspace/avatar";
@@ -33,8 +34,13 @@ export function WorkspaceHeader({
   return (
     <div className="panel-header" ref={headerRef}>
       <div className="panel-header-top">
-        <button className="mobile-menu-btn" onClick={() => setSidebarOpen(true)}>
-          &#9776;
+        <button
+          type="button"
+          className="mobile-menu-btn"
+          aria-label="Open menu"
+          onClick={() => setSidebarOpen(true)}
+        >
+          <Icon name="menu" />
         </button>
         <span className="panel-title" title={headerTitle(activeWs)}>
           {headerTitle(activeWs)}
@@ -59,11 +65,14 @@ export function WorkspaceHeader({
               {activeWorkCount}
             </span>
           )}
+          <Icon name="chevronDown" className="agents-chip-chevron" />
         </button>
       </div>
       <div className="workspace-info-bar">
         <span className="ws-info-item" title={activeWs.cwd}>
-          <span className="ws-info-icon">&#128193;</span>
+          <span className="ws-info-icon">
+            <Icon name="folder" />
+          </span>
           <span className="ws-info-path">
             <bdi>{activeWs.cwd}</bdi>
           </span>

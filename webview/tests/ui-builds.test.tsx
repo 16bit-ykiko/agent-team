@@ -73,12 +73,12 @@ it("polls only when visible, coalesces refreshes and checks the picker immediate
   view.rerender(<UiBuilds {...props} open />);
   await tick();
   expect(fetch).toHaveBeenCalledTimes(2);
-  expect(screen.getByText("Active")).toBeTruthy();
+  expect(screen.getByLabelText("Active")).toBeTruthy();
   expect(screen.getByText("Uses live workspace data")).toBeTruthy();
   expect(screen.getByText(/feat\/demo/)).toBeTruthy();
   fireEvent(window, new Event("pageshow"));
   await tick();
-  fireEvent.click(screen.getByText("Refresh"));
+  fireEvent.click(screen.getByLabelText("Refresh"));
   await tick();
   expect(fetch).toHaveBeenCalledTimes(4);
 });

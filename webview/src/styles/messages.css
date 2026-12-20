@@ -141,7 +141,7 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 0;
   margin: 0;
 }
 .message-compact .message-status {
@@ -151,14 +151,19 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 10.5px;
+  font-size: 11px;
   line-height: 16px;
-  padding: 0 7px;
-  border-radius: 8px;
-  color: var(--text-muted);
-  background: var(--bg-tertiary);
-  border: 1px solid var(--border);
+  padding: 0;
+  border-radius: 0;
+  color: var(--meta-fg);
+  background: transparent;
+  border: none;
   white-space: nowrap;
+}
+.status-chip + .status-chip::before {
+  content: "·";
+  color: var(--text-muted);
+  margin: 0 7px;
 }
 .ctx-bar {
   width: 44px;

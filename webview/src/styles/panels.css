@@ -6,7 +6,7 @@
   height: 16px;
   fill: none;
   stroke: currentColor;
-  stroke-width: 1.5;
+  stroke-width: 1.5px;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
@@ -32,15 +32,29 @@
   width: 32px;
   height: 32px;
   padding: 0;
-  color: var(--text-muted);
-  background: none;
+  color: var(--control-icon);
+  background: transparent;
   border: none;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-control);
   cursor: pointer;
+  transition:
+    background 0.12s,
+    color 0.12s,
+    transform 0.08s;
 }
-.rail-btn:hover {
-  color: var(--text-primary);
-  background: var(--bg-hover);
+.rail-btn:active {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--control-fg);
+}
+.rail-btn:focus-visible {
+  outline: 2px solid var(--control-focus);
+  outline-offset: 2px;
+}
+@media (hover: hover) {
+  .rail-btn:hover {
+    color: var(--control-fg);
+    background: var(--bg-hover);
+  }
 }
 /* The board opens a page, the rest panels: a line between them. */
 .side-rail .rail-page {
@@ -55,8 +69,8 @@
   border-bottom: 1px solid var(--border);
 }
 .rail-btn[aria-pressed="true"] {
-  color: var(--text-primary);
-  background: var(--bg-active);
+  color: var(--control-fg);
+  background: var(--control-selected);
 }
 .rail-badge {
   position: absolute;

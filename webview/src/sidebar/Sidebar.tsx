@@ -325,8 +325,10 @@ export const Sidebar = memo(function Sidebar(p: SidebarProps) {
         </div>
       )}
       {p.onPreviews && (
-        <button className="ui-previews-entry" onClick={p.onPreviews}>
-          UI Previews
+        <button type="button" className="ui-previews-entry" onClick={p.onPreviews}>
+          <Icon name="preview" />
+          <span className="ui-previews-entry-label">UI Previews</span>
+          <Icon name="chevron" className="ui-previews-entry-chevron" />
         </button>
       )}
       {p.systemStatus && (
