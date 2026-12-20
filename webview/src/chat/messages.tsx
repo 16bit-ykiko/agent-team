@@ -341,12 +341,18 @@ export const MessageItem = memo(function MessageItem({
 
             {isUser
               ? msg.content && (
-                  <div className="message-content" onCopy={copySelectionAsMarkdown}>
+                  <div
+                    className="message-content md-prose md-chat"
+                    onCopy={copySelectionAsMarkdown}
+                  >
                     {renderMentionContent(msg.content, agents)}
                   </div>
                 )
               : segments.length > 0 && (
-                  <div className="message-content" onCopy={copySelectionAsMarkdown}>
+                  <div
+                    className="message-content md-prose md-chat"
+                    onCopy={copySelectionAsMarkdown}
+                  >
                     {segments.map((seg, si) => (
                       <div key={si}>
                         {seg.text &&

@@ -1,5 +1,7 @@
-import { Fragment, memo, useContext, useMemo } from "react";
+import { Fragment, memo, useCallback, useContext, useMemo } from "react";
 import Markdown from "react-markdown";
+import { NestedMarkdownContext } from "./MarkdownCodeBlock";
+import { planMarkdown } from "./markdownFences";
 import { prepareSource } from "./mdSource";
 import {
   IssueRefContext,
@@ -9,26 +11,36 @@ import {
   mdRehypePlugins,
   mdRemarkPlugins,
   prosePaths,
+  rehypeScopeFootnotes,
+  remarkHeadingSlugs,
   remarkIssueRefs,
   remarkProsePaths,
   useMathPlugins,
   type IssueRefs,
 } from "./renderers/markdownPlugins";
-import { UnclosedFenceContext, hasUnclosedFence, markdownBlocks } from "./renderers/markdownBlocks";
+import {
+  UnclosedFenceContext,
+  hasUnclosedFence,
+  markdownBlocks,
+  partitionMarkdown,
+} from "./renderers/markdownBlocks";
 import {
   CodeBlock,
   CopyButton,
+  DocumentNavigationContext,
   NoLinks,
   inlineComponents,
   mdComponents,
   urlTransform,
   useProsePaths,
+  type DocumentNavigation,
 } from "./renderers/markdownElements";
 import "highlight.js/styles/github-dark.css";
 
 export {
   CodeBlock,
   CopyButton,
+  DocumentNavigationContext,
   IssueRefContext,
   NoLinks,
   ProsePathContext,
@@ -36,38 +48,59 @@ export {
   loadMath,
   markdownBlocks,
   prosePaths,
+  type DocumentNavigation,
   type IssueRefs,
 };
 
 // Markdown parsing + highlighting is the hottest path during streaming.
 // Memoized so a re-render only re-parses blocks whose text actually changed
 // (inline plugin arrays would defeat react-markdown's own memoization).
-export const MdBlock = memo(function MdBlock({ children }: { children: string }) {
-  const { text, hasMath } = useMemo(() => prepareSource(children), [children]);
+export const MdBlock = memo(function MdBlock({
+  children,
+  repairFences = true,
+  headingPrefix,
+}: {
+  children: string;
+  repairFences?: boolean;
+  headingPrefix?: string;
+}) {
+  const { text, hasMath } = useMemo(
+    () => prepareSource(children, { repairMarkdownFences: repairFences }),
+    [children, repairFences],
+  );
   const math = useMathPlugins(hasMath);
   const refs = useContext(IssueRefContext);
   const paths = useProsePaths();
   const remark = math?.remark ?? mdRemarkPlugins;
+  const rehype = math?.rehype ?? mdRehypePlugins;
   const remarkPlugins = useMemo(
     () =>
-      refs || paths
+      refs || paths || headingPrefix
         ? [
             ...(remark ?? []),
+            ...(headingPrefix ? [remarkHeadingSlugs(headingPrefix)] : []),
             ...(refs ? [remarkIssueRefs(refs.pattern)] : []),
             ...(paths ? [remarkProsePaths(paths)] : []),
           ]
         : remark,
-    [refs, paths, remark],
+    [refs, paths, remark, headingPrefix],
   );
+  const rehypePlugins = useMemo(
+    () => (headingPrefix ? [...(rehype ?? []), rehypeScopeFootnotes(headingPrefix)] : rehype),
+    [rehype, headingPrefix],
+  );
+  const renderNested = useCallback((src: string) => <MdBlock>{src}</MdBlock>, []);
   return (
-    <Markdown
-      remarkPlugins={remarkPlugins}
-      rehypePlugins={math?.rehype ?? mdRehypePlugins}
-      components={mdComponents}
-      urlTransform={urlTransform}
-    >
-      {text}
-    </Markdown>
+    <NestedMarkdownContext.Provider value={renderNested}>
+      <Markdown
+        remarkPlugins={remarkPlugins}
+        rehypePlugins={rehypePlugins}
+        components={mdComponents}
+        urlTransform={urlTransform}
+      >
+        {text}
+      </Markdown>
+    </NestedMarkdownContext.Provider>
   );
 });
 
@@ -113,11 +146,13 @@ export const InlineMd = memo(function InlineMd({ children }: { children: string 
 // blocks keep their memoized output and only the last one re-parses per
 // frame, instead of the whole reply (quadratic over a long answer).
 export function StreamingMdBlock({ children }: { children: string }) {
-  const blocks = markdownBlocks(children);
+  const plan = useMemo(() => planMarkdown(children), [children]);
+  const blocks = useMemo(() => partitionMarkdown(plan), [plan]);
+  const trailingUnclosed = plan.unclosedFence !== null;
   return (
     <>
       {blocks.map((block, i) => {
-        const unclosed = i === blocks.length - 1 && hasUnclosedFence(block);
+        const unclosed = i === blocks.length - 1 && trailingUnclosed;
         return (
           <Fragment key={i}>
             {i > 0 && "\n"}

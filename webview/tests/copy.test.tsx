@@ -340,9 +340,10 @@ describe("Copy buttons", () => {
     const texts = stubExecCommand();
     const { container } = render(<MdBlock>{"```sh\nls foo_bar/\n```"}</MdBlock>);
     const button = container.querySelector(".copy-btn")!;
-    // Beside the block, not inside what scrolls sideways.
-    expect(button.parentElement!.className).toBe("code-block");
-    expect(button.nextElementSibling!.tagName).toBe("PRE");
+    const bar = button.closest(".code-card-bar")!;
+    // Header bar sits above the <pre>, not inside what scrolls sideways.
+    expect(bar.parentElement!.classList.contains("code-block")).toBe(true);
+    expect(bar.nextElementSibling!.tagName).toBe("PRE");
     expect(container.querySelector("pre .copy-btn")).toBeNull();
     await click(button);
     expect(texts).toEqual(["ls foo_bar/"]);

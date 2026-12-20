@@ -25,6 +25,7 @@ import {
 } from "./issues";
 import { IssueDetail, IssueList, IssueNav } from "./IssuesView";
 import { NotesView, openInEditor, reachable, type BoardFile } from "./NotesView";
+import type { ReaderTarget } from "../documents/documentTypes";
 import { BoardNav } from "./BoardNav";
 import { DependencyGraph } from "./DependencyGraph";
 import { ObjectiveDetail } from "./ObjectiveDetail";
@@ -180,6 +181,10 @@ export const BoardPage = memo(function BoardPage({
   // A file the board names: in VS Code when the panel is open in VS Code's
   // own browser, else (or when VS Code is not there) in the notes view.
   const editor = useMemo(() => inVSCode(), []);
+  const openNoteTarget = useCallback((target: ReaderTarget) => {
+    setMode("notes");
+    setNoteFile(target);
+  }, []);
   const showFile = useCallback((ref: string, notice?: string) => {
     const from = modeRef.current;
     if (from !== "notes") {
@@ -388,6 +393,7 @@ export const BoardPage = memo(function BoardPage({
                 setNoteFile({ path });
               }}
               onRef={openRef}
+              onNavigateInternal={openNoteTarget}
               onResolve={resolveFile}
               onClose={closeFile}
             />,

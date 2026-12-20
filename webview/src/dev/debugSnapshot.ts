@@ -87,6 +87,13 @@ export function trimmedHtml(maxMessages = 3): string {
     for (const extra of items.slice(maxMessages)) extra.remove();
   }
   for (const s of clone.querySelectorAll("script")) s.remove();
+  for (const frame of clone.querySelectorAll("iframe")) {
+    frame.removeAttribute("src");
+    frame.removeAttribute("srcdoc");
+  }
+  for (const link of clone.querySelectorAll('a[href*="html-preview/"]')) {
+    link.removeAttribute("href");
+  }
   return "<!doctype html>\n" + clone.outerHTML;
 }
 

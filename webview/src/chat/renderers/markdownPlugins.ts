@@ -1,9 +1,11 @@
 import { createContext, useEffect, useState } from "react";
+import type { Root, RootContent } from "hast";
 import type { Options } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkCjkFriendly from "remark-cjk-friendly";
 import { rehypeCodeHighlight } from "../highlight";
 import { FILE_EXT, FILE_NAME, parseFileRef } from "../fileRef";
+import { createSlugger } from "../../documents/documentLinks";
 
 export interface IssueRefs {
   pattern: RegExp;
@@ -17,6 +19,8 @@ export interface MdNode {
   type: string;
   value?: string;
   url?: string;
+  depth?: number;
+  position?: { start?: { offset?: number }; end?: { offset?: number } };
   children?: MdNode[];
   data?: { hName?: string; hProperties?: Record<string, unknown> };
 }
@@ -190,6 +194,126 @@ function remarkDetails() {
   return walk;
 }
 
+const ALERT_LABELS: Record<string, string> = {
+  note: "Note",
+  tip: "Tip",
+  important: "Important",
+  warning: "Warning",
+  caution: "Caution",
+};
+const ALERT_MARKER = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*(?:\r?\n|$)/i;
+
+function remarkAlerts() {
+  return (tree: MdNode, file?: { value?: unknown }) => {
+    const rawSource = typeof file?.value === "string" ? file.value : null;
+    const walk = (node: MdNode) => {
+      if (!node.children) return;
+      for (const child of node.children) {
+        if (child.type === "blockquote" && child.children && child.children.length > 0) {
+          const first = child.children[0];
+          if (first.type === "paragraph" && first.children && first.children.length > 0) {
+            const head = first.children[0];
+            if (head.type === "text" && typeof head.value === "string") {
+              const match = ALERT_MARKER.exec(head.value);
+              if (match) {
+                const startOff = head.position?.start?.offset;
+                const escaped =
+                  rawSource !== null && startOff !== undefined && rawSource[startOff] === "\\";
+                if (!escaped) {
+                  const kind = match[1].toLowerCase();
+                  const rest = head.value.slice(match[0].length);
+                  if (rest) {
+                    head.value = rest;
+                  } else {
+                    first.children.shift();
+                    if (first.children[0]?.type === "break") first.children.shift();
+                    if (first.children.length === 0) child.children.shift();
+                  }
+                  child.data = {
+                    ...child.data,
+                    hProperties: {
+                      ...(child.data?.hProperties ?? {}),
+                      className: ["md-alert", `md-alert-${kind}`],
+                      "data-alert-type": kind,
+                    },
+                  };
+                  child.children.unshift({
+                    type: "alertTitle",
+                    data: { hName: "p", hProperties: { className: ["md-alert-title"] } },
+                    children: [{ type: "text", value: ALERT_LABELS[kind] }],
+                  });
+                }
+              }
+            }
+          }
+        }
+        walk(child);
+      }
+    };
+    walk(tree);
+  };
+}
+
+function mdNodeText(node: MdNode): string {
+  if (typeof node.value === "string") return node.value;
+  if (!node.children) return "";
+  return node.children.map(mdNodeText).join("");
+}
+
+export function remarkHeadingSlugs(prefix: string) {
+  return () => {
+    const slug = createSlugger();
+    const walk = (node: MdNode) => {
+      if (node.type === "heading") {
+        const idSlug = slug(mdNodeText(node));
+        node.data = {
+          ...node.data,
+          hProperties: {
+            ...(node.data?.hProperties ?? {}),
+            id: `${prefix}-${idSlug}`,
+            "data-md-slug": idSlug,
+          },
+        };
+        return;
+      }
+      if (node.children) for (const child of node.children) walk(child);
+    };
+    return walk;
+  };
+}
+
+// Scopes GFM footnote IDs and hrefs to a document instance so multiple open
+// markdown previews never collide on global #user-content-fn-* IDs.
+export function rehypeScopeFootnotes(prefix: string) {
+  const scopeId = (id: string) =>
+    id === "footnote-label" || id.startsWith("user-content-fn") ? `${prefix}-${id}` : id;
+  const walk = (node: Root | RootContent) => {
+    if (node.type === "element") {
+      const props = (node.properties ?? {}) as Record<string, unknown>;
+      if (typeof props.id === "string") {
+        props.id = scopeId(props.id);
+      }
+      if (typeof props.href === "string" && props.href.startsWith("#")) {
+        const frag = props.href.slice(1);
+        const scoped = scopeId(frag);
+        if (scoped !== frag) props.href = `#${scoped}`;
+      }
+      for (const attr of ["ariaDescribedBy", "ariaLabelledBy"] as const) {
+        const val = props[attr];
+        if (typeof val === "string") {
+          props[attr] = scopeId(val);
+        } else if (Array.isArray(val)) {
+          props[attr] = (val as unknown[]).map((v) => (typeof v === "string" ? scopeId(v) : v));
+        }
+      }
+      for (const child of node.children) walk(child);
+    } else if (node.type === "root") {
+      for (const child of node.children) walk(child);
+    }
+  };
+  return () => (tree: Root) => walk(tree);
+}
+
 // CommonMark opens **…** only where the ** is not stuck between a letter
 // and punctuation: in Chinese prose ("状态是**“done”**。") it stayed literal.
 export const mdRemarkPlugins: Options["remarkPlugins"] = [
@@ -197,6 +321,7 @@ export const mdRemarkPlugins: Options["remarkPlugins"] = [
   remarkCjkFriendly,
   remarkHtmlBreaks,
   remarkDetails,
+  remarkAlerts,
 ];
 // A row of text has no blocks to fold.
 export const inlineRemarkPlugins: Options["remarkPlugins"] = [

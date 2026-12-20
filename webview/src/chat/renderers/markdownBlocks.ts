@@ -1,13 +1,10 @@
 import { createContext } from "react";
+import { planMarkdown, type MarkdownPlan } from "../markdownFences";
 
 // True inside the last block of a streaming message whose trailing code fence
 // has not closed yet: Mermaid waits for the closing fence before rendering.
 export const UnclosedFenceContext = createContext(false);
 
-// A backtick fence's info string cannot contain a backtick: "```x``` y" is
-// inline code, not a fence.
-const FENCE_OPEN = /^ {0,3}(`{3,}(?=[^`]*$)|~{3,})/;
-const FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})\s*$/;
 // Display math may hold blank lines: $$ or \[ starting a line and not
 // closed on it runs to a line that ends with $$ or \].
 const MATH_OPEN = /^\s*(\$\$|\\\[)(.*)$/;
@@ -28,56 +25,88 @@ const WHOLE_ONLY = new RegExp(
   "im",
 );
 
+export function partitionMarkdown(plan: MarkdownPlan): string[] {
+  const { text, fences } = plan;
+  if (WHOLE_ONLY.test(text)) return [text];
+
+  const lines: Array<{ start: number; end: number; text: string }> = [];
+  let lineStart = 0;
+  for (let i = 0; i <= text.length; i++) {
+    if (i === text.length || text[i] === "\n") {
+      lines.push({ start: lineStart, end: i, text: text.slice(lineStart, i) });
+      lineStart = i + 1;
+    }
+  }
+
+  const blocks: string[] = [];
+  let start = 0;
+  let fenceIdx = 0;
+  let mathClose: string | null = null;
+  let afterBlank = false;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+
+    while (fenceIdx < fences.length && fences[fenceIdx].end < line.start) fenceIdx++;
+    const activeFence = fenceIdx < fences.length ? fences[fenceIdx] : null;
+    const inFence =
+      activeFence !== null && line.start >= activeFence.start && line.start <= activeFence.end;
+
+    if (inFence) {
+      if (afterBlank && line.start === activeFence.start && !CONTINUES.test(line.text)) {
+        blocks.push(
+          lines
+            .slice(start, i)
+            .map((l) => l.text)
+            .join("\n"),
+        );
+        start = i;
+      }
+      afterBlank = false;
+      continue;
+    }
+
+    if (mathClose) {
+      if (line.text.trimEnd().endsWith(mathClose)) mathClose = null;
+      continue;
+    }
+
+    if (!line.text.trim()) {
+      afterBlank = true;
+      continue;
+    }
+    if (afterBlank && !CONTINUES.test(line.text)) {
+      blocks.push(
+        lines
+          .slice(start, i)
+          .map((l) => l.text)
+          .join("\n"),
+      );
+      start = i;
+    }
+    afterBlank = false;
+    const math = MATH_OPEN.exec(line.text);
+    const closer = math?.[1] === "$$" ? "$$" : "\\]";
+    if (math && !math[2].trimEnd().endsWith(closer)) mathClose = closer;
+  }
+
+  blocks.push(
+    lines
+      .slice(start)
+      .map((l) => l.text)
+      .join("\n"),
+  );
+  return blocks;
+}
+
 // Splits markdown at blank lines outside code fences, only where a single
 // parse would also start a new top-level block, so rendering the pieces one
 // after another gives the same output as rendering the whole.
 export function markdownBlocks(text: string): string[] {
-  if (WHOLE_ONLY.test(text)) return [text];
-  const lines = text.split("\n");
-  const blocks: string[] = [];
-  let start = 0;
-  let fence: string | null = null;
-  let mathClose: string | null = null;
-  let afterBlank = false;
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    if (mathClose) {
-      if (line.trimEnd().endsWith(mathClose)) mathClose = null;
-      continue;
-    }
-    if (fence) {
-      const close = FENCE_CLOSE.exec(line)?.[1];
-      if (close?.[0] === fence[0] && close.length >= fence.length) fence = null;
-      continue;
-    }
-    if (!line.trim()) {
-      afterBlank = true;
-      continue;
-    }
-    if (afterBlank && !CONTINUES.test(line)) {
-      blocks.push(lines.slice(start, i).join("\n"));
-      start = i;
-    }
-    afterBlank = false;
-    const math = MATH_OPEN.exec(line);
-    const closer = math?.[1] === "$$" ? "$$" : "\\]";
-    if (math && !math[2].trimEnd().endsWith(closer)) mathClose = closer;
-    else fence = FENCE_OPEN.exec(line)?.[1] ?? null;
-  }
-  blocks.push(lines.slice(start).join("\n"));
-  return blocks;
+  return partitionMarkdown(planMarkdown(text));
 }
 
 // True when a markdown snippet ends inside an unclosed fenced code block.
 export function hasUnclosedFence(text: string): boolean {
-  let fence: string | null = null;
-  for (const line of text.split("\n")) {
-    if (fence) {
-      const close = FENCE_CLOSE.exec(line)?.[1];
-      if (close?.[0] === fence[0] && close.length >= fence.length) fence = null;
-    } else {
-      fence = FENCE_OPEN.exec(line)?.[1] ?? null;
-    }
-  }
-  return fence !== null;
+  return planMarkdown(text).unclosedFence !== null;
 }

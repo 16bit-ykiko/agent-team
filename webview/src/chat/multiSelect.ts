@@ -1,5 +1,5 @@
 import type { AgentInfo, Message } from "../state/useServer";
-import { codeText, selectionToMarkdown } from "./clipboard";
+import { MARKDOWN_CHROME, codeText, fencedCode, selectionToMarkdown } from "./clipboard";
 import { originLabel } from "./messages";
 import {
   createTextAnchor,
@@ -82,7 +82,7 @@ export const PICK_KIND_LABEL: Record<PickKind, string> = {
 const EXCLUDED_SELECTOR =
   ".step-group, .subagent-item, .banner, .forward-ref, .message-status, .working-indicator, .history-hint";
 
-const CHROME_SELECTOR = ".copy-btn, .mermaid-bar, .mermaid-actions, .media-meta-bar";
+const CHROME_SELECTOR = MARKDOWN_CHROME;
 
 const PREVIEW_MAX = 80;
 
@@ -176,12 +176,6 @@ function htmlToMarkdown(html: string, fallback: string): string {
   return md || fallback.trim();
 }
 
-function fencedCode(code: string, lang: string): string {
-  const longest = (code.match(/`+/g) ?? []).reduce((n, run) => Math.max(n, run.length), 0);
-  const fence = "`".repeat(Math.max(3, longest + 1));
-  return `${fence}${lang}\n${code}\n${fence}`;
-}
-
 function cleanCellMarkdown(cell: Element): string {
   const clone = prepareCloneForMarkdown(cell);
   const md = htmlToMarkdown(clone.innerHTML, clone.textContent ?? "");
@@ -196,6 +190,14 @@ export function extractBlockContent(
   kind: Exclude<PickKind, "message" | "text" | "region">,
 ): { markdown: string; preview: string } {
   if (kind === "code") {
+    if (el.classList.contains("code-card") && el.hasAttribute("data-code-source")) {
+      const text = (el.getAttribute("data-code-source") ?? "").replace(/\r?\n$/, "");
+      const lang = el.getAttribute("data-code-lang") ?? "";
+      const markdown = fencedCode(text, lang);
+      const first = firstNonEmptyLine(text) || "(empty code)";
+      const preview = truncatePreview(lang ? `[${lang}] ${first}` : first);
+      return { markdown, preview };
+    }
     const code = el.querySelector("code") ?? el;
     const lang = [...code.classList].find((c) => c.startsWith("language-"))?.slice(9) ?? "";
     const text = codeText(code);
@@ -441,9 +443,9 @@ export function resolvePickTarget(
       kind = "media";
     } else if (cur.matches(".mermaid-block")) {
       kind = "mermaid";
-    } else if (cur.matches(".code-block")) {
+    } else if (cur.matches(".code-card, .code-block")) {
       kind = "code";
-    } else if (cur.tagName === "PRE" && !cur.closest(".code-block, .mermaid-block")) {
+    } else if (cur.tagName === "PRE" && !cur.closest(".code-card, .code-block, .mermaid-block")) {
       kind = "code";
     } else if (cur.tagName === "TR" && cur.parentElement?.tagName === "TBODY") {
       kind = "table-row";

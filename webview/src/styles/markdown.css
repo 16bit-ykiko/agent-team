@@ -4,6 +4,15 @@
   overflow-wrap: anywhere;
   font-size: 13px;
 }
+.md-prose {
+  font-family: var(--font-mono);
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+.md-chat {
+  font-size: 13px;
+  line-height: 1.55;
+}
 .message-content p {
   margin: 4px 0;
 }
@@ -16,10 +25,14 @@
 .message-content h1,
 .message-content h2,
 .message-content h3,
-.message-content h4 {
+.message-content h4,
+.message-content h5,
+.message-content h6 {
   margin: 14px 0 6px;
-  line-height: 1.3;
+  line-height: 1.35;
   font-weight: 600;
+  color: var(--text-strong);
+  scroll-margin-block-start: 18px;
 }
 .message-content h1 {
   font-size: 18px;
@@ -30,8 +43,13 @@
 .message-content h3 {
   font-size: 14px;
 }
-.message-content h4 {
+.message-content h4,
+.message-content h5 {
   font-size: 13px;
+}
+.message-content h6 {
+  font-size: 12px;
+  color: var(--text-secondary);
 }
 .message-content code {
   background: var(--bg-tertiary);
@@ -60,15 +78,11 @@
   padding: 0;
   font-size: inherit;
 }
-/* Over the code's top right corner, taking no room from it: the negative
-   margins leave the float nothing to wrap the text around, and sticky keeps
-   it above the text and in view as a tall block scrolls. Beside the <pre>,
-   not in it, so a wide block scrolls sideways under it. */
-.code-block .copy-btn,
+/* A tool summary line wraps, it does not scroll: its first line makes room
+   for the Copy button, which stays there instead of running over lines below. */
 .event-summary-line .copy-btn {
   float: right;
-  position: sticky;
-  top: 0;
+  position: static;
   z-index: 1;
   background: var(--bg-elevated);
   border: 1px solid var(--border);
@@ -77,48 +91,21 @@
   font-size: 10.5px;
   padding: 1px 7px;
   border-radius: 4px;
-  margin: 6px 6px -100% -100%;
+  margin: -4px -6px 0 8px;
   opacity: 0;
   transition: opacity 0.15s;
   user-select: none;
 }
-/* A path wraps, it does not scroll: its first line makes room for the
-   button, which stays there instead of running over the lines below. */
-.event-summary-line .copy-btn {
-  position: static;
-  margin: -4px -6px 0 8px;
-}
-.code-block:hover .copy-btn,
 .event-summary-line:hover .copy-btn {
   opacity: 1;
 }
-/* No hover on touch screens: keep the button shown, so a tap has a target
-   and "Copied" has somewhere to show; small and solid over the code it
-   covers, an invisible margin around it taking a finger. */
 @media (hover: none) {
-  .code-block .copy-btn,
   .event-summary-line .copy-btn {
     opacity: 1;
     font-size: 11.5px;
     padding: 1px 8px;
   }
-  /* Only where the button is positioned: a static one would hand the
-     margin to whatever positioned box holds it. */
-  .code-block .copy-btn::after {
-    content: "";
-    position: absolute;
-    inset: -8px -6px;
-  }
-  /* Always shown here: a wrapping block's first line ends before it rather
-     than under it. */
-  .code-block code::before {
-    content: "";
-    float: right;
-    width: 40px;
-    height: 1lh;
-  }
 }
-.code-block .copy-btn:hover,
 .event-summary-line .copy-btn:hover {
   color: var(--text-primary);
 }
@@ -255,4 +242,178 @@ span.katex-display {
 .btn-quote:hover {
   color: var(--accent);
   border-color: var(--accent);
+}
+
+/* Specialized code cards (Markdown / HTML) matching MermaidBlock chrome */
+.code-card {
+  margin: 8px 0;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--bg-secondary);
+  overflow: hidden;
+}
+.code-card-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 9px;
+  background: var(--bg-tertiary);
+  border-bottom: 1px solid var(--border);
+  font-size: 11px;
+  user-select: none;
+}
+.code-card-label {
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.code-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+.code-card-seg {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: var(--bg-secondary);
+}
+.code-card-seg .code-card-btn {
+  border: none;
+  border-radius: 0;
+  background: transparent;
+}
+.code-card-seg .code-card-btn + .code-card-btn {
+  border-left: 1px solid var(--border-strong);
+}
+.code-card-seg .code-card-btn.active {
+  background: var(--bg-elevated);
+  color: var(--text-strong);
+}
+.code-card-btn {
+  position: relative;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: 11px;
+  line-height: 16px;
+  padding: 2px 7px;
+  cursor: pointer;
+}
+.code-card-btn:hover {
+  color: var(--text-strong);
+  border-color: var(--accent);
+}
+.code-card-btn.code-card-js {
+  color: var(--warning);
+}
+.code-card-btn.code-card-js.is-on {
+  color: var(--success);
+  border-color: color-mix(in srgb, var(--success) 55%, var(--border-strong));
+  background: color-mix(in srgb, var(--success) 12%, var(--bg-elevated));
+}
+.code-card > pre,
+.message-content .code-card > pre {
+  margin: 0;
+  border: none;
+  border-radius: 0;
+  background: var(--bg-tertiary);
+  padding: 10px 12px;
+}
+.md-card-preview {
+  padding: 12px 16px;
+  background: var(--bg-primary);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.md-card-preview > :first-child {
+  margin-top: 0;
+}
+.md-card-preview > :last-child {
+  margin-bottom: 0;
+}
+
+/* GitHub-style Alerts (> [!NOTE], [!TIP], [!IMPORTANT], [!WARNING], [!CAUTION]) */
+.message-content blockquote.md-alert {
+  --alert-accent: var(--accent-hover);
+  border-left: 3px solid var(--alert-accent);
+  padding: 6px 12px;
+  margin: 10px 0;
+  background: color-mix(in srgb, var(--alert-accent) 7%, transparent);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  color: var(--text-primary);
+}
+.message-content blockquote.md-alert-note {
+  --alert-accent: var(--accent-hover);
+}
+.message-content blockquote.md-alert-tip {
+  --alert-accent: var(--success);
+}
+.message-content blockquote.md-alert-important {
+  --alert-accent: var(--purple);
+}
+.message-content blockquote.md-alert-warning {
+  --alert-accent: var(--warning);
+}
+.message-content blockquote.md-alert-caution {
+  --alert-accent: var(--error);
+}
+.message-content .md-alert-title {
+  margin: 0 0 4px;
+  font-weight: 600;
+  font-size: 0.92em;
+  color: var(--alert-accent);
+}
+
+/* GFM Footnotes */
+.message-content .footnotes {
+  margin-top: 24px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-strong);
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.message-content .footnotes ol {
+  padding-left: 20px;
+}
+.message-content .footnotes .sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+}
+
+/* Compact visual buttons on touch screens with expanded invisible hit-area,
+   matching .code-block .copy-btn. */
+@media (hover: none) {
+  .code-card-btn::after {
+    content: "";
+    position: absolute;
+    inset: -6px -2px;
+  }
+}
+@media (max-width: 768px), (max-height: 500px) {
+  .code-card-bar {
+    padding: 4px 8px;
+    gap: 6px;
+  }
+  .code-card-actions {
+    gap: 4px;
+  }
+  .code-card-btn {
+    font-size: 10.5px;
+    line-height: 15px;
+    padding: 2px 6px;
+  }
 }

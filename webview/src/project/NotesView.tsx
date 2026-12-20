@@ -7,14 +7,23 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { MdBlock, ProsePathContext } from "../chat/markdown";
-import { FileOpenContext, parseFileRef, type FileRef } from "../chat/fileRef";
-import { AudioPlayer, ImagePreview, VideoPlayer } from "../media/MediaView";
-import { MediaUrlContext } from "../media/mediaUrl";
-import { CodeView, languageFor, type FileView } from "../panels/CodeView";
+import { ProsePathContext } from "../chat/markdown";
+import type { FileRef } from "../chat/fileRef";
+import { decodeMediaPath } from "../media/mediaUrl";
+import { HTML_VIEWPORT_LABELS, type HtmlPreviewMode } from "../media/htmlPreviewPolicy";
+import type { HtmlPreviewMeta } from "../media/HtmlPreview";
+import type { DocumentHeading } from "../documents/DocumentOutline";
+import { FileReader } from "../documents/FileReader";
+import {
+  classifyDocument,
+  type HtmlViewportPreset,
+  type ReaderContext,
+  type ReaderMode,
+  type ReaderTarget,
+} from "../documents/documentTypes";
+import { type FileView } from "../panels/CodeView";
 import { FileIcon } from "../panels/FileIcon";
 import { Icon } from "../panels/Icon";
-import { formatSize, utf8Length } from "../format";
 import { inVSCode } from "../vscode";
 
 // The project's notes on the board page: their folders as a tree on the
@@ -25,6 +34,7 @@ import { inVSCode } from "../vscode";
 // A file the board shows, with a line to bring into view, and why it is
 // shown here rather than in VS Code.
 export interface BoardFile extends FileRef {
+  fragment?: string;
   notice?: string;
 }
 
@@ -86,8 +96,12 @@ type Listing =
 // meant.
 type Failure = { error: string; candidates?: string[] };
 
-function useJson<T>(url: string | null): { value: T } | Failure | null {
-  const [state, setState] = useState<{ url: string; result: { value: T } | Failure }>();
+function useJson<T>(url: string | null, revision = 0): { value: T } | Failure | null {
+  const [state, setState] = useState<{
+    url: string;
+    revision: number;
+    result: { value: T } | Failure;
+  }>();
   useEffect(() => {
     if (!url) return;
     let cancelled = false;
@@ -97,6 +111,7 @@ function useJson<T>(url: string | null): { value: T } | Failure | null {
         if (!cancelled) {
           setState({
             url,
+            revision,
             result: res.ok
               ? { value: body }
               : { error: body.error ?? res.statusText, candidates: body.candidates },
@@ -105,12 +120,16 @@ function useJson<T>(url: string | null): { value: T } | Failure | null {
       })
       .catch((e: unknown) => {
         if (!cancelled)
-          setState({ url, result: { error: e instanceof Error ? e.message : String(e) } });
+          setState({
+            url,
+            revision,
+            result: { error: e instanceof Error ? e.message : String(e) },
+          });
       });
     return () => {
       cancelled = true;
     };
-  }, [url]);
+  }, [url, revision]);
   return url && state?.url === url ? state.result : null;
 }
 
@@ -236,44 +255,74 @@ function NotesTree({
   );
 }
 
-// One file (or folder) of the project in full: markdown rendered, other
-// text as code with its line marked, a folder's entries, an image.
+// One file (or folder) of the project in full: markdown rendered, sandboxed
+// HTML preview, other text as code with its line marked, a folder's entries, media.
 export function FilePreview({
   project,
   file,
   onRef,
+  onNavigateInternal,
   onResolve,
   onClose,
   editor,
 }: {
   project: string;
   file: BoardFile;
-  // The path as the board writes it, when the server found the file under
-  // another (a shorthand for a path in src/, a note).
   onResolve: (path: string) => void;
-  // A reference in it, resolved against it.
   onRef: (ref: string) => void;
+  onNavigateInternal?: (target: ReaderTarget) => void;
   onClose: () => void;
-  // Offered inside VS Code: the file in the editor.
   editor: boolean;
 }) {
-  const result = useJson<FileView & { ref?: string }>(fileUrl(project, file.path));
+  const [revision, setRevision] = useState(0);
+  const [mode, setMode] = useState<ReaderMode>(() => (file.line ? "source" : "preview"));
+  const [viewport, setViewport] = useState<HtmlViewportPreset>("responsive");
+  const [headings, setHeadings] = useState<readonly DocumentHeading[]>([]);
+  const [outlineOpen, setOutlineOpen] = useState(false);
+  const [htmlPreviewUrl, setHtmlPreviewUrl] = useState<string | null>(null);
+  const [htmlMode, setHtmlMode] = useState<HtmlPreviewMode>("static");
+  const [htmlMeta, setHtmlMeta] = useState<HtmlPreviewMeta>({
+    hasScripts: false,
+    hasExternalRefs: false,
+    truncated: false,
+  });
+  const [lineTarget, setLineTarget] = useState<{ line?: number; endLine?: number }>({
+    line: file.line,
+    endLine: file.endLine,
+  });
+
+  const result = useJson<FileView & { ref?: string }>(fileUrl(project, file.path), revision);
   const view = result && "value" in result ? result.value : null;
   const found = view?.ref;
   useEffect(() => {
     const bare = (p: string) => p.replace(/\/+$/, "");
     if (found && bare(found) !== bare(file.path)) onResolve(found);
   }, [found, file.path, onResolve]);
-  const markdown = view?.kind === "text" && languageFor(file.path) === "markdown" && !file.line;
-  const openRef = useCallback(
-    (ref: string) => {
-      const parsed = parseFileRef(ref) ?? { path: ref };
+
+  const docKind = view?.kind === "text" ? classifyDocument(file.path) : "source";
+  const isMarkdown = docKind === "markdown";
+  const isHtml = docKind === "html";
+  const isPreviewable = isMarkdown || isHtml;
+
+  const openTarget = useCallback(
+    (target: ReaderTarget) => {
+      const resolvedPath = refFrom(file.path, target.path);
+      if (onNavigateInternal) {
+        onNavigateInternal({ ...target, path: resolvedPath });
+        return;
+      }
       onRef(
-        `${refFrom(file.path, parsed.path)}${parsed.line ? `:${parsed.line}${parsed.endLine ? `-${parsed.endLine}` : ""}` : ""}`,
+        `${resolvedPath}${target.line ? `:${target.line}${target.endLine ? `-${target.endLine}` : ""}` : ""}`,
       );
     },
-    [file.path, onRef],
+    [file.path, onNavigateInternal, onRef],
   );
+
+  const openLine = useCallback((line: number, endLine?: number) => {
+    setLineTarget({ line, endLine });
+    setMode("source");
+  }, []);
+
   const [failed, setFailed] = useState<string | null>(null);
   const accept = useContext(ProsePathContext);
   const acceptHere = useCallback(
@@ -282,14 +331,27 @@ export function FilePreview({
   );
   const resolveMedia = useCallback(
     (src: string): string | null => {
-      const clean = src.replace(/^file:\/\//i, "").trim();
-      if (!clean || clean.startsWith("#")) return null;
-      if (clean.startsWith("uploads/") || clean.startsWith("/uploads/")) {
-        return clean.replace(/^\/+/, "");
+      const decoded = decodeMediaPath(src);
+      if (!decoded) return null;
+      if (decoded.startsWith("uploads/") || decoded.startsWith("/uploads/")) {
+        return decoded.replace(/^\/+/, "");
       }
-      return fileUrl(project, refFrom(file.path, clean), true);
+      return fileUrl(project, refFrom(file.path, decoded), true);
     },
     [project, file.path],
+  );
+  const readerContext = useMemo<ReaderContext>(
+    () => ({ kind: "project", projectId: project }),
+    [project],
+  );
+  const readerTarget = useMemo<ReaderTarget>(
+    () => ({
+      path: file.path,
+      line: lineTarget.line,
+      endLine: lineTarget.endLine,
+      fragment: file.fragment,
+    }),
+    [file.path, file.fragment, lineTarget.line, lineTarget.endLine],
   );
   const name = file.path.split("/").filter(Boolean).pop() ?? file.path;
   const notice = failed ?? file.notice;
@@ -302,6 +364,75 @@ export function FilePreview({
         <span className="bn-path" title={view?.path ?? file.path}>
           <bdi>{file.path}</bdi>
         </span>
+        {isMarkdown && mode === "preview" && headings.length > 0 && (
+          <button
+            className={`fp-btn fp-icon-btn${outlineOpen ? " is-active" : ""}`}
+            title="Outline"
+            aria-label="Outline"
+            aria-pressed={outlineOpen}
+            onClick={() => setOutlineOpen((v) => !v)}
+          >
+            <Icon name="outline" />
+          </button>
+        )}
+        {isHtml && mode === "preview" && htmlMeta.hasScripts && (
+          <button
+            className={`fp-btn fp-js-btn${htmlMode === "interactive" ? " is-on" : ""}`}
+            aria-pressed={htmlMode === "interactive"}
+            title={
+              htmlMode === "interactive"
+                ? "JavaScript active in sandbox — click to disable"
+                : "Run JavaScript in sandbox"
+            }
+            onClick={() => setHtmlMode((m) => (m === "interactive" ? "static" : "interactive"))}
+          >
+            {htmlMode === "interactive" ? "JS On" : "Run JS"}
+          </button>
+        )}
+        {isHtml && mode === "preview" && (
+          <select
+            className="fp-viewport"
+            aria-label="Viewport width"
+            value={viewport}
+            onChange={(e) => setViewport(e.target.value as HtmlViewportPreset)}
+          >
+            {(Object.keys(HTML_VIEWPORT_LABELS) as HtmlViewportPreset[]).map((preset) => (
+              <option key={preset} value={preset}>
+                {HTML_VIEWPORT_LABELS[preset]}
+              </option>
+            ))}
+          </select>
+        )}
+        {isHtml && mode === "preview" && htmlPreviewUrl && (
+          <a
+            className="fp-btn fp-icon-btn"
+            href={htmlPreviewUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            title="Open sandboxed preview in new tab"
+            aria-label="Open preview in new tab"
+          >
+            <Icon name="external" />
+          </a>
+        )}
+        {isPreviewable && (
+          <button
+            className="fp-btn"
+            onClick={() => setMode((m) => (m === "source" ? "preview" : "source"))}
+          >
+            {mode === "source" ? "Preview" : "Source"}
+          </button>
+        )}
+        {view && view.kind !== "dir" && (
+          <button
+            className="fp-btn fp-icon-btn"
+            title="Refresh"
+            aria-label="Refresh"
+            onClick={() => setRevision((r) => r + 1)}
+          >
+            <Icon name="reload" />
+          </button>
+        )}
         {editor && view && view.kind !== "dir" && (
           <button
             className="fp-btn"
@@ -353,43 +484,29 @@ export function FilePreview({
               </button>
             ))}
           </div>
-        ) : view?.kind === "text" ? (
-          markdown ? (
-            <FileOpenContext.Provider value={openRef}>
-              <ProsePathContext.Provider value={acceptHere}>
-                <MediaUrlContext.Provider value={resolveMedia}>
-                  <div className="file-markdown message-content bn-md">
-                    <MdBlock>{view.content}</MdBlock>
-                  </div>
-                </MediaUrlContext.Provider>
-              </ProsePathContext.Provider>
-            </FileOpenContext.Provider>
-          ) : (
-            <CodeView content={view.content} lang={languageFor(file.path)} target={file} />
-          )
-        ) : view?.kind === "image" ? (
-          <div className="file-image">
-            <ImagePreview
+        ) : view ? (
+          <ProsePathContext.Provider value={acceptHere}>
+            <FileReader
+              context={readerContext}
+              view={view}
+              target={readerTarget}
+              mode={mode}
+              htmlMode={htmlMode}
+              onHtmlModeChange={setHtmlMode}
+              onHtmlMetaChange={setHtmlMeta}
+              viewport={viewport}
+              revision={revision}
+              outlineOpen={outlineOpen}
+              onCloseOutline={() => setOutlineOpen(false)}
+              onHeadingsChange={setHeadings}
+              onPreviewUrl={setHtmlPreviewUrl}
+              onNavigate={openTarget}
+              onOpenLine={openLine}
+              resolveMedia={resolveMedia}
               rawUrl={fileUrl(project, file.path, true)}
-              alt={name}
-              path={file.path}
-              size={view.size}
-              previewWidth={1200}
-              showToolbar
             />
-          </div>
-        ) : view?.kind === "video" ? (
-          <VideoPlayer src={fileUrl(project, file.path, true)} name={name} size={view.size} />
-        ) : view?.kind === "audio" ? (
-          <AudioPlayer src={fileUrl(project, file.path, true)} name={name} size={view.size} />
-        ) : (
-          <div className="file-note">A binary file: nothing to show.</div>
-        )}
-        {view?.kind === "text" && view.truncated && (
-          <div className="file-note">
-            Showing the first {formatSize(utf8Length(view.content))} of {formatSize(view.size)}.
-          </div>
-        )}
+          </ProsePathContext.Provider>
+        ) : null}
         {view?.kind === "dir" && view.truncated && (
           <div className="file-note">Only the first entries are listed.</div>
         )}
@@ -403,6 +520,7 @@ export function NotesView({
   file,
   onOpen,
   onRef,
+  onNavigateInternal,
   onResolve,
   onClose,
 }: {
@@ -410,6 +528,7 @@ export function NotesView({
   file: BoardFile | null;
   onOpen: (path: string) => void;
   onRef: (ref: string) => void;
+  onNavigateInternal?: (target: ReaderTarget) => void;
   onResolve: (path: string) => void;
   onClose: () => void;
 }) {
@@ -422,10 +541,11 @@ export function NotesView({
       <main className="bp-main bn-main">
         {file ? (
           <FilePreview
-            key={`${file.path}:${file.line ?? ""}`}
+            key={`${file.path}:${file.line ?? ""}:${file.fragment ?? ""}`}
             project={project}
             file={file}
             onRef={onRef}
+            onNavigateInternal={onNavigateInternal}
             onResolve={onResolve}
             onClose={onClose}
             editor={editor}

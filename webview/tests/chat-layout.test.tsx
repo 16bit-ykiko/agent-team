@@ -278,37 +278,23 @@ describe("the transcript's rules", () => {
     expect(rule(".subagent-desc").body).toMatch(/flex:\s*1 1 0;/);
   });
 
-  it("float a code block's Copy over its corner, taking no room from the code", () => {
-    const copy = rule(".code-block .copy-btn");
-    expect(copy.body).toMatch(/float:\s*right/);
-    // Positioned and stacked, so it is drawn above the code it overlaps.
-    expect(copy.body).toMatch(/position:\s*sticky/);
-    expect(copy.body).toMatch(/z-index:\s*1/);
-    // No width or height left for the code to wrap around.
-    expect(copy.body).toMatch(/margin:\s*6px 6px -100% -100%/);
-    // On touch it stays shown, small and solid over the code, its tap area
-    // widened by an invisible margin, and a wrapping first line ends before
-    // it; nothing moves it off the code.
-    const touch = all.filter((r) => r.selectors.some((s) => s.includes(".copy-btn")) && r.media);
-    expect(touch.map((r) => r.body.replace(/\s+/g, " ").trim())).toEqual([
-      "opacity: 1; font-size: 11.5px; padding: 1px 8px;",
-      'content: ""; position: absolute; inset: -8px -6px;',
-    ]);
-    const spacer = all.find((r) => r.selectors.includes(".code-block code::before") && r.media)!;
-    expect(spacer.body).toMatch(/float:\s*right/);
+  it("gives every code card a compact header bar and expanded touch hit-area", () => {
+    const bar = rule(".code-card-bar");
+    expect(bar.body).toMatch(/user-select:\s*none/);
+    const btn = rule(".code-card-btn");
+    expect(btn.body).toMatch(/position:\s*relative/);
+    const touchHit = all.find((r) => r.selectors.includes(".code-card-btn::after") && r.media)!;
+    expect(touchHit.body.replace(/\s+/g, " ").trim()).toBe(
+      'content: ""; position: absolute; inset: -6px -2px;',
+    );
   });
 
-  it("give a tool's path block the same Copy, the path wrapping around it", () => {
+  it("give a tool's path block a Copy button that the path wraps around", () => {
     const copy = rule(".event-summary-line .copy-btn");
-    expect(copy).toBe(rule(".code-block .copy-btn"));
+    expect(copy.body).toMatch(/float:\s*right/);
     expect(copy.body).toMatch(/user-select:\s*none/);
-    // Its own margins after the shared ones: the first line makes room.
-    const own = all.filter(
-      (r) => r.selectors.length === 1 && r.selectors[0] === ".event-summary-line .copy-btn",
-    );
-    expect(own.map((r) => r.body.replace(/\s+/g, " ").trim())).toEqual([
-      "position: static; margin: -4px -6px 0 8px;",
-    ]);
+    expect(copy.body).toMatch(/position:\s*static/);
+    expect(copy.body).toMatch(/margin:\s*-4px -6px 0 8px/);
     expect(rule(".event-summary-line:hover .copy-btn").body).toMatch(/opacity:\s*1/);
     const touch = all.find(
       (r) => r.selectors.includes(".event-summary-line .copy-btn") && r.media,

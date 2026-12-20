@@ -384,7 +384,7 @@
   pointer-events: none;
 }
 .file-markdown {
-  padding: 12px 16px;
+  padding: 0;
 }
 .file-image {
   display: flex;

@@ -675,6 +675,13 @@ function selectorPathOf(el: Element): string {
 function sanitizeSubtreeHtml(el: Element): string {
   const clone = el.cloneNode(true) as Element;
   for (const bad of clone.querySelectorAll(REGION_IGNORE_SELECTOR)) bad.remove();
+  for (const frame of clone.querySelectorAll("iframe")) {
+    frame.removeAttribute("src");
+    frame.removeAttribute("srcdoc");
+  }
+  for (const link of clone.querySelectorAll('a[href*="html-preview/"]')) {
+    link.removeAttribute("href");
+  }
   const raw = clone.outerHTML;
   return raw.length > MAX_DUMP_HTML_CHARS
     ? `${raw.slice(0, MAX_DUMP_HTML_CHARS)}…<!-- truncated -->`

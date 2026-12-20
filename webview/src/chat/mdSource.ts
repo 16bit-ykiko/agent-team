@@ -21,8 +21,8 @@
 //
 // Every search is bounded or cached: this runs on each streamed frame.
 
-const FENCE = /^([ \t>]*)(`{3,}|~{3,})(.*?)\r?$/;
-const FENCE_CLOSE = /^[ \t>]*(`{3,}|~{3,})[ \t]*\r?$/;
+import { planMarkdown, type FenceRange } from "./markdownFences";
+
 const CJK =
   /[\u2014\u2018\u2019\u201C\u201D\u2026\u2E80-\u2FFF\u3000-\u303F\u3040-\u30FF\u3100-\u31FF\u3200-\u9FFF\uAC00-\uD7AF\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFFEF]/;
 // \[…\] also escapes brackets in plain text ("\[interrupted\]"): only
@@ -109,8 +109,20 @@ function finder(md: string, needle: string) {
   };
 }
 
-export function prepareSource(md: string): PreparedSource {
-  if (!QUICK.test(md)) return { text: md, hasMath: false };
+export interface PrepareOptions {
+  repairMarkdownFences?: boolean;
+  fences?: readonly FenceRange[];
+}
+
+export function prepareSource(rawMd: string, options?: PrepareOptions): PreparedSource {
+  const plan =
+    options?.fences !== undefined
+      ? { text: rawMd, fences: options.fences }
+      : planMarkdown(rawMd, { repairMarkdownFences: options?.repairMarkdownFences });
+  const md = plan.text;
+  const fences = plan.fences;
+  const hasMathFence = fences.some((f) => /^math$/i.test(f.language));
+  if (!QUICK.test(md)) return { text: md, hasMath: hasMathFence };
   const n = md.length;
   const lines = new Lines(md);
   const nextParen = finder(md, "\\)");
@@ -118,8 +130,14 @@ export function prepareSource(md: string): PreparedSource {
   const nextDouble = finder(md, "$$");
   const runFinders = new Map<number, (pos: number) => number>();
   let out = "";
-  let hasMath = false;
+  let hasMath = hasMathFence;
   let i = 0;
+  let fenceIdx = 0;
+
+  const nextFenceStart = (pos: number): number => {
+    while (fenceIdx < fences.length && fences[fenceIdx].end <= pos) fenceIdx++;
+    return fenceIdx < fences.length ? fences[fenceIdx].start : n;
+  };
 
   const display = (body: string, indent: string) =>
     `$$\n${indent}${textMode(body.trim())}\n${indent}$$`;
@@ -141,8 +159,8 @@ export function prepareSource(md: string): PreparedSource {
   // $$ that ends a line. One opened by $$ alone on its line may hold blank
   // lines; otherwise it stays in its paragraph and stops at the next line
   // that opens another $$.
-  const displayClose = (open: number): number => {
-    const limit = lines.blankFrom(open + 2) ? n : lines.paragraphEnd(open);
+  const displayClose = (open: number, bound: number): number => {
+    const limit = Math.min(bound, lines.blankFrom(open + 2) ? n : lines.paragraphEnd(open));
     for (let s = nextDouble(open + 2); s < limit; s = nextDouble(s + 2)) {
       if (lines.blankFrom(s + 2)) return s;
       if (lines.indentBefore(s) !== null) return -1;
@@ -151,31 +169,22 @@ export function prepareSource(md: string): PreparedSource {
   };
 
   while (i < n) {
-    if (i === 0 || md[i - 1] === "\n") {
-      const l = lines.of(i);
-      const fence = FENCE.exec(md.slice(i, lines.end(l)));
-      if (fence && !(fence[2][0] === "`" && fence[3].includes("`"))) {
-        if (/^math\b/i.test(fence[3].trim())) hasMath = true;
-        let close = n;
-        for (let k = l + 1; k < lines.starts.length; k++) {
-          const m = FENCE_CLOSE.exec(md.slice(lines.starts[k], lines.end(k)));
-          if (m && m[1][0] === fence[2][0] && m[1].length >= fence[2].length) {
-            close = lines.end(k);
-            break;
-          }
-        }
-        out += md.slice(i, close);
-        i = close;
-        continue;
-      }
+    while (fenceIdx < fences.length && fences[fenceIdx].end <= i) fenceIdx++;
+    const activeFence = fenceIdx < fences.length ? fences[fenceIdx] : null;
+    if (activeFence && i >= activeFence.start && i < activeFence.end) {
+      out += md.slice(i, activeFence.end);
+      i = activeFence.end;
+      fenceIdx++;
+      continue;
     }
 
+    const fenceBound = nextFenceStart(i);
     const ch = md[i];
 
     if (ch === "`") {
       let k = i;
       while (md[k] === "`") k++;
-      const close = codeSpanClose(k, k - i, lines.paragraphEnd(i));
+      const close = codeSpanClose(k, k - i, Math.min(lines.paragraphEnd(i), fenceBound));
       const upto = close >= 0 ? close + (k - i) : k;
       out += md.slice(i, upto);
       i = upto;
@@ -186,7 +195,10 @@ export function prepareSource(md: string): PreparedSource {
       const next = md[i + 1];
       if (next === "(" || next === "[") {
         const end = next === "(" ? nextParen(i + 2) : nextBracket(i + 2);
-        const limit = next === "(" ? lines.end(lines.of(i)) : lines.paragraphEnd(i);
+        const limit = Math.min(
+          fenceBound,
+          next === "(" ? lines.end(lines.of(i)) : lines.paragraphEnd(i),
+        );
         const body = end < limit ? md.slice(i + 2, end) : "";
         if (body.trim() && (next === "(" || TEXISH.test(body))) {
           const after = end + 2;
@@ -212,7 +224,7 @@ export function prepareSource(md: string): PreparedSource {
 
     if (ch === "$" && md[i + 1] === "$") {
       const indent = lines.indentBefore(i);
-      const close = indent !== null ? displayClose(i) : -1;
+      const close = indent !== null ? displayClose(i, fenceBound) : -1;
       if (close >= 0 && md.slice(i + 2, close).trim()) {
         hasMath = true;
         out += display(md.slice(i + 2, close), indent!);
@@ -220,7 +232,7 @@ export function prepareSource(md: string): PreparedSource {
         continue;
       }
       const end = nextDouble(i + 2);
-      const body = end < lines.paragraphEnd(i) ? md.slice(i + 2, end) : "";
+      const body = end < Math.min(lines.paragraphEnd(i), fenceBound) ? md.slice(i + 2, end) : "";
       if (body.trim() && !neverMath(body)) {
         hasMath = true;
         out += `$$${textMode(body)}$$`;

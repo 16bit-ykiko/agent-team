@@ -11,7 +11,11 @@ import {
 import { defaultUrlTransform, type ExtraProps, type Options } from "react-markdown";
 import { FileOpenContext, linkFileRef, parseFileRef } from "../fileRef";
 import { codeText, copyText } from "../clipboard";
+import { isMarkdownLanguage } from "../markdownFences";
+import { CodeCard } from "../CodeCard";
+import { MarkdownCodeBlock } from "../MarkdownCodeBlock";
 import { MermaidBlock } from "../MermaidBlock";
+import { HtmlCodeBlock } from "../../media/HtmlCodeBlock";
 import { AudioPlayer, ImagePreview, VideoPlayer } from "../../media/MediaView";
 import {
   MediaUrlContext,
@@ -19,8 +23,18 @@ import {
   isExternalMediaUrl,
   isVideoPath,
 } from "../../media/mediaUrl";
+import { parseDocumentLink } from "../../documents/documentLinks";
+import type { ReaderTarget } from "../../documents/documentTypes";
 import { ISSUE_HREF, IssueRefContext, ProsePathContext } from "./markdownPlugins";
 import { UnclosedFenceContext } from "./markdownBlocks";
+
+export interface DocumentNavigation {
+  onSectionLink: (fragment: string, line?: number, endLine?: number) => void;
+  onFileLink: (target: ReaderTarget) => void;
+  onCopyHeadingRef?: (slug: string) => void;
+}
+
+export const DocumentNavigationContext = createContext<DocumentNavigation | null>(null);
 
 export function CopyButton({ text }: { text: () => string }) {
   const [copied, setCopied] = useState(false);
@@ -63,7 +77,7 @@ function hastText(node: { type: string; value?: string; children?: unknown[] }):
   return "";
 }
 
-function mermaidSourceOf(node: ExtraProps["node"]): string | null {
+function fencedCodeOf(node: ExtraProps["node"]): { lang: string; source: string } | null {
   if (!node || !Array.isArray(node.children)) return null;
   const code = node.children.find(
     (c): c is Extract<typeof c, { type: "element" }> =>
@@ -71,32 +85,62 @@ function mermaidSourceOf(node: ExtraProps["node"]): string | null {
   );
   if (!code) return null;
   const classes = code.properties?.className;
-  if (!Array.isArray(classes) || !classes.some((c) => /^language-mermaid$/i.test(String(c)))) {
-    return null;
-  }
-  return hastText(code);
+  const langClass = Array.isArray(classes)
+    ? classes.find((c) => /^language-/i.test(String(c)))
+    : undefined;
+  const lang = langClass ? String(langClass).slice(9) : "";
+  return { lang, source: hastText(code).replace(/\r?\n$/, "") };
 }
 
 export function CodeBlock({ children, node, ...rest }: ComponentProps<"pre"> & ExtraProps) {
   const preRef = useRef<HTMLPreElement>(null);
   const unclosedFence = useContext(UnclosedFenceContext);
-  const mermaid = mermaidSourceOf(node);
-  if (mermaid !== null) {
-    return <MermaidBlock code={mermaid} streaming={unclosedFence} />;
+  const fenced = fencedCodeOf(node);
+  if (fenced) {
+    const lower = fenced.lang.toLowerCase();
+    if (lower === "mermaid") {
+      return <MermaidBlock code={fenced.source} streaming={unclosedFence} />;
+    }
+    if (isMarkdownLanguage(lower)) {
+      return (
+        <MarkdownCodeBlock lang={fenced.lang} source={fenced.source} preProps={rest}>
+          {children}
+        </MarkdownCodeBlock>
+      );
+    }
+    if (lower === "html" || lower === "htm") {
+      return (
+        <HtmlCodeBlock
+          lang={fenced.lang}
+          source={fenced.source}
+          streaming={unclosedFence}
+          preProps={rest}
+        >
+          {children}
+        </HtmlCodeBlock>
+      );
+    }
+    return (
+      <CodeCard
+        label={lower || "text"}
+        lang={fenced.lang}
+        source={fenced.source}
+        className="code-block"
+      >
+        <pre {...rest}>{children}</pre>
+      </CodeCard>
+    );
   }
-  const text = () => {
+  const readText = () => {
     const code = preRef.current?.querySelector("code");
-    return code ? codeText(code) : "";
+    return code ? codeText(code) : (preRef.current?.textContent?.replace(/\r?\n$/, "") ?? "");
   };
-  // The button sits outside the <pre>: inside, it scrolled away with a wide
-  // block's lines.
   return (
-    <div className="code-block">
-      <CopyButton text={text} />
+    <CodeCard label="text" lang="" getText={readText} className="code-block">
       <pre {...rest} ref={preRef}>
         {children}
       </pre>
-    </div>
+    </CodeCard>
   );
 }
 
@@ -233,6 +277,7 @@ function FileRefCode({
 // as code with the target on hover, and open in the file viewer.
 function Link({ href, children, node: _node, ...rest }: ComponentProps<"a"> & ExtraProps) {
   const openable = useOpenable();
+  const docNav = useContext(DocumentNavigationContext);
   const issue = useContext(IssueRefContext) ? issueOf(href) : null;
   if (issue) return <IssueLink id={issue}>{children}</IssueLink>;
   if (href && /^(https?:|mailto:)/i.test(href)) {
@@ -241,6 +286,46 @@ function Link({ href, children, node: _node, ...rest }: ComponentProps<"a"> & Ex
         <InLink.Provider value={true}>{children}</InLink.Provider>
       </a>
     );
+  }
+  if (docNav && href) {
+    const parsed = parseDocumentLink(href);
+    if (parsed?.kind === "section") {
+      return (
+        <a
+          {...rest}
+          href={href}
+          className={rest.className ? `${rest.className} md-section-link` : "md-section-link"}
+          onClick={(e) => {
+            e.preventDefault();
+            docNav.onSectionLink(parsed.fragment, parsed.line, parsed.endLine);
+          }}
+        >
+          <InLink.Provider value={true}>{children}</InLink.Provider>
+        </a>
+      );
+    }
+    if (parsed?.kind === "file" && (!openable || openable(parsed.target.path))) {
+      return (
+        <a
+          {...rest}
+          href={href}
+          className={
+            rest.className ? `${rest.className} md-file-link file-ref` : "md-file-link file-ref"
+          }
+          title={
+            parsed.target.fragment
+              ? `${parsed.target.path}#${parsed.target.fragment}`
+              : parsed.target.path
+          }
+          onClick={(e) => {
+            e.preventDefault();
+            docNav.onFileLink(parsed.target);
+          }}
+        >
+          <InLink.Provider value={true}>{children}</InLink.Provider>
+        </a>
+      );
+    }
   }
   const target = href ? linkFileRef(href) : null;
   return (
@@ -254,6 +339,37 @@ function Link({ href, children, node: _node, ...rest }: ComponentProps<"a"> & Ex
       )}
     </InLink.Provider>
   );
+}
+
+function makeHeading(Tag: "h1" | "h2" | "h3" | "h4" | "h5" | "h6") {
+  return function MdHeading({
+    children,
+    node: _node,
+    ...rest
+  }: ComponentProps<typeof Tag> & ExtraProps & { "data-md-slug"?: string }) {
+    const docNav = useContext(DocumentNavigationContext);
+    const slug = rest["data-md-slug"];
+    if (!slug || !docNav?.onCopyHeadingRef) {
+      return <Tag {...rest}>{children}</Tag>;
+    }
+    return (
+      <div className={`md-heading-wrap md-heading-${Tag}`}>
+        <Tag {...rest}>{children}</Tag>
+        <button
+          type="button"
+          className="md-heading-anchor"
+          aria-label="Copy link to section"
+          title="Copy section link"
+          onClick={(e) => {
+            e.preventDefault();
+            docNav.onCopyHeadingRef?.(slug);
+          }}
+        >
+          #
+        </button>
+      </div>
+    );
+  };
 }
 
 // Inline code naming a file ("src/a.ts:12", "/tmp/report.md") opens it.
@@ -278,6 +394,7 @@ function InlineCode({ children, node: _node, ...rest }: ComponentProps<"code"> &
 // react-markdown blanks hrefs with a scheme it does not know, and "a.ts:12"
 // reads as one; Link decides what a local target is.
 export function urlTransform(url: string): string {
+  if (url.startsWith("#")) return url;
   return /^file:\/\//i.test(url) || linkFileRef(url) ? url : defaultUrlTransform(url);
 }
 
@@ -287,6 +404,12 @@ export const mdComponents = {
   a: Link,
   code: InlineCode,
   img: MdImage,
+  h1: makeHeading("h1"),
+  h2: makeHeading("h2"),
+  h3: makeHeading("h3"),
+  h4: makeHeading("h4"),
+  h5: makeHeading("h5"),
+  h6: makeHeading("h6"),
 };
 
 // Only what the board's plugins link gets here (see InlineMd): an issue, a

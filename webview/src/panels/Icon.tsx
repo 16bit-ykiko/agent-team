@@ -32,6 +32,9 @@ export const ICONS = {
   preview: "M2.5 3.5h11v9h-11zM2.5 6.5h11M5 5h.01M7.5 5h.01",
   mic: "M8 2a2 2 0 0 1 2 2v4a2 2 0 0 1-4 0V4a2 2 0 0 1 2-2zM4.5 7.5a3.5 3.5 0 0 0 7 0M8 11v3M6 14h4",
   check: "M3 8.5l3.2 3.2L13 4.5",
+  outline: "M2.5 4h11M2.5 8h8M2.5 12h10",
+  more: "M4 8h.01M8 8h.01M12 8h.01",
+  external: "M6.5 3.5H3.5v9h9v-3M9.5 2.5h4v4M13.5 2.5 7 9",
 } as const;
 
 export type IconName = keyof typeof ICONS;

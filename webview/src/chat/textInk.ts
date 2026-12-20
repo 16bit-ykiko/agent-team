@@ -64,9 +64,12 @@ const STRIP_PAD_Y = 0.5;
 
 export const INK_EXCLUDED_SELECTOR = [
   ".copy-btn",
+  ".code-card-bar",
+  ".code-card-actions",
   ".mermaid-bar",
   ".mermaid-actions",
   ".media-meta-bar",
+  ".md-heading-anchor",
   ".step-group",
   ".subagent-item",
   ".banner",

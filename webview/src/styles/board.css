@@ -1129,13 +1129,7 @@
   flex-direction: column;
   overflow: auto;
 }
-/* A note reads at a line length for reading, not the window's. */
-.file-markdown.bn-md {
-  max-width: 860px;
-  padding: 16px 24px 32px;
-  font-size: var(--fs-text);
-  line-height: 1.7;
-}
+/* Document typography and centered measure live in documents.css (.md-reader). */
 
 /* Too narrow for three columns: the details slide over the cards. */
 @media (max-width: 1100px) {
@@ -1260,9 +1254,6 @@
   }
   .bn-item {
     min-height: 36px;
-  }
-  .file-markdown.bn-md {
-    padding: 12px 16px 24px;
   }
 }
 

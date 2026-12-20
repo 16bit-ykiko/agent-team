@@ -102,6 +102,7 @@ export default defineConfig({
     proxy: {
       "^/ws(?:\\?|$)": { target: backend, ws: true },
       "^/api(?:/|$)": backend,
+      "^/html-preview/": backend,
       "^/upload(?:\\?|$)": backend,
       "^/uploads/": backend,
       "^/login(?:\\?|$)": backend,

@@ -58,13 +58,27 @@ export function videoPosterUrl(rawUrl: string): string | undefined {
   return withQueryParam(rawUrl, "poster", "1");
 }
 
+// Strips file://, query, and hash before decoding URI escapes so relative
+// filenames with spaces or CJK characters ("my%20diagram.png") resolve cleanly.
+export function decodeMediaPath(src: string): string | null {
+  const clean = src.replace(/^file:\/\//i, "").trim();
+  if (!clean || clean.startsWith("#")) return null;
+  const pathPart = clean.replace(/[?#].*$/, "");
+  if (!pathPart) return null;
+  try {
+    return decodeURI(pathPart);
+  } catch {
+    return pathPart;
+  }
+}
+
 // Resolves a markdown media reference in a workspace chat: uploads/... is
 // already a served route, other local paths go through api/file/raw.
 export function workspaceMediaUrl(wsId: string, src: string): string | null {
-  const clean = src.replace(/^file:\/\//i, "").trim();
-  if (!clean || clean.startsWith("#")) return null;
-  if (clean.startsWith("uploads/") || clean.startsWith("/uploads/")) {
-    return clean.replace(/^\/+/, "");
+  const decoded = decodeMediaPath(src);
+  if (!decoded) return null;
+  if (decoded.startsWith("uploads/") || decoded.startsWith("/uploads/")) {
+    return decoded.replace(/^\/+/, "");
   }
-  return `api/file/raw?ws=${encodeURIComponent(wsId)}&path=${encodeURIComponent(clean)}`;
+  return `api/file/raw?ws=${encodeURIComponent(wsId)}&path=${encodeURIComponent(decoded)}`;
 }

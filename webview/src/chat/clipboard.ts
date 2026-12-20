@@ -1,19 +1,64 @@
 import TurndownService from "turndown";
 import { inVSCode } from "../vscode";
 
+export const MARKDOWN_CHROME =
+  ".copy-btn, .code-card-bar, .code-card-actions, .mermaid-bar, .mermaid-actions, .media-meta-bar, .md-heading-anchor";
+
+export function fencedCode(text: string, lang = ""): string {
+  const clean = text.replace(/\r?\n$/, "");
+  const longest = (clean.match(/`+/g) ?? []).reduce((n, run) => Math.max(n, run.length), 0);
+  const fence = "`".repeat(Math.max(3, longest + 1));
+  return `${fence}${lang}\n${clean}\n${fence}`;
+}
+
 const turndown = new TurndownService({ headingStyle: "atx", codeBlockStyle: "fenced" });
 // Text copies as it reads: a path keeps its underscores and backslashes.
 turndown.escape = (text) => text;
+turndown.addRule("codeCard", {
+  filter: (node) =>
+    node.nodeName === "DIV" &&
+    node.classList.contains("code-card") &&
+    node.hasAttribute("data-code-source"),
+  replacement: (_content, node) => {
+    const source = node.getAttribute("data-code-source") ?? "";
+    const lang = node.getAttribute("data-code-lang") ?? "";
+    return `\n${fencedCode(source, lang)}\n`;
+  },
+});
+turndown.addRule("mermaidBlock", {
+  filter: (node) =>
+    node.nodeName === "DIV" &&
+    node.classList.contains("mermaid-block") &&
+    node.hasAttribute("data-mermaid-source"),
+  replacement: (_content, node) => {
+    const source = node.getAttribute("data-mermaid-source") ?? "";
+    return `\n${fencedCode(source, "mermaid")}\n`;
+  },
+});
+turndown.addRule("mdAlert", {
+  filter: (node) =>
+    node.nodeName === "BLOCKQUOTE" &&
+    node.classList.contains("md-alert") &&
+    node.hasAttribute("data-alert-type"),
+  replacement: (content, node) => {
+    const kind = (node.getAttribute("data-alert-type") ?? "NOTE").toUpperCase();
+    const lines = content
+      .trim()
+      .split("\n")
+      .map((line) => (line ? `> ${line}` : ">"));
+    return `\n\n> [!${kind}]\n${lines.join("\n")}\n\n`;
+  },
+});
+turndown.addRule("mdAlertTitle", {
+  filter: (node) => node.nodeName === "P" && node.classList.contains("md-alert-title"),
+  replacement: () => "",
+});
 turndown.addRule("fencedCodeBlock", {
   filter: (node) => node.nodeName === "PRE" && !!node.querySelector("code"),
   replacement: (_content, node) => {
     const code = node.querySelector("code")!;
     const lang = [...code.classList].find((c) => c.startsWith("language-"))?.slice(9) ?? "";
-    const text = codeText(code);
-    // Longer than any run of backticks in the code, so its own ``` stay inside.
-    const longest = (text.match(/`+/g) ?? []).reduce((n, run) => Math.max(n, run.length), 0);
-    const fence = "`".repeat(Math.max(3, longest + 1));
-    return `\n${fence}${lang}\n${text}\n${fence}\n`;
+    return `\n${fencedCode(codeText(code), lang)}\n`;
   },
 });
 
@@ -52,7 +97,7 @@ export function codeText(code: Element): string {
 }
 
 // Drawn with user-select: none; Chrome still puts them in a selection's range.
-const UNSELECTABLE = ".copy-btn, .step-header, .subagent-header";
+const UNSELECTABLE = `${MARKDOWN_CHROME}, .step-header, .subagent-header`;
 
 function codeAround(node: Node): Element | null {
   return (node instanceof Element ? node : node.parentElement)?.closest("pre, code") ?? null;

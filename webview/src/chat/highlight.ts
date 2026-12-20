@@ -67,13 +67,30 @@ function textOf(node: ElementContent): string {
   return "";
 }
 
+const LANG_ALIAS: Record<string, string> = {
+  md: "markdown",
+  mdx: "markdown",
+  mkd: "markdown",
+  mdown: "markdown",
+  rmd: "markdown",
+  html: "xml",
+  htm: "xml",
+  svg: "xml",
+};
+
+function canonicalLang(lang: string): string {
+  const lower = lang.toLowerCase();
+  return Object.hasOwn(LANG_ALIAS, lower) ? LANG_ALIAS[lower] : lower;
+}
+
 function highlightCode(code: Element): void {
   const lang = language(code);
   if (!lang || lang.toLowerCase() === "mermaid") return;
   const classes = code.properties.className as Array<string | number>;
   classes.unshift("hljs");
-  if (!lowlight.registered(lang)) return;
-  const tree = lowlight.highlight(lang, code.children.map(textOf).join(""));
+  const resolved = canonicalLang(lang);
+  if (!lowlight.registered(resolved)) return;
+  const tree = lowlight.highlight(resolved, code.children.map(textOf).join(""));
   if (tree.children.length > 0) code.children = tree.children as ElementContent[];
 }
 
@@ -99,5 +116,6 @@ export function rehypeCodeHighlight() {
 // Highlighted tree for a whole file in the file viewer, or null when the
 // language is not one of those bundled.
 export function highlightTree(lang: string, code: string): Root | null {
-  return lowlight.registered(lang) ? lowlight.highlight(lang, code) : null;
+  const resolved = canonicalLang(lang);
+  return lowlight.registered(resolved) ? lowlight.highlight(resolved, code) : null;
 }

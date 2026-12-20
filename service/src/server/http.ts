@@ -7,6 +7,8 @@ import { openInVSCode } from "../repo/vscode";
 import type { VoiceContext } from "./voice";
 import { Assets } from "./http/assets";
 import { Files, type ProjectPaths } from "./http/files";
+import { HtmlPreviews } from "./http/html-previews";
+import { hasUiRequestHeader, isTrustedRequestOrigin } from "./http/request-policy";
 import { handleSnapshot } from "./http/snapshots";
 import { handleTranscribe } from "./http/transcription";
 import { handleUpload, serveUpload } from "./http/uploads";
@@ -20,6 +22,7 @@ export type { ProjectPaths } from "./http/files";
 export class HttpHandler {
   private assets: Assets;
   private files: Files;
+  private htmlPreviews: HtmlPreviews;
   private mediaCache: MediaPreviewCache;
 
   constructor(
@@ -43,6 +46,7 @@ export class HttpHandler {
     this.mediaCache = mediaCache ?? new MediaPreviewCache();
     this.assets = new Assets(webDir);
     this.files = new Files(this.mediaCache, cwdOf, prBaseOf, projectOf, openFile, notesOf);
+    this.htmlPreviews = new HtmlPreviews(cwdOf, projectOf, notesOf);
   }
 
   buildId(): string {
@@ -53,6 +57,7 @@ export class HttpHandler {
   private sockets = new WeakMap<http.IncomingMessage, string>();
 
   async authorizeSocket(req: http.IncomingMessage) {
+    if (!isTrustedRequestOrigin(req)) return false;
     if (!this.auth.isAuthenticated(req)) return false;
     const { id, pathname } = parseUiRoute(
       decodeURIComponent(new URL(req.url ?? "/", "http://localhost").pathname),
@@ -104,9 +109,25 @@ export class HttpHandler {
       (decoded !== full || /%2f/i.test(url.pathname))
     )
       return json(res, 404, { error: "Invalid preview route" });
+    // Capability-scoped HTML preview assets are served independently of cookie
+    // authority and never fall through to app routes or login redirects.
+    const htmlPreviewMatch = /^\/html-preview\/([^/]+)\/(.+)$/.exec(pathname);
+    if (htmlPreviewMatch) {
+      const rawTail = url.pathname
+        .slice(url.pathname.indexOf("/html-preview/") + "/html-preview/".length)
+        .replace(/^[^/]+\//, "");
+      this.htmlPreviews.handleServe(req, res, htmlPreviewMatch[1], rawTail);
+      return;
+    }
+
     if (this.auth.enabled && full === "/login") return this.auth.handleLogin(req, res);
     const publicAsset = full === "/manifest.webmanifest" || full.startsWith("/icons/");
     const ui = pathname === "/api/ui";
+    const isProtectedApi =
+      pathname.startsWith("/api/") || pathname === "/upload" || pathname === "/debug/snapshot";
+    if (isProtectedApi && !isTrustedRequestOrigin(req)) {
+      return json(res, 403, { error: "Forbidden origin" });
+    }
     if (!publicAsset && !this.auth.isAuthenticated(req)) {
       if (
         ui ||
@@ -154,6 +175,20 @@ export class HttpHandler {
       (req.method === "HEAD" && pathname === "/api/file/raw")
     ) {
       this.files.handleFile(req, url, pathname === "/api/file/raw", res);
+      return;
+    }
+
+    if (req.method === "POST" && pathname === "/api/html-previews") {
+      if (!hasUiRequestHeader(req)) return json(res, 403, { error: "Missing UI header" });
+      this.htmlPreviews.handleCreate(req, res);
+      return;
+    }
+
+    const revokeHtmlMatch =
+      req.method === "DELETE" ? /^\/api\/html-previews\/([a-f0-9]{16,64})$/.exec(pathname) : null;
+    if (revokeHtmlMatch) {
+      if (!hasUiRequestHeader(req)) return json(res, 403, { error: "Missing UI header" });
+      this.htmlPreviews.handleRevoke(revokeHtmlMatch[1], res);
       return;
     }
 
