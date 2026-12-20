@@ -55,12 +55,12 @@
   display: flex;
   align-items: center;
   flex: 0 0 auto;
-  min-height: 26px;
+  min-height: 28px;
   padding: 0 8px;
   gap: 4px;
-  font-size: var(--fs-meta);
+  font-size: var(--fs-text);
   font-weight: 700;
-  letter-spacing: 0.5px;
+  letter-spacing: 0.4px;
   color: var(--text-secondary);
   user-select: none;
   position: relative;
@@ -69,7 +69,7 @@
 /* Top pane header respects iOS standalone safe area without adding extra chrome. */
 .sidebar-workspaces-pane > .sidebar-pane-header {
   padding-top: env(safe-area-inset-top, 0px);
-  min-height: calc(28px + env(safe-area-inset-top, 0px));
+  min-height: calc(30px + env(safe-area-inset-top, 0px));
 }
 
 .sidebar-pane-toggle {
@@ -78,7 +78,7 @@
   display: flex;
   align-items: center;
   gap: 4px;
-  height: 26px;
+  height: 28px;
   padding: 0;
   border: 0;
   background: transparent;
@@ -139,7 +139,7 @@
 }
 .sidebar-pane-toggle {
   width: auto;
-  height: 26px;
+  height: 28px;
   border-radius: 0;
   justify-content: flex-start;
 }
@@ -432,7 +432,7 @@
   display: flex;
   align-items: center;
   gap: 4px;
-  height: 26px;
+  height: 28px;
   padding: 0 8px;
   margin: 0;
   border: 0;
@@ -505,7 +505,7 @@
 .ws-group-branch {
   color: var(--text-secondary);
   font-family: var(--font-mono);
-  font-size: var(--fs-meta);
+  font-size: var(--fs-text);
   font-weight: 400;
   min-width: 0;
   overflow: hidden;
@@ -590,7 +590,7 @@
 .task-item {
   position: relative;
   --row-bg: var(--bg-secondary);
-  height: 24px;
+  height: 26px;
   padding: 0 8px 0 28px;
   margin: 0;
   border: 0;
@@ -634,8 +634,8 @@
   transition: color 0.12s;
 }
 .task-icon {
-  width: 14px;
-  height: 14px;
+  width: 15px;
+  height: 15px;
 }
 .task-item:hover .task-status.idle,
 .task-item.active .task-status.idle {
@@ -661,9 +661,6 @@
 .task-status.failed {
   color: var(--danger-fg);
 }
-.task-status.awaits {
-  color: var(--warning);
-}
 @media (prefers-reduced-motion: reduce) {
   .task-running-pip {
     animation: none;
@@ -684,7 +681,7 @@
   min-width: 0;
 }
 .task-name {
-  font-size: var(--fs-text);
+  font-size: var(--fs-name);
   color: var(--text-primary);
   display: flex;
   align-items: center;
@@ -883,10 +880,10 @@
   display: flex;
   align-items: center;
   gap: 4px;
-  height: 24px;
+  height: 26px;
   margin: 0;
   padding: 0 8px 0 28px;
-  font-size: var(--fs-meta);
+  font-size: var(--fs-text);
   color: var(--text-muted);
   cursor: pointer;
   user-select: none;

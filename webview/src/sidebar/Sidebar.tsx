@@ -415,13 +415,8 @@ export const Sidebar = memo(function Sidebar(p: SidebarProps) {
               const active = ws.id === p.activeWsId;
               const running = ws.agents.some(isAgentActive);
               const unread = ws.unread ?? 0;
-              const awaits = ws.awaitsUser && !running && !active;
               const wp = p.workspacePreviews?.get(ws.id);
-              const statusKind = running
-                ? "running"
-                : awaits
-                  ? "awaits"
-                  : (p.finishedStatus[ws.id] ?? "idle");
+              const statusKind = running ? "running" : (p.finishedStatus[ws.id] ?? "idle");
               return (
                 <div
                   key={ws.id}
@@ -441,11 +436,6 @@ export const Sidebar = memo(function Sidebar(p: SidebarProps) {
                         <span className="clip" title={ws.name}>
                           {ws.name}
                         </span>
-                        {awaits && (
-                          <span className="awaits-tag" title="Waiting for your reply">
-                            your turn
-                          </span>
-                        )}
                         {unread > 0 && !active && <span className="unread-badge">{unread}</span>}
                       </span>
                     </div>

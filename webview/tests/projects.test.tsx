@@ -156,23 +156,13 @@ describe("project groups", () => {
     expect(props.onSelect).not.toHaveBeenCalled();
   });
 
-  it("mark a worker waiting for the user's reply, until it runs again or is open", () => {
+  it("omits noisy awaits-user pills from session rows, keeping clean factual status icons", () => {
     const waiting = { ...worker, awaitsUser: true };
-    const working = {
-      ...waiting,
-      agents: [{ id: "a", name: "A", model: "m", avatar: "", color: "#fff", isDefault: true }].map(
-        (a) => ({ ...a, busy: true, state: "working" as const }),
-      ),
-    };
-    const tag = (w: Workspace, activeWsId = "lead") =>
-      render(
-        <Sidebar {...sidebarProps()} workspaces={[lead, w]} activeWsId={activeWsId} />,
-      ).container.querySelector(".task-item .awaits-tag");
-    expect(tag(waiting)?.textContent).toBe("your turn");
-    expect(tag(waiting)?.getAttribute("title")).toBe("Waiting for your reply");
-    expect(tag(worker)).toBeNull();
-    expect(tag(working)).toBeNull();
-    expect(tag(waiting, "w1")).toBeNull();
+    const { container } = render(
+      <Sidebar {...sidebarProps()} workspaces={[lead, waiting]} activeWsId="lead" />,
+    );
+    expect(container.querySelector(".task-item .awaits-tag")).toBeNull();
+    expect(container.querySelector(".task-item .task-icon")).not.toBeNull();
   });
 
   it("cut a long session name, not the time or the marks after it, and keep it whole in its title", () => {
@@ -183,10 +173,7 @@ describe("project groups", () => {
       const long =
         "fix the wake-up time the CLI rounds up to the minute so the panel shows it early";
       const { container } = render(
-        <Sidebar
-          {...sidebarProps()}
-          workspaces={[lead, { ...worker, name: long, awaitsUser: true }]}
-        />,
+        <Sidebar {...sidebarProps()} workspaces={[lead, { ...worker, name: long, unread: 3 }]} />,
       );
       const row = container.querySelector(".task-name-text")!;
       // A flex row cuts no text of its own: the name is a box that can.
@@ -201,7 +188,7 @@ describe("project groups", () => {
         "nowrap",
         "0px",
       ]);
-      expect(getComputedStyle(row.querySelector(".awaits-tag")!).flexShrink).toBe("0");
+      expect(getComputedStyle(row.querySelector(".unread-badge")!).flexShrink).toBe("0");
       // The time and × lie over the name's end, shown on hover: nothing
       // moves, and the × stays in the keyboard's reach.
       const hover = container.querySelector(".task-item .task-hover")!;
@@ -523,7 +510,7 @@ describe("archives in the sidebar", () => {
         />,
       );
       const toggle = container.querySelector(".ws-archive-toggle")!;
-      expect(getComputedStyle(toggle).fontSize).toBe("var(--fs-meta)");
+      expect(getComputedStyle(toggle).fontSize).toBe("var(--fs-text)");
       expect(getComputedStyle(toggle).display).toBe("flex");
       fireEvent.click(container.querySelector(".ws-shelf .ws-archived-header")!);
       fireEvent.click(getByLabelText("Actions for clice2"));
