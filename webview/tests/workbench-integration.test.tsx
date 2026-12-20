@@ -803,6 +803,64 @@ describe("Phase 1 workbench integration", () => {
     expect(sash()!.getAttribute("aria-valuenow")).toBe("55");
   });
 
+  it("mobile: preserves sash position on Files collapse, enters/resets Diff-Focus from header shortcut, and keeps drawer open on Back", async () => {
+    vi.stubGlobal("innerWidth", 402);
+    vi.stubGlobal("innerHeight", 874);
+    boot("lead");
+
+    const wsPane = () => document.querySelector(".sidebar-workspaces-pane") as HTMLElement;
+    const wsToggle = () => document.querySelector(".sidebar-workspaces-pane .sidebar-pane-toggle")!;
+    const filesToggle = () => document.querySelector(".sidebar-files-pane .sidebar-pane-toggle")!;
+    const sash = () => document.querySelector(".sidebar-pane-sash");
+    const filesRailBtn = () =>
+      document.querySelector(".header-rail .rail-btn:not(.rail-page)") as HTMLButtonElement;
+
+    // 1) Mobile sash is present and collapsing Files keeps the split position instead of snapping to bottom.
+    fireEvent.click(document.querySelector(".mobile-menu-btn")!);
+    fireEvent.click(filesToggle());
+    await act(() => vi.dynamicImportSettled());
+    expect(sash()).not.toBeNull();
+    fireEvent.keyDown(sash()!, { key: "ArrowUp" }); // 0.45 -> 0.50
+    fireEvent.click(filesToggle());
+    expect(filesToggle().getAttribute("aria-expanded")).toBe("false");
+    expect(wsPane().style.flex).toMatch(/^0 0 calc\(.*0\.5/);
+    // Close drawer before testing header Diff-Focus shortcut.
+    fireEvent.click(document.querySelector(".sidebar-overlay")!);
+    expect(document.querySelector(".sidebar")!.classList.contains("sidebar-open")).toBe(false);
+
+    // 2) Tapping header Files shortcut folds Workspaces, opens Files in Changes mode, and opens drawer.
+    fireEvent.click(filesRailBtn());
+    await act(() => vi.dynamicImportSettled());
+    expect(document.querySelector(".sidebar")!.classList.contains("sidebar-open")).toBe(true);
+    expect(wsToggle().getAttribute("aria-expanded")).toBe("false");
+    expect(filesToggle().getAttribute("aria-expanded")).toBe("true");
+    expect(document.querySelector(".files-changes-toggle")!.classList.contains("is-active")).toBe(
+      true,
+    );
+    await waitFor(() => expect(document.querySelector(".explorer-file-row")).not.toBeNull());
+
+    // 3) Opening a diff and tapping Back re-opens the Files/Changes drawer for continuous diff review.
+    fireEvent.click(document.querySelector(".explorer-file-row")!);
+    await act(() => vi.dynamicImportSettled());
+    await waitFor(() => expect(document.querySelector(".workbench-editor-mobile")).not.toBeNull());
+    expect(document.querySelector(".sidebar")!.classList.contains("sidebar-open")).toBe(false);
+
+    fireEvent.click(document.querySelector(".wb-mobile-back")!);
+    expect(document.querySelector(".sidebar")!.classList.contains("sidebar-open")).toBe(true);
+    expect(wsToggle().getAttribute("aria-expanded")).toBe("false");
+    expect(filesToggle().getAttribute("aria-expanded")).toBe("true");
+
+    // 4) Closing drawer and tapping header Files shortcut again resets back to pre-click state.
+    fireEvent.click(document.querySelector(".sidebar-overlay")!);
+    expect(filesRailBtn().getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(filesRailBtn());
+    expect(document.querySelector(".sidebar")!.classList.contains("sidebar-open")).toBe(false);
+    expect(wsToggle().getAttribute("aria-expanded")).toBe("true");
+    expect(filesToggle().getAttribute("aria-expanded")).toBe("false");
+    expect(wsPane().style.flex).toMatch(/^0 0 calc\(.*0\.5/);
+    expect(filesRailBtn().getAttribute("aria-pressed")).toBe("false");
+  });
+
   it("parses combined @@@ conflict diffs into visible hunk/add/del rows", () => {
     const rows = parseDiff(
       "@@@ -1,1 -1,1 +1,5 @@@\n++<<<<<<< HEAD\n +main\n++=======\n+ side\n++>>>>>>> side\n",

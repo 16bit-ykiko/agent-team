@@ -425,6 +425,13 @@
   .sidebar-workspaces-pane > .sidebar-pane-header {
     min-height: calc(38px + env(safe-area-inset-top, 0px));
   }
+  .sidebar-pane-sash {
+    touch-action: none;
+  }
+  .sidebar-pane-sash::before {
+    top: -8px;
+    bottom: -8px;
+  }
   .sidebar-pane-actions,
   .sidebar-actions {
     gap: 0;

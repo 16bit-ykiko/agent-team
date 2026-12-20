@@ -266,14 +266,14 @@ export function App() {
         : []),
       {
         id: "files",
-        label: "Files",
+        label: wb.diffFocusActive ? "Reset files view" : "Files",
         icon: "files",
-        active: wb.filesExpanded && sidebarOpen,
+        active: wb.diffFocusActive || (wb.filesExpanded && sidebarOpen),
         badge: activeWs.git?.dirty,
         onClick: () => {
           closeAgentPopover();
-          wb.openFilesPane();
-          setSidebarOpen(true);
+          const entered = wb.toggleDiffFocus();
+          setSidebarOpen(entered);
         },
       },
     ];
@@ -363,6 +363,27 @@ export function App() {
     [onSelectWorkspace, wb.layout.sidebarOverlay, setSidebarOpen],
   );
 
+  // Track whether the current mobile document was opened from the sidebar drawer
+  // so Back returns to the Files/Changes list for continuous diff review.
+  const mobileOpenedFromDrawerRef = useRef(false);
+
+  const wbFileOpener = wb.fileOpener;
+  const chatFileOpener = useMemo(() => {
+    const wrapped = new Map<string, (raw: string) => void>();
+    return (wsId: string) => {
+      let fn = wrapped.get(wsId);
+      if (!fn) {
+        const inner = wbFileOpener(wsId);
+        fn = (raw: string) => {
+          mobileOpenedFromDrawerRef.current = false;
+          inner(raw);
+        };
+        wrapped.set(wsId, fn);
+      }
+      return fn;
+    };
+  }, [wbFileOpener]);
+
   const filesPaneStyle = !wb.filesExpanded
     ? { flex: "0 0 auto" }
     : wb.workspacesExpanded
@@ -399,6 +420,7 @@ export function App() {
             onChangeScope={wb.setChangesScope}
             onExpandedChange={wb.setExpandedDirectories}
             onOpenFile={({ root, relPath, pin }) => {
+              mobileOpenedFromDrawerRef.current = true;
               wb.openDocument({
                 document: {
                   rootId: root.id,
@@ -411,6 +433,7 @@ export function App() {
               if (wb.layout.sidebarOverlay) setSidebarOpen(false);
             }}
             onOpenDiff={({ root, file, comparison, against, pin }) => {
+              mobileOpenedFromDrawerRef.current = true;
               wb.openDiff({
                 rootId: root.id,
                 path: file.path,
@@ -551,6 +574,12 @@ export function App() {
                 onCloseOtherTabs={wb.closeOtherTabs}
                 onSetTabMode={wb.setTabMode}
                 onSetLayoutMode={wb.setLayoutMode}
+                onMobileBack={() => {
+                  wb.setLayoutMode("chat");
+                  if (mobileOpenedFromDrawerRef.current || wb.diffFocusActive) {
+                    setSidebarOpen(true);
+                  }
+                }}
                 onOpenRef={wb.openFileRef}
                 onOpenSourceFromDiff={openSourceFromDiff}
                 onSwitchDiffComparison={switchDiffComparison}
@@ -627,7 +656,7 @@ export function App() {
                   openAgentFromChat={openAgentFromChat}
                   messagesContainerRef={messagesContainerRef}
                   scroll={scroll}
-                  fileOpener={wb.fileOpener}
+                  fileOpener={chatFileOpener}
                 />
               </>
             ) : (

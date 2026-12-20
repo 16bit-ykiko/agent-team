@@ -36,6 +36,7 @@ export interface EditorStageProps {
   onCloseOtherTabs: (tabId: string) => void;
   onSetTabMode: (tabId: string, mode: DocumentViewMode) => void;
   onSetLayoutMode: (mode: WorkbenchLayoutMode) => void;
+  onMobileBack?: () => void;
   onOpenRef: (sourceWsId: string, ref: FileRef) => void;
   onOpenSourceFromDiff: (tab: EditorTab, line?: number) => void;
   onSwitchDiffComparison?: (tab: EditorTab, comparison: DiffComparison) => void;
@@ -69,6 +70,7 @@ export function EditorStage({
   onCloseOtherTabs,
   onSetTabMode,
   onSetLayoutMode,
+  onMobileBack,
   onOpenRef,
   onOpenSourceFromDiff,
   onSwitchDiffComparison,
@@ -150,8 +152,8 @@ export function EditorStage({
           <button
             type="button"
             className="wb-mobile-back"
-            aria-label="Back to chat"
-            onClick={() => onSetLayoutMode("chat")}
+            aria-label="Back"
+            onClick={() => (onMobileBack ? onMobileBack() : onSetLayoutMode("chat"))}
           >
             <Icon name="chevronLeft" />
           </button>

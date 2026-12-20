@@ -49,6 +49,13 @@ export interface RevealRequest {
   seq: number;
 }
 
+export interface PaneFocusSnapshot {
+  workspacesExpanded: boolean;
+  filesExpanded: boolean;
+  filesDocked: boolean;
+  filesFilter: FilesFilter;
+}
+
 export interface WorkbenchController {
   workspacesExpanded: boolean;
   toggleWorkspacesExpanded: () => void;
@@ -56,6 +63,8 @@ export interface WorkbenchController {
   setFilesExpanded: (expanded: boolean) => void;
   toggleFilesExpanded: () => void;
   openFilesPane: (opts?: { changesOnly?: boolean }) => void;
+  diffFocusActive: boolean;
+  toggleDiffFocus: () => boolean;
   filesRatio: number;
   filesDocked: boolean;
   setFilesRatio: (ratio: number, opts?: { collapsed?: boolean }) => void;
@@ -143,6 +152,10 @@ export function useWorkbench(params: {
     filesFilter: initialLayout.filesFilter,
   }));
   const { workspacesExpanded, filesExpanded, filesRatio, filesDocked, filesFilter } = paneState;
+  const paneStateRef = useRef(paneState);
+  paneStateRef.current = paneState;
+  const [diffFocusSnapshot, setDiffFocusSnapshot] = useState<PaneFocusSnapshot | null>(null);
+  const diffFocusRef = useRef<PaneFocusSnapshot | null>(null);
   const [changesScope, setChangesScopeState] = useState<ChangesScope>(initialLayout.changesScope);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(initialLayout.sidebarCollapsed);
   const [sidebarWidth, setSidebarWidth] = useState<number>(initialLayout.sidebarWidth);
@@ -540,6 +553,10 @@ export function useWorkbench(params: {
   }, []);
 
   const toggleWorkspacesExpanded = useCallback(() => {
+    if (!paneStateRef.current.workspacesExpanded && diffFocusRef.current) {
+      diffFocusRef.current = null;
+      setDiffFocusSnapshot(null);
+    }
     setPaneState((prev) => ({
       ...prev,
       workspacesExpanded: !prev.workspacesExpanded,
@@ -571,6 +588,42 @@ export function useWorkbench(params: {
       filesFilter:
         opts?.changesOnly !== undefined ? (opts.changesOnly ? "changes" : "all") : prev.filesFilter,
     }));
+  }, []);
+
+  const toggleDiffFocus = useCallback((): boolean => {
+    const saved = diffFocusRef.current;
+    if (saved) {
+      diffFocusRef.current = null;
+      setDiffFocusSnapshot(null);
+      setPaneState((prev) => ({
+        ...prev,
+        workspacesExpanded: saved.workspacesExpanded,
+        filesExpanded: saved.filesExpanded,
+        filesDocked: saved.filesDocked,
+        filesFilter: saved.filesFilter,
+      }));
+      return false;
+    }
+    const cur = paneStateRef.current;
+    const snap: PaneFocusSnapshot = {
+      workspacesExpanded: cur.workspacesExpanded,
+      filesExpanded: cur.filesExpanded,
+      filesDocked: cur.filesDocked,
+      filesFilter: cur.filesFilter,
+    };
+    diffFocusRef.current = snap;
+    setDiffFocusSnapshot(snap);
+    setWorkbenchEngaged(true);
+    setSidebarCollapsed(false);
+    setPaneState((prev) => ({
+      ...prev,
+      workspacesExpanded: false,
+      filesExpanded: true,
+      filesDocked: false,
+      filesFilter: "changes",
+      filesRatio: Math.max(FILES_RATIO_MIN, Math.min(FILES_RATIO_MAX, prev.filesRatio)),
+    }));
+    return true;
   }, []);
 
   const setFilesRatio = useCallback((ratio: number, opts?: { collapsed?: boolean }) => {
@@ -960,6 +1013,8 @@ export function useWorkbench(params: {
     setFilesExpanded,
     toggleFilesExpanded,
     openFilesPane,
+    diffFocusActive: diffFocusSnapshot !== null,
+    toggleDiffFocus,
     filesRatio,
     filesDocked,
     setFilesRatio,

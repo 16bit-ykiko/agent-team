@@ -478,7 +478,7 @@ export const Sidebar = memo(function Sidebar(p: SidebarProps) {
   const filesExpanded = p.panes ? p.panes.filesExpanded : false;
   const filesDocked = p.panes ? p.panes.filesDocked : true;
   const bothExpanded = hasFilesPane && workspacesExpanded && filesExpanded;
-  const showSash = hasFilesPane && workspacesExpanded && !p.panes!.isPhone;
+  const showSash = hasFilesPane && workspacesExpanded;
 
   const workspacesStyle: CSSProperties | undefined = !hasFilesPane
     ? { flex: "1 1 0px" }
@@ -486,10 +486,10 @@ export const Sidebar = memo(function Sidebar(p: SidebarProps) {
       ? { flex: "0 0 auto" }
       : bothExpanded
         ? { flex: `${Math.round((1 - p.panes!.filesRatio) * 1000)} 1 0px` }
-        : !p.panes!.isPhone && !filesDocked
+        : !filesDocked
           ? {
               flex: `0 0 calc((100% - 1px) * ${(1 - p.panes!.filesRatio).toFixed(4)})`,
-              maxHeight: "calc(100% - 29px)",
+              maxHeight: p.panes!.isPhone ? "calc(100% - 39px)" : "calc(100% - 29px)",
             }
           : { flex: "1 1 0px" };
 
