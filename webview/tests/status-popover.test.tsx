@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, fireEvent, screen, within } from "@testing-library/react";
 import { useRef, useState } from "react";
-import { StatusPopover, type StatusPopoverTab } from "../src/shell/StatusPopover";
+import { StatusPopover, type StatusPopoverMode } from "../src/shell/StatusPopover";
 import { StatusDetails, SystemStatusPanel } from "../src/sidebar/SystemStatusPanel";
 import type { SystemStatus } from "../src/state/types";
 
@@ -41,19 +41,17 @@ function Harness({
   accounts = ["work"],
   defaultAccount = null as string | null,
   connected = true,
-  hasPreviewsTab = false,
   previewCount = 0,
   onSetDefault = vi.fn(),
 }: {
   accounts?: string[];
   defaultAccount?: string | null;
   connected?: boolean;
-  hasPreviewsTab?: boolean;
   previewCount?: number;
   onSetDefault?: (account: string | null) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const [tab, setTab] = useState<StatusPopoverTab>("status");
+  const [mode, setMode] = useState<StatusPopoverMode>("status");
   const statusRef = useRef<HTMLButtonElement>(null);
   const previewRef = useRef<HTMLButtonElement>(null);
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
@@ -69,36 +67,36 @@ function Harness({
         accounts={accounts}
         defaultAccount={defaultAccount}
         now={NOW}
-        statusOpen={open && tab === "status"}
+        statusOpen={open && mode === "status"}
         statusButtonRef={statusRef}
         onOpenStatus={() => {
           setAnchor(statusRef.current);
-          setTab("status");
-          setOpen((v) => !(v && tab === "status"));
+          setMode("status");
+          setOpen((v) => !(v && mode === "status"));
         }}
         previewCount={previewCount}
-        previewsOpen={open && tab === "previews"}
+        previewsOpen={open && mode === "previews"}
         previewButtonRef={previewRef}
         onOpenPreviews={
-          hasPreviewsTab
+          previewCount > 0
             ? () => {
                 setAnchor(previewRef.current);
-                setTab("previews");
-                setOpen((v) => !(v && tab === "previews"));
+                setMode("previews");
+                setOpen((v) => !(v && mode === "previews"));
               }
             : undefined
         }
       />
       <StatusPopover
         open={open}
-        tab={tab}
-        onTabChange={setTab}
-        hasPreviewsTab={hasPreviewsTab}
-        previewCount={previewCount}
+        mode={mode}
         anchor={anchor}
         placement="sidebar"
         onClose={() => setOpen(false)}
-        statusContent={
+      >
+        {mode === "previews" ? (
+          <div data-testid="previews-body">Preview targets</div>
+        ) : (
           <StatusDetails
             status={STATUS}
             connected={connected}
@@ -107,9 +105,8 @@ function Harness({
             onSetDefault={onSetDefault}
             now={NOW}
           />
-        }
-        previewsContent={<div data-testid="previews-body">Preview targets</div>}
-      />
+        )}
+      </StatusPopover>
     </div>
   );
 }
@@ -119,9 +116,9 @@ afterEach(() => {
 });
 
 describe("StatusPopover", () => {
-  it("opens from footer, hides Previews tab when absent, switches accounts, and restores focus on Escape", () => {
+  it("opens Status-only popover from footer, switches accounts, and restores focus on Escape", () => {
     const onSetDefault = vi.fn();
-    render(<Harness onSetDefault={onSetDefault} />);
+    render(<Harness previewCount={2} onSetDefault={onSetDefault} />);
 
     const trigger = screen.getByRole("button", { name: /System status/i });
     trigger.focus();
@@ -129,7 +126,8 @@ describe("StatusPopover", () => {
 
     const dialog = screen.getByRole("dialog", { name: "System status" });
     expect(dialog).toBeTruthy();
-    expect(screen.queryByRole("tab", { name: /Previews/i })).toBeNull();
+    expect(screen.queryByRole("tablist")).toBeNull();
+    expect(screen.queryByTestId("previews-body")).toBeNull();
     expect(within(dialog).getByText("Claude · local")).toBeTruthy();
     expect(within(dialog).getByText("Claude · work")).toBeTruthy();
     expect(within(dialog).getByText("12 / 32 GB")).toBeTruthy();
@@ -147,19 +145,16 @@ describe("StatusPopover", () => {
     expect(document.activeElement).toBe(trigger);
   });
 
-  it("shows Previews tab when previews exist, switches tabs, and dismisses on outside pointerdown", () => {
-    render(<Harness hasPreviewsTab previewCount={2} accounts={[]} />);
+  it("opens Previews-only popover from footer badge without Status tabs and dismisses on outside pointerdown", () => {
+    render(<Harness previewCount={2} accounts={[]} />);
 
     const previewBtn = screen.getByRole("button", { name: "UI Previews (2)" });
     fireEvent.click(previewBtn);
 
     expect(screen.getByRole("dialog", { name: "UI Previews" })).toBeTruthy();
+    expect(screen.queryByRole("tablist")).toBeNull();
     expect(screen.getByTestId("previews-body")).toBeTruthy();
     expect(screen.queryByLabelText("Default account")).toBeNull();
-
-    fireEvent.click(screen.getByRole("tab", { name: "Status" }));
-    const dialog = screen.getByRole("dialog", { name: "System status" });
-    expect(within(dialog).getByText("8% left")).toBeTruthy();
 
     fireEvent.pointerDown(screen.getByTestId("outside"));
     expect(screen.queryByRole("dialog")).toBeNull();

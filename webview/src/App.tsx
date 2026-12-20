@@ -5,7 +5,7 @@ import { Rail } from "./panels/Rail";
 import { Icon } from "./panels/Icon";
 import { UiBuilds, useUiBuilds } from "./shell/UiBuilds";
 import { PreviewHeaderControl, PreviewsList } from "./shell/PreviewControl";
-import { StatusPopover, type StatusPopoverTab } from "./shell/StatusPopover";
+import { StatusPopover, type StatusPopoverMode } from "./shell/StatusPopover";
 import { StatusDetails } from "./sidebar/SystemStatusPanel";
 import { LazyView } from "./shell/LazyView";
 import type { CodeQuote } from "./panels/FilesPanel";
@@ -38,7 +38,7 @@ export function App() {
   const footerPreviewButtonRef = useRef<HTMLButtonElement>(null);
   const headerPreviewButtonRef = useRef<HTMLButtonElement>(null);
   const [statusSurface, setStatusSurface] = useState<{
-    tab: StatusPopoverTab;
+    mode: StatusPopoverMode;
     anchor: HTMLElement | null;
     placement: "sidebar" | "header";
   } | null>(null);
@@ -71,25 +71,25 @@ export function App() {
   const toggleStatusSurface = useCallback(() => {
     closeAgentPopover();
     setStatusSurface((cur) =>
-      cur && cur.placement === "sidebar" && cur.tab === "status"
+      cur && cur.placement === "sidebar" && cur.mode === "status"
         ? null
-        : { tab: "status", anchor: statusButtonRef.current, placement: "sidebar" },
+        : { mode: "status", anchor: statusButtonRef.current, placement: "sidebar" },
     );
   }, [closeAgentPopover]);
   const toggleFooterPreviews = useCallback(() => {
     closeAgentPopover();
     setStatusSurface((cur) =>
-      cur && cur.placement === "sidebar" && cur.tab === "previews"
+      cur && cur.placement === "sidebar" && cur.mode === "previews"
         ? null
-        : { tab: "previews", anchor: footerPreviewButtonRef.current, placement: "sidebar" },
+        : { mode: "previews", anchor: footerPreviewButtonRef.current, placement: "sidebar" },
     );
   }, [closeAgentPopover]);
   const toggleHeaderPreviews = useCallback(() => {
     closeAgentPopover();
     setStatusSurface((cur) =>
-      cur && cur.placement === "header" && cur.tab === "previews"
+      cur && cur.placement === "header" && cur.mode === "previews"
         ? null
-        : { tab: "previews", anchor: headerPreviewButtonRef.current, placement: "header" },
+        : { mode: "previews", anchor: headerPreviewButtonRef.current, placement: "header" },
     );
   }, [closeAgentPopover]);
   useEffect(() => {
@@ -164,7 +164,7 @@ export function App() {
     build: server.build,
     pendingWork: server.pendingWork,
     activeWsId,
-    popoverOpen: statusSurface?.tab === "previews",
+    popoverOpen: statusSurface?.mode === "previews",
     guards: {
       connected,
       pickMode: picks.pickMode,
@@ -279,14 +279,14 @@ export function App() {
             accounts={accounts}
             defaultAccount={defaultAccount}
             sidebarWidth={sidebarWidth}
-            statusOpen={statusSurface?.tab === "status"}
+            statusOpen={statusSurface?.mode === "status"}
             statusButtonRef={statusButtonRef}
             onOpenStatus={toggleStatusSurface}
             previewCount={import.meta.env.DEV ? 0 : builds.distinctPreviews.length}
             previewActive={builds.isPreview}
             previewPending={builds.pendingPreviewIndicator}
             previewsOpen={
-              statusSurface?.placement === "sidebar" && statusSurface.tab === "previews"
+              statusSurface?.placement === "sidebar" && statusSurface.mode === "previews"
             }
             previewButtonRef={footerPreviewButtonRef}
             onOpenPreviews={import.meta.env.DEV ? undefined : toggleFooterPreviews}
@@ -324,7 +324,7 @@ export function App() {
                 railItems={railItems}
                 builds={builds}
                 previewSwitcherOpen={
-                  statusSurface?.placement === "header" && statusSurface.tab === "previews"
+                  statusSurface?.placement === "header" && statusSurface.mode === "previews"
                 }
                 previewTriggerRef={headerPreviewButtonRef}
                 onOpenPreviewSwitcher={toggleHeaderPreviews}
@@ -359,7 +359,7 @@ export function App() {
                   <PreviewHeaderControl
                     builds={builds}
                     switcherOpen={
-                      statusSurface?.placement === "header" && statusSurface.tab === "previews"
+                      statusSurface?.placement === "header" && statusSurface.mode === "previews"
                     }
                     triggerRef={headerPreviewButtonRef}
                     onOpenSwitcher={toggleHeaderPreviews}
@@ -442,15 +442,20 @@ export function App() {
 
         <StatusPopover
           open={statusSurface !== null}
-          tab={statusSurface?.tab ?? "status"}
-          onTabChange={(tab) => setStatusSurface((cur) => (cur ? { ...cur, tab } : null))}
-          hasPreviewsTab={!import.meta.env.DEV && builds.hasPreviewsSurface}
-          previewCount={builds.distinctPreviews.length}
+          mode={statusSurface?.mode ?? "status"}
           anchor={statusSurface?.anchor ?? null}
           placement={statusSurface?.placement ?? "sidebar"}
           onClose={closeStatusSurface}
           onRefreshPreviews={() => void builds.refresh()}
-          statusContent={
+        >
+          {statusSurface?.mode === "previews" ? (
+            <PreviewsList
+              builds={builds}
+              workspaces={workspaces}
+              projects={projects}
+              onClose={closeStatusSurface}
+            />
+          ) : (
             <StatusDetails
               status={systemStatus}
               connected={connected}
@@ -458,16 +463,8 @@ export function App() {
               defaultAccount={defaultAccount}
               onSetDefault={setDefaultAccount}
             />
-          }
-          previewsContent={
-            <PreviewsList
-              builds={builds}
-              workspaces={workspaces}
-              projects={projects}
-              onClose={closeStatusSurface}
-            />
-          }
-        />
+          )}
+        </StatusPopover>
 
         <AppOverlays
           overlays={overlays}

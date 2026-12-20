@@ -557,11 +557,6 @@
   .status-popover-head {
     padding: 4px 6px 6px 16px;
   }
-  .status-popover-tab {
-    height: 32px;
-    padding: 0 12px;
-    font-size: var(--fs-meta);
-  }
   .preview-target-title {
     font-size: var(--fs-text);
   }

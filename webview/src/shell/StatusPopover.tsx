@@ -11,37 +11,28 @@ import { Icon } from "../panels/Icon";
 
 const PHONE = "(max-width: 768px), (max-height: 500px)";
 
-export type StatusPopoverTab = "status" | "previews";
+export type StatusPopoverMode = "status" | "previews";
 export type StatusPopoverPlacement = "sidebar" | "header";
 
 export interface StatusPopoverProps {
   open: boolean;
-  tab: StatusPopoverTab;
-  onTabChange: (tab: StatusPopoverTab) => void;
-  hasPreviewsTab: boolean;
-  previewCount?: number;
+  mode: StatusPopoverMode;
   anchor: HTMLElement | null;
   placement: StatusPopoverPlacement;
   onClose: () => void;
   onRefreshPreviews?: () => void;
-  statusContent: ReactNode;
-  previewsContent?: ReactNode;
+  children: ReactNode;
 }
 
 export function StatusPopover({
   open,
-  tab,
-  onTabChange,
-  hasPreviewsTab,
-  previewCount = 0,
+  mode,
   anchor,
   placement,
   onClose,
   onRefreshPreviews,
-  statusContent,
-  previewsContent,
+  children,
 }: StatusPopoverProps) {
-  const effectiveTab: StatusPopoverTab = hasPreviewsTab ? tab : "status";
   const popRef = useRef<HTMLDivElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const [pos, setPos] = useState<CSSProperties | undefined>(undefined);
@@ -76,7 +67,7 @@ export function StatusPopover({
       const width = Math.min(304, window.innerWidth - margin * 2);
       const maxH = Math.max(
         180,
-        Math.min(effectiveTab === "previews" ? 420 : 500, window.innerHeight - margin * 2),
+        Math.min(mode === "previews" ? 420 : 500, window.innerHeight - margin * 2),
       );
       const el = anchor;
       if (!el || !el.isConnected) {
@@ -121,7 +112,7 @@ export function StatusPopover({
     place();
     window.addEventListener("resize", place);
     return () => window.removeEventListener("resize", place);
-  }, [open, anchor, placement, effectiveTab]);
+  }, [open, anchor, placement, mode]);
 
   useEffect(() => {
     if (!open) return;
@@ -188,39 +179,17 @@ export function StatusPopover({
         tabIndex={-1}
         role="dialog"
         aria-modal={isPhone ? "true" : undefined}
-        aria-label={effectiveTab === "previews" ? "UI Previews" : "System status"}
-        className={`status-popover${effectiveTab === "previews" ? " is-previews" : ""}`}
+        aria-label={mode === "previews" ? "UI Previews" : "System status"}
+        className={`status-popover${mode === "previews" ? " is-previews" : ""}`}
         style={pos}
       >
         <div className="status-popover-handle" aria-hidden="true" />
         <header className="status-popover-head">
-          {hasPreviewsTab ? (
-            <div className="status-popover-tabs" role="tablist" aria-label="Status and previews">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={effectiveTab === "status"}
-                className={`status-popover-tab${effectiveTab === "status" ? " active" : ""}`}
-                onClick={() => onTabChange("status")}
-              >
-                Status
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={effectiveTab === "previews"}
-                className={`status-popover-tab${effectiveTab === "previews" ? " active" : ""}`}
-                onClick={() => onTabChange("previews")}
-              >
-                <span>Previews</span>
-                {previewCount > 0 && <span className="status-popover-count">{previewCount}</span>}
-              </button>
-            </div>
-          ) : (
-            <span className="status-popover-title">Status</span>
-          )}
+          <span className="status-popover-title">
+            {mode === "previews" ? "Previews" : "Status"}
+          </span>
           <div className="status-popover-actions">
-            {effectiveTab === "previews" && onRefreshPreviews && (
+            {mode === "previews" && onRefreshPreviews && (
               <button
                 type="button"
                 className="status-popover-icon-btn"
@@ -242,9 +211,7 @@ export function StatusPopover({
             </button>
           </div>
         </header>
-        <div className="status-popover-content">
-          {effectiveTab === "previews" ? previewsContent : statusContent}
-        </div>
+        <div className="status-popover-content">{children}</div>
       </div>
     </div>,
     document.body,
