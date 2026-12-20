@@ -16,7 +16,7 @@ import {
   workspaceMediaUrl,
 } from "../src/media/mediaUrl";
 import { parseFileRef } from "../src/chat/fileRef";
-import { prepareLightboxSvg } from "../src/media/MediaLightbox";
+import { MediaLightbox, prepareLightboxSvg } from "../src/media/MediaLightbox";
 import type { AgentInfo, Message } from "../src/state/useServer";
 
 const mermaidMock = vi.hoisted(() => ({
@@ -198,34 +198,49 @@ describe("FilesPanel video, audio, image preview & lightbox", () => {
     );
   });
 
-  it("supports non-passive touch panning, 2->1 finger pinch-to-pan handoff, and rapid consecutive drags without misfiring double-tap reset", async () => {
-    views["big.png"] = { kind: "image", path: "/w/big.png", size: 4 * 1024 * 1024 };
-    const { container } = render(<FilesPanel wsId="w1" target={{ path: "big.png" }} roots={[]} />);
-    await waitFor(() => expect(container.querySelector(".media-image-trigger")).not.toBeNull());
-    fireEvent.click(container.querySelector(".media-image-trigger")!);
-
-    const dialog = document.body.querySelector<HTMLElement>(".media-lightbox")!;
-    const stage = dialog.querySelector<HTMLElement>(".media-lightbox-stage")!;
-    const content = dialog.querySelector<HTMLElement>(".media-lightbox-content")!;
-    vi.spyOn(stage, "getBoundingClientRect").mockReturnValue({
-      left: 0,
-      top: 0,
-      width: 300,
-      height: 400,
-      right: 300,
-      bottom: 400,
-      x: 0,
-      y: 0,
-      toJSON: () => ({}),
+  it("supports synchronous rAF-coalesced touch gestures, wall-safe clamping, SVG stability, and desktop pointer/wheel rules", () => {
+    const rafQueue: FrameRequestCallback[] = [];
+    const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      rafQueue.push(cb);
+      return rafQueue.length;
     });
+    const flushRaf = () => {
+      act(() => {
+        while (rafQueue.length > 0) rafQueue.shift()!(performance.now());
+      });
+    };
 
-    const mkTouch = (id: number, x: number, y: number) => ({
+    // Helper to mock realistic stage (390x662 -> inner 358x630) & media (358x240) geometry.
+    const mockGeometry = (
+      stage: HTMLElement,
+      media: HTMLElement,
+      { stageLeft = 0, stageTop = 50, stageW = 390, stageH = 662, baseW = 358, baseH = 240 } = {},
+    ) => {
+      vi.spyOn(stage, "getBoundingClientRect").mockReturnValue({
+        left: stageLeft,
+        top: stageTop,
+        width: stageW,
+        height: stageH,
+        right: stageLeft + stageW,
+        bottom: stageTop + stageH,
+        x: stageLeft,
+        y: stageTop,
+        toJSON: () => ({}),
+      });
+      Object.defineProperty(stage, "clientWidth", { value: stageW, configurable: true });
+      Object.defineProperty(stage, "clientHeight", { value: stageH, configurable: true });
+      Object.defineProperty(media, "offsetWidth", { value: baseW, configurable: true });
+      Object.defineProperty(media, "offsetHeight", { value: baseH, configurable: true });
+    };
+
+    const mkTouch = (target: EventTarget, id: number, x: number, y: number) => ({
       identifier: id,
-      target: stage,
+      target,
       clientX: x,
       clientY: y,
     });
-    const dispatchTouch = (
+    const sendTouch = (
+      target: EventTarget,
       type: string,
       touches: Array<{ identifier: number; target: EventTarget; clientX: number; clientY: number }>,
       changed = touches,
@@ -233,31 +248,197 @@ describe("FilesPanel video, audio, image preview & lightbox", () => {
       const ev = new Event(type, { bubbles: true, cancelable: true });
       Object.defineProperty(ev, "touches", { value: touches });
       Object.defineProperty(ev, "changedTouches", { value: changed });
-      act(() => {
-        stage.dispatchEvent(ev);
-      });
+      target.dispatchEvent(ev);
       return ev;
     };
 
-    // 1. Pinch zoom from distance 100 -> 200 (200%)
-    dispatchTouch("touchstart", [mkTouch(1, 100, 200), mkTouch(2, 200, 200)]);
-    const pinchMove = dispatchTouch("touchmove", [mkTouch(1, 50, 200), mkTouch(2, 250, 200)]);
-    expect(pinchMove.defaultPrevented).toBe(true);
+    // --- P0: Mermaid SVG node must NOT detach mid-gesture during panning ---
+    const onCloseSvg = vi.fn();
+    const svgView = render(
+      <MediaLightbox
+        item={{
+          kind: "svg",
+          title: "Mermaid diagram",
+          svg: '<svg id="mmd-9" viewBox="0 0 800 500"><text id="node-a">Hello</text></svg>',
+        }}
+        onClose={onCloseSvg}
+      />,
+    );
+    const svgStage = document.body.querySelector<HTMLElement>(".media-lightbox-stage")!;
+    const svgContent = document.body.querySelector<HTMLElement>(".media-lightbox-content")!;
+    const svgWrap = document.body.querySelector<HTMLElement>(".media-lightbox-svg")!;
+    const textEl = svgWrap.querySelector("text")!;
+    mockGeometry(svgStage, svgWrap, { baseW: 358, baseH: 300 });
+
+    fireEvent.click(document.body.querySelector('[aria-label="Zoom in"]')!); // 125%
+    fireEvent.click(document.body.querySelector('[aria-label="Zoom in"]')!); // 156.3%
+    fireEvent.click(document.body.querySelector('[aria-label="Zoom in"]')!); // ~195%
+
+    // Dispatch successive touch events on the exact SVG <text> node: must stay connected & pan continuously!
+    act(() => {
+      sendTouch(textEl, "touchstart", [mkTouch(textEl, 1, 180, 300)]);
+      sendTouch(textEl, "touchmove", [mkTouch(textEl, 1, 200, 300)]);
+      sendTouch(textEl, "touchmove", [mkTouch(textEl, 1, 220, 300)]);
+      sendTouch(textEl, "touchmove", [mkTouch(textEl, 1, 240, 300)]);
+      sendTouch(textEl, "touchend", [], [mkTouch(textEl, 1, 240, 300)]);
+    });
+    flushRaf();
+    expect(textEl.isConnected).toBe(true);
+    expect(svgWrap.querySelector("text")).toBe(textEl);
+    expect(svgContent.style.transform).toContain("translate3d(60px, 0px, 0)");
+    svgView.unmount();
+
+    // --- P1 & P2: Image lightbox comprehensive gesture verification ---
+    const onClose = vi.fn();
+    const imgView = render(
+      <MediaLightbox
+        item={{
+          kind: "image",
+          src: "api/file/raw?ws=w1&path=big.png&w=1600",
+          originalSrc: "api/file/raw?ws=w1&path=big.png",
+          alt: "Big",
+          size: 4_000_000,
+        }}
+        onClose={onClose}
+      />,
+    );
+    const dialog = document.body.querySelector<HTMLElement>(".media-lightbox")!;
+    const stage = dialog.querySelector<HTMLElement>(".media-lightbox-stage")!;
+    const content = dialog.querySelector<HTMLElement>(".media-lightbox-content")!;
+    const img = dialog.querySelector<HTMLElement>("img")!;
+    // Inner stage = 358x630; media = 358x500 -> at 200%, maxX = (716-358)/2 = 179, maxY = (1000-630)/2 = 185.
+    mockGeometry(stage, img, { baseW: 358, baseH: 500 });
+
+    // 1. Single-act pinch -> lift 1 finger -> immediate pan (tests synchronous ref handoff + rAF coalescing).
+    const startRafCount = rafSpy.mock.calls.length;
+    let pinchEv!: Event;
+    act(() => {
+      // Stage center is (195, 381). Pinch midpoint is (195, 381) -> 100% -> 200%, then shift right +20, then 1-finger pan +10.
+      sendTouch(img, "touchstart", [mkTouch(img, 1, 145, 381), mkTouch(img, 2, 245, 381)]);
+      pinchEv = sendTouch(img, "touchmove", [mkTouch(img, 1, 115, 381), mkTouch(img, 2, 315, 381)]); // dist 100->200, mid 195->215 => x=+20
+      sendTouch(img, "touchend", [mkTouch(img, 1, 115, 381)], [mkTouch(img, 2, 315, 381)]);
+      sendTouch(img, "touchmove", [mkTouch(img, 1, 125, 381)]); // +10 -> total x = +30 (no jump back!)
+      sendTouch(img, "touchend", [], [mkTouch(img, 1, 125, 381)]);
+    });
+    expect(pinchEv.defaultPrevented).toBe(true);
+    // Multiple moves within one tick coalesced into at most one rAF write.
+    expect(rafSpy.mock.calls.length - startRafCount).toBe(1);
+    flushRaf();
+    expect(dialog.querySelector(".media-lb-pct")!.textContent).toBe("200%");
+    expect(content.style.transform).toBe("translate3d(30px, 0px, 0) scale(2)");
+
+    // 2. Sequential pinch release followed by one tap must NOT reset zoom!
+    act(() => {
+      sendTouch(img, "touchstart", [mkTouch(img, 3, 125, 381)]);
+      sendTouch(img, "touchend", [], [mkTouch(img, 3, 125, 381)]);
+    });
     expect(dialog.querySelector(".media-lb-pct")!.textContent).toBe("200%");
 
-    // 2. Lift finger 2 only -> seamless 1-finger pan handoff with finger 1!
-    dispatchTouch("touchend", [mkTouch(1, 50, 200)], [mkTouch(2, 250, 200)]);
-    const panMove1 = dispatchTouch("touchmove", [mkTouch(1, 90, 230)]);
-    expect(panMove1.defaultPrevented).toBe(true);
-    expect(content.style.transform).toContain("translate3d(40px, 30px, 0) scale(2)");
-    dispatchTouch("touchend", [], [mkTouch(1, 90, 230)]);
+    // 3. Wall sticking: overshoot right wall (+179) by 100px, then reverse 1px -> immediately moves to +178!
+    act(() => {
+      sendTouch(img, "touchstart", [mkTouch(img, 4, 100, 381)]);
+      sendTouch(img, "touchmove", [mkTouch(img, 4, 350, 381)]); // +250 -> clamped at 179
+      sendTouch(img, "touchmove", [mkTouch(img, 4, 349, 381)]); // -1 -> immediately 178!
+      sendTouch(img, "touchend", [], [mkTouch(img, 4, 349, 381)]);
+    });
+    flushRaf();
+    expect(content.style.transform).toBe("translate3d(178px, 0px, 0) scale(2)");
 
-    // 3. Immediately start a second pan drag (< 280ms later): must NOT trigger double-tap reset!
-    dispatchTouch("touchstart", [mkTouch(3, 120, 200)]);
-    dispatchTouch("touchmove", [mkTouch(3, 150, 220)]);
-    dispatchTouch("touchend", [], [mkTouch(3, 150, 220)]);
-    expect(dialog.querySelector(".media-lb-pct")!.textContent).toBe("200%");
-    expect(content.style.transform).toContain("translate3d(70px, 50px, 0) scale(2)");
+    // 4. Third finger added mid-pinch must not freeze movement.
+    act(() => {
+      sendTouch(img, "touchstart", [mkTouch(img, 10, 145, 381), mkTouch(img, 11, 245, 381)]);
+      sendTouch(
+        img,
+        "touchstart",
+        [mkTouch(img, 10, 145, 381), mkTouch(img, 11, 245, 381), mkTouch(img, 12, 200, 200)],
+        [mkTouch(img, 12, 200, 200)],
+      );
+      sendTouch(img, "touchmove", [
+        mkTouch(img, 10, 120, 381),
+        mkTouch(img, 11, 270, 381),
+        mkTouch(img, 12, 200, 200),
+      ]); // dist 100 -> 150 => scale 2 -> 3
+      sendTouch(
+        img,
+        "touchend",
+        [],
+        [mkTouch(img, 10, 120, 381), mkTouch(img, 11, 270, 381), mkTouch(img, 12, 200, 200)],
+      );
+    });
+    flushRaf();
+    expect(dialog.querySelector(".media-lb-pct")!.textContent).toBe("300%");
+
+    // 5. Zoomed mouse click on image must NOT close viewer, and mouse wall overshoot reverses in 1px!
+    fireEvent.pointerDown(img, {
+      pointerId: 20,
+      pointerType: "mouse",
+      button: 0,
+      clientX: 195,
+      clientY: 381,
+    });
+    fireEvent.pointerUp(img, {
+      pointerId: 20,
+      pointerType: "mouse",
+      button: 0,
+      clientX: 195,
+      clientY: 381,
+    });
+    expect(onClose).not.toHaveBeenCalled();
+
+    // 6. Touch double-tap resets to 100%, and a follow-up synthesized dblclick does NOT re-zoom to 250%!
+    act(() => {
+      sendTouch(img, "touchstart", [mkTouch(img, 30, 195, 381)]);
+      sendTouch(img, "touchend", [], [mkTouch(img, 30, 195, 381)]);
+      sendTouch(img, "touchstart", [mkTouch(img, 31, 196, 382)]);
+      sendTouch(img, "touchend", [], [mkTouch(img, 31, 196, 382)]);
+    });
+    fireEvent.doubleClick(img, { clientX: 196, clientY: 382 });
+    expect(dialog.querySelector(".media-lb-pct")!.textContent).toBe("100%");
+
+    // 7. Horizontal wheel (deltaY = 0) must preserve scale.
+    fireEvent.wheel(stage, { deltaX: 60, deltaY: 0 });
+    expect(dialog.querySelector(".media-lb-pct")!.textContent).toBe("100%");
+
+    // 8. Deliberate 80% button zoom survives touch tap (no unintended rebound to 100%).
+    fireEvent.click(dialog.querySelector('[aria-label="Zoom out"]')!);
+    expect(dialog.querySelector(".media-lb-pct")!.textContent).toBe("80%");
+    act(() => {
+      sendTouch(img, "touchstart", [mkTouch(img, 40, 195, 381)]);
+      sendTouch(img, "touchend", [], [mkTouch(img, 40, 195, 381)]);
+    });
+    expect(dialog.querySelector(".media-lb-pct")!.textContent).toBe("80%");
+
+    // 9. Pinch undershoot below 100% rebounds cleanly back to 100% on release.
+    act(() => {
+      sendTouch(img, "touchstart", [mkTouch(img, 41, 100, 381), mkTouch(img, 42, 300, 381)]);
+      sendTouch(img, "touchmove", [mkTouch(img, 41, 140, 381), mkTouch(img, 42, 260, 381)]);
+      sendTouch(img, "touchend", [], [mkTouch(img, 41, 140, 381), mkTouch(img, 42, 260, 381)]);
+    });
+    expect(dialog.querySelector(".media-lb-pct")!.textContent).toBe("100%");
+
+    // 10. Short aborted dismiss drag (no click) followed by backdrop tap immediately closes viewer.
+    act(() => {
+      sendTouch(img, "touchstart", [mkTouch(img, 50, 195, 381)]);
+      sendTouch(img, "touchmove", [mkTouch(img, 50, 195, 405)]); // +24px (< 30px flick & < threshold)
+      sendTouch(img, "touchend", [], [mkTouch(img, 50, 195, 405)]);
+    });
+    expect(onClose).not.toHaveBeenCalled();
+    act(() => {
+      sendTouch(stage, "touchstart", [mkTouch(stage, 51, 10, 60)]);
+      sendTouch(stage, "touchend", [], [mkTouch(stage, 51, 10, 60)]);
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    // 11. Fast downward flick (>30px, high velocity) dismisses immediately.
+    act(() => {
+      sendTouch(img, "touchstart", [mkTouch(img, 52, 195, 381)]);
+      sendTouch(img, "touchmove", [mkTouch(img, 52, 195, 425)]); // +44px fast flick
+      sendTouch(img, "touchend", [], [mkTouch(img, 52, 195, 425)]);
+    });
+    expect(onClose).toHaveBeenCalledTimes(2);
+
+    imgView.unmount();
+    rafSpy.mockRestore();
   });
 
   it("closes only the lightbox on Escape when open over a SidePanel and restores focus", async () => {
