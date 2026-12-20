@@ -78,6 +78,7 @@ describe("connection liveness", () => {
     document.head.appendChild(meta);
     try {
       const { result } = renderHook(() => useServer());
+      expect(result.current.build?.loaded).toBe("loaded");
       result.current.pendingWork.current = () => "draft";
       const first = FakeSocket.instances.at(-1)!;
       first.receive({ ...init, buildId: "new", workspaces: [W] });

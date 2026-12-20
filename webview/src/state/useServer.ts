@@ -54,8 +54,13 @@ export function useServer() {
     dirs: [],
   });
   const pendingWork = useRef<() => "busy" | "draft" | null>(() => null);
-  const [build, setBuild] = useState<{ loaded: string; current: string }>();
-  const loaded = useRef<string>(undefined);
+  const [build, setBuild] = useState(() => {
+    const id =
+      !import.meta.env.DEV &&
+      document.querySelector<HTMLMetaElement>('meta[name="agent-team-build"]')?.content;
+    return id ? { loaded: id, current: id } : undefined;
+  });
+  const loaded = useRef(build?.loaded);
   const reloading = useRef(false);
   const handleServerMessage = useCallback(
     (msg: Record<string, unknown>) => {
@@ -63,9 +68,7 @@ export function useServer() {
         case "init": {
           const buildId = msg.buildId as string | undefined;
           if (buildId && !import.meta.env.DEV) {
-            loaded.current ||=
-              document.querySelector<HTMLMetaElement>('meta[name="agent-team-build"]')?.content ||
-              buildId;
+            loaded.current ||= buildId;
             setBuild({ loaded: loaded.current, current: buildId });
             if (loaded.current !== buildId && !pendingWork.current() && !reloading.current) {
               reloading.current = true;

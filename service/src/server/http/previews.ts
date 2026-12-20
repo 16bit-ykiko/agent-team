@@ -113,7 +113,11 @@ export function previewHtml(html: string, label: string, buildId: string) {
 #ui-preview strong{flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 #ui-preview button,#ui-preview a{font:inherit;color:inherit;background:none;border:0;padding:0 8px;line-height:44px;cursor:pointer}
 #ui-preview~#root{position:relative;top:44px;height:calc(100% - 44px)}
-@media(max-width:768px),(max-height:500px){#ui-preview~#root .sidebar{top:calc(var(--app-offset,0px) + 44px);height:calc(var(--app-height,100%) - 44px)}}
+#ui-preview~.media-lightbox,#ui-preview~#root .board-overlay{top:calc(var(--app-offset,0px) + 44px);height:calc(var(--app-height,100dvh) - 44px)}
+#ui-preview~#root .board-page{max-height:100%}
+@media(max-width:768px),(max-height:500px){
+ #ui-preview~#root :is(.sidebar,.side-panel,.agent-popover-layer){top:calc(var(--app-offset,0px) + 44px);height:calc(var(--app-height,100%) - 44px)}
+}
 </style><nav id="ui-preview"><strong>◉ ${escaped}</strong><span role="status"></span><button>Reload</button><a href="../../">Exit</a></nav>
 <script>(() => {
  const bar=document.getElementById("ui-preview"),status=bar.querySelector("span");

@@ -74,7 +74,12 @@ const live: Message = {
   events: [],
 };
 
-function openSocket(sock: FakeSocket, agents: AgentInfo[], others: string[] = []) {
+function openSocket(
+  sock: FakeSocket,
+  agents: AgentInfo[],
+  others: string[] = [],
+  buildId?: string,
+) {
   const workspace = (id: string, name: string) => ({
     id,
     name,
@@ -88,6 +93,7 @@ function openSocket(sock: FakeSocket, agents: AgentInfo[], others: string[] = []
   act(() => sock.open());
   sock.receive({
     type: "init",
+    buildId,
     workspaces: [workspace("w1", "w"), ...others.map((id) => workspace(id, id))],
     config: { presets: [], models: [], commands: [], hosts: {} },
     hosts: [],
@@ -159,6 +165,45 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.useRealTimers();
+});
+
+it("applies a new init and guards preview switches with an inactive draft", async () => {
+  vi.stubEnv("DEV", false);
+  const info = {
+    current: { id: "production", buildId: "b" },
+    previews: [{ id: "abcd1234", label: "Preview", branch: "demo", publishedAt: 1, buildId: "p" }],
+  };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(() => Promise.resolve(Response.json(info))),
+  );
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  try {
+    render(<App />);
+    const sock = FakeSocket.instances.at(-1)!;
+    openSocket(sock, [AGENT], ["w2"], "a");
+    fireEvent.change(composer(), { target: { value: "pending" } });
+    selectWorkspace("w2");
+    sock.drop();
+    act(() => {
+      vi.advanceTimersByTime(2001);
+    });
+    openSocket(FakeSocket.instances.at(-1)!, [AGENT], ["w2", "w3"], "b");
+    expect(document.querySelector(".ui-update")?.textContent).toContain("New UI available");
+    expect(document.querySelector(".sidebar")?.textContent).toContain("w3");
+    expect(sessionStorage.getItem(AUTO_RELOAD)).toBeNull();
+    await act(async () => {
+      fireEvent.click(document.querySelector(".ui-previews-entry")!);
+      await Promise.resolve();
+    });
+    fireEvent.click(document.querySelectorAll(".ui-target")[1]);
+    expect(confirm).toHaveBeenCalledOnce();
+    fireEvent.click(document.querySelector(".ui-picker [aria-label=Close]")!);
+    selectWorkspace("w");
+    expect(composer().value).toBe("pending");
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });
 
 describe("render cost of a live transcript", () => {

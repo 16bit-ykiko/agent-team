@@ -475,7 +475,8 @@ export function useVoiceRecorder({
     level,
     error,
     canRetry: Boolean(failedClip),
-    isBusy: () => Boolean(acquiringRef.current || recorderRef.current || pending.current),
+    isBusy: () =>
+      phase !== "idle" || Boolean(acquiringRef.current || recorderRef.current || pending.current),
     start,
     cancel,
     finish,

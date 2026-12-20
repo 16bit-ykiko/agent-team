@@ -173,8 +173,12 @@ describe("keyboard-less mobile voice input", () => {
     reload();
     expect(alert).toHaveBeenCalledTimes(3);
     await act(async () => {
-      response.resolve(new Response("{}", { status: 503 }));
+      response.resolve({ ok: false, status: 503, json: () => Promise.resolve({}) } as Response);
       await response.promise;
+      await Promise.resolve();
+      await Promise.resolve();
+      reload();
+      expect(alert).toHaveBeenCalledTimes(4);
     });
     reload();
     expect(confirm).toHaveBeenCalledTimes(1);

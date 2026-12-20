@@ -126,3 +126,13 @@ it("leaves development updates to Vite", async () => {
   await tick(8000);
   expect(fetch).not.toHaveBeenCalled();
 });
+
+it("keeps a reconnect update when an earlier poll resolves late", async () => {
+  const first = deferred<Response>();
+  vi.mocked(fetch).mockReturnValueOnce(first.promise);
+  const view = render(<UiBuilds {...props} />);
+  view.rerender(<UiBuilds {...props} build={{ loaded: "a", current: "b" }} />);
+  first.resolve(info("a"));
+  await tick();
+  expect(screen.getByText("Reload")).toBeTruthy();
+});

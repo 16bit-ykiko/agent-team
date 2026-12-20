@@ -213,7 +213,23 @@ describe("server auth", () => {
       buildId: "test",
       workspaces: init.workspaces,
     });
-    for (const client of [prod, preview, legacy]) client.ws.close();
+    const target = path.join(base, "app/dist/webview-preview");
+    fs.mkdirSync(path.join(target, ".releases/next"));
+    fs.writeFileSync(path.join(target, ".releases/next/index.html"), "<body>next</body>");
+    fs.writeFileSync(
+      path.join(target, ".tmp"),
+      JSON.stringify({
+        buildId: "next",
+        publishedAt: 2,
+        previous: [{ buildId: "test", retiredAt: 2 }],
+      }),
+    );
+    fs.renameSync(path.join(target, ".tmp"), path.join(target, ".current.json"));
+    const fresh = await connect(route + "ws");
+    const older = await connect(route);
+    expect((await fresh.next("init")).buildId).toBe("next");
+    expect((await older.next("init")).buildId).toBe("test");
+    for (const client of [prod, preview, legacy, fresh, older]) client.ws.close();
     await expect(connect("/preview/deadbeef/ws")).rejects.toThrow();
   });
 
@@ -391,6 +407,10 @@ describe("server websocket", () => {
   it("reads a session on every client once one of them shows it", async () => {
     const phone = await connect();
     const desk = await connect();
+    const ui = await request("/api/ui", { headers: { Cookie: cookie } });
+    const { previews } = JSON.parse(ui.body) as { previews: { id: string }[] };
+    const preview = await connect("/preview/" + previews[0].id + "/ws");
+    await preview.next("init");
     const unread = (init: Record<string, unknown>) =>
       (init.workspaces as Array<{ id: string; unread: number }>).find((w) => w.id === "ws-h")!
         .unread;
@@ -401,6 +421,11 @@ describe("server websocket", () => {
       type: "workspace_seen",
       workspaceId: "ws-h",
     });
+    expect(await preview.next("workspace_seen")).toEqual({
+      type: "workspace_seen",
+      workspaceId: "ws-h",
+    });
+    preview.ws.close();
     await phone.next("workspace_seen");
     phone.ws.close();
     desk.ws.close();

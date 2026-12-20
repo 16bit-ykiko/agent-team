@@ -37,9 +37,11 @@ export function UiBuilds({ build, pendingWork, activeWsId, open, close }: Props)
   const [dismissed, dismiss] = useState<string>();
   const [failure, setFailure] = useState("");
   const [expired, setExpired] = useState(false);
+  const generation = useRef(0);
   const request = useRef<AbortController | null>(null);
   const refresh = useCallback(async () => {
     if (import.meta.env.DEV || document.visibilityState !== "visible" || request.current) return;
+    const started = generation.current;
     const controller = new AbortController();
     request.current = controller;
     const timer = setTimeout(() => controller.abort(), 10000);
@@ -58,7 +60,7 @@ export function UiBuilds({ build, pendingWork, activeWsId, open, close }: Props)
       }
       const data = (await response.json()) as Info;
       if (controller.signal.aborted) return;
-      setLatest(data.current.buildId);
+      if (started === generation.current) setLatest(data.current.buildId);
       setInfo(data);
       setFailure("");
     } catch {
@@ -94,7 +96,8 @@ export function UiBuilds({ build, pendingWork, activeWsId, open, close }: Props)
   useEffect(() => {
     if (open) void refresh();
   }, [open, refresh]);
-  useEffect(() => {
+  useLayoutEffect(() => {
+    generation.current++;
     if (build) setLatest(build.current);
   }, [build]);
 
