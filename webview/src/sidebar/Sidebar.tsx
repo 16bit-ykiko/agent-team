@@ -1,11 +1,11 @@
-import { memo, useState } from "react";
+import { memo, useState, type Ref } from "react";
 import type { Workspace, Project, SystemStatus, SearchHit } from "../state/useServer";
 import { groupWorkspaces, isGroupExpanded, type WorkspaceGroup } from "./groups";
 import { isAgentActive } from "../workspace/agents";
 import { Icon } from "../panels/Icon";
 import { DEFAULT_BRANCH } from "../panels/scope";
 import { formatRelative } from "../format";
-import { SystemStatusPanel } from "./SystemStatusPanel";
+import { SystemStatusPanel, footerDensityFor } from "./SystemStatusPanel";
 import { useArchives } from "./useArchives";
 import { RoleTag } from "../workspace/RoleTag";
 import { NameInput } from "../project/NameInput";
@@ -30,6 +30,10 @@ export interface SidebarProps {
   systemStatus: SystemStatus | null;
   accounts: string[];
   defaultAccount: string | null;
+  sidebarWidth?: number;
+  statusOpen?: boolean;
+  statusButtonRef?: Ref<HTMLButtonElement>;
+  onOpenStatus?: () => void;
   now?: number;
   onSelect: (wsId: string) => void;
   onDelete: (wsId: string) => void;
@@ -331,14 +335,17 @@ export const Sidebar = memo(function Sidebar(p: SidebarProps) {
           <Icon name="chevron" className="ui-previews-entry-chevron" />
         </button>
       )}
-      {p.systemStatus && (
-        <SystemStatusPanel
-          status={p.systemStatus}
-          accounts={p.accounts}
-          defaultAccount={p.defaultAccount}
-          onSetDefault={p.onSetDefaultAccount}
-        />
-      )}
+      <SystemStatusPanel
+        status={p.systemStatus}
+        connected={p.connected}
+        accounts={p.accounts}
+        defaultAccount={p.defaultAccount}
+        now={p.now}
+        density={footerDensityFor(p.sidebarWidth ?? 260)}
+        statusOpen={p.statusOpen}
+        statusButtonRef={p.statusButtonRef}
+        onOpenStatus={p.onOpenStatus}
+      />
     </>
   );
 });

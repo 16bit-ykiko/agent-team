@@ -209,13 +209,27 @@ describe("the lists' type", () => {
     expect(rule(".bp-main > .bp-broken").body).toMatch(/position:\s*sticky/);
   });
 
-  it("keeps Archive project in a short desktop window, and the quota bars in one column", () => {
+  it("keeps Archive project in a short desktop window, and bounds the status footer cleanly", () => {
     const sideways = all.find(
       (r) => r.selectors.includes(".bp-archive") && r.media?.includes("max-height: 500px"),
     )!;
     expect(sideways.media).toContain("(hover: none)");
-    const grid = all.find((r) => r.selectors.includes(".system-status-grid") && !r.media)!;
-    expect(grid.body).toMatch(/grid-template-columns:\s*fit-content\(45%\)/);
+    const footer = all.find((r) => r.selectors.includes(".sidebar-footer") && !r.media)!;
+    expect(footer.body).toMatch(/height:\s*56px/);
+    expect(footer.body).toMatch(/overflow:\s*hidden/);
+    const mobileFooter = all.find(
+      (r) => r.selectors.includes(".sidebar-footer") && r.media === PHONE,
+    )!;
+    expect(mobileFooter.body).toMatch(/height:\s*64px/);
+    const primary = all.find((r) => r.selectors.includes(".status-footer-primary") && !r.media)!;
+    expect(primary.body).toMatch(/grid-template-columns:\s*minmax\(0,\s*1fr\)\s+auto/);
+    const fill = all.find((r) => r.selectors.includes(".status-window-fill") && !r.media)!;
+    expect(fill.body).not.toMatch(/var\(--accent\)/);
+    const mobileSheet = all.find(
+      (r) => r.selectors.includes(".status-popover-layer") && r.media === PHONE,
+    )!;
+    expect(mobileSheet.body).toMatch(/top:\s*var\(--app-offset/);
+    expect(mobileSheet.body).toMatch(/height:\s*var\(--app-height/);
   });
 
   it("ends a card's time, its edge buttons' labels and its agents' icons on one edge", () => {

@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, fireEvent, act } from "@testing-library/react";
 import { EventItem, BannerItem, StepGroup, MessageItem } from "../src/chat/messages";
-import { SystemStatusPanel } from "../src/sidebar/SystemStatusPanel";
+import { SystemStatusPanel, StatusDetails } from "../src/sidebar/SystemStatusPanel";
 import { Sidebar, SidebarProps } from "../src/sidebar/Sidebar";
 import { ConfirmDialog } from "../src/workspace/dialogs";
 import { StreamEvent, Message, AgentInfo, Workspace, SystemStatus } from "../src/state/useServer";
@@ -909,53 +909,67 @@ describe("live thinking", () => {
 });
 
 describe("SystemStatusPanel quota", () => {
+  const NOW = 1_794_000_000_000;
   const status = (quota: SystemStatus["quota"]): SystemStatus =>
-    ({ cpuUsage: 10, memUsed: 1, memTotal: 4, quota }) as SystemStatus;
-  const labels = (quota: SystemStatus["quota"]) =>
+    ({
+      cpuUsage: 1,
+      memUsed: Math.round(5.8 * 1024 ** 3),
+      memTotal: Math.round(62.5 * 1024 ** 3),
+      cpuCores: 32,
+      uptime: 12 * 86400 + 4 * 3600,
+      quota,
+    }) as SystemStatus;
+  const groupNames = (quota: SystemStatus["quota"]) =>
     [
       ...render(
-        <SystemStatusPanel
+        <StatusDetails
           status={status(quota)}
+          connected
           accounts={[]}
           defaultAccount={null}
           onSetDefault={() => {}}
+          now={NOW}
         />,
-      ).container.querySelectorAll(".status-label"),
+      ).container.querySelectorAll(".status-group-name"),
     ].map((e) => e.textContent);
-  const week = { utilization: 0.12, resetsAt: 1794204562 };
+  const week = { utilization: 0.16, resetsAt: Math.floor(NOW / 1000) + 158 * 3600 + 18 * 60 };
 
-  it("names the Codex and agy rows by their pools, alone or beside one Claude login", () => {
-    const codex = { label: "Codex", fiveHour: null, sevenDay: week, fetchedAt: 0 };
-    const local = { label: "local", fiveHour: week, sevenDay: week, fetchedAt: 0 };
-    expect(labels([codex])).toEqual(["CPU", "Mem", "Codex 7d"]);
-    expect(labels([local, codex])).toEqual(["CPU", "Mem", "Opus 5h", "Opus 7d", "Codex 7d"]);
+  it("groups providers without Opus aliasing and reports remaining capacity in footer and details", () => {
+    const codex = { label: "Codex", fiveHour: null, sevenDay: week, fetchedAt: NOW - 120_000 };
+    const local = { label: "local", fiveHour: week, sevenDay: week, fetchedAt: NOW - 120_000 };
+    expect(groupNames([codex])).toEqual(["Codex"]);
+    expect(groupNames([local, codex])).toEqual(["Claude", "Codex"]);
     const gemini = {
       label: "Gemini",
       source: "agy" as const,
-      fiveHour: week,
-      sevenDay: week,
-      fetchedAt: 0,
+      fiveHour: { utilization: 0.01, resetsAt: Math.floor(NOW / 1000) + 4 * 3600 + 30 * 60 },
+      sevenDay: { utilization: 0.05, resetsAt: Math.floor(NOW / 1000) + 157 * 3600 + 56 * 60 },
+      fetchedAt: NOW - 240_000,
     };
     const pool = { ...gemini, label: "agy Claude/GPT" };
-    expect(labels([local, codex, gemini, pool])).toEqual([
-      "CPU",
-      "Mem",
-      "Opus 5h",
-      "Opus 7d",
-      "Codex 7d",
-      "Gemini 5h",
-      "Gemini 7d",
-      "agy Claude/GPT 5h",
-      "agy Claude/GPT 7d",
+    expect(groupNames([local, codex, gemini, pool])).toEqual([
+      "Claude",
+      "Codex",
+      "Gemini",
+      "agy Claude/GPT",
     ]);
-    expect(labels([local, { ...local, label: "work" }, codex])).toEqual([
-      "CPU",
-      "Mem",
-      "local 5h",
-      "local 7d",
-      "work 5h",
-      "work 7d",
-      "Codex 7d",
+    expect(groupNames([local, { ...local, label: "work" }, codex])).toEqual([
+      "Claude · local",
+      "Claude · work",
+      "Codex",
     ]);
+
+    const footer = render(
+      <SystemStatusPanel
+        status={status([codex, gemini])}
+        connected
+        accounts={[]}
+        defaultAccount={null}
+        now={NOW}
+      />,
+    ).container;
+    expect(footer.querySelector(".status-footer-name")?.textContent).toBe("Codex 7d");
+    expect(footer.querySelector(".status-footer-pct")?.textContent).toBe("84% left");
+    expect(footer.querySelector(".status-footer-host")?.textContent).toBe("CPU 1% · Mem 9%");
   });
 });

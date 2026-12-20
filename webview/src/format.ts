@@ -3,6 +3,52 @@ export function formatBytes(bytes: number): string {
   return gb >= 1 ? `${gb.toFixed(1)} GB` : `${(bytes / (1024 * 1024)).toFixed(0)} MB`;
 }
 
+const COMPACT_BYTE_UNITS = ["B", "KB", "MB", "GB", "TB"] as const;
+
+function compactByteUnit(bytes: number): { value: number; unitIndex: number } {
+  let value = bytes;
+  let unitIndex = 0;
+  while (unitIndex < COMPACT_BYTE_UNITS.length - 1 && value >= 1024) {
+    value /= 1024;
+    unitIndex++;
+  }
+  if (unitIndex > 0 && unitIndex < COMPACT_BYTE_UNITS.length - 1) {
+    const rounded = Math.round(value * 10) / 10;
+    if (rounded >= 1024) {
+      value = rounded / 1024;
+      unitIndex++;
+    }
+  }
+  return { value, unitIndex };
+}
+
+function formatCompactNumber(value: number, unitIndex: number): string {
+  if (unitIndex === 0) return String(Math.round(value));
+  return (Math.round(value * 10) / 10).toFixed(1).replace(/\.0$/, "");
+}
+
+export function formatCompactBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) return "—";
+  if (bytes === 0) return "0 B";
+  const { value, unitIndex } = compactByteUnit(bytes);
+  return `${formatCompactNumber(value, unitIndex)} ${COMPACT_BYTE_UNITS[unitIndex]}`;
+}
+
+export function formatCompactBytePair(used: number, total: number): string {
+  if (!Number.isFinite(used) || !Number.isFinite(total) || used < 0 || total <= 0) return "—";
+  const totalUnit = compactByteUnit(total);
+  const totalUnitName = COMPACT_BYTE_UNITS[totalUnit.unitIndex];
+  const totalStr = formatCompactNumber(totalUnit.value, totalUnit.unitIndex);
+  if (used === 0) return `0 / ${totalStr} ${totalUnitName}`;
+  const usedUnit = compactByteUnit(used);
+  if (usedUnit.unitIndex === totalUnit.unitIndex) {
+    const usedStr = formatCompactNumber(usedUnit.value, usedUnit.unitIndex);
+    return `${usedStr} / ${totalStr} ${totalUnitName}`;
+  }
+  const usedStr = formatCompactNumber(usedUnit.value, usedUnit.unitIndex);
+  return `${usedStr} ${COMPACT_BYTE_UNITS[usedUnit.unitIndex]} / ${totalStr} ${totalUnitName}`;
+}
+
 // A file's size: 812 B, 2.0 KB, 3.4 MB.
 export function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -17,13 +63,35 @@ export function utf8Length(text: string): number {
 
 // Quota windows reset at a unix timestamp (seconds).
 export function formatResetTime(resetsAt: number, now = Date.now()): string {
+  if (!Number.isFinite(resetsAt) || resetsAt <= 0 || !Number.isFinite(now)) return "—";
   const delta = resetsAt * 1000 - now;
   if (delta <= 0) return "now";
-  const mins = Math.floor(delta / 60000);
-  if (mins < 60) return `${mins}m`;
-  const hours = Math.floor(mins / 60);
-  const remMins = mins % 60;
-  return remMins > 0 ? `${hours}h${remMins}m` : `${hours}h`;
+  if (delta < 60_000) return "<1m";
+  const totalMins = Math.floor(delta / 60_000);
+  if (totalMins < 60) return `${totalMins}m`;
+  const totalHours = Math.floor(totalMins / 60);
+  if (totalHours < 24) {
+    const remMins = totalMins % 60;
+    return remMins > 0 ? `${totalHours}h ${remMins}m` : `${totalHours}h`;
+  }
+  const days = Math.floor(totalHours / 24);
+  const remHours = totalHours % 24;
+  return remHours > 0 ? `${days}d ${remHours}h` : `${days}d`;
+}
+
+export function formatUptime(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return "—";
+  if (seconds < 60) return "<1m";
+  const totalMins = Math.floor(seconds / 60);
+  if (totalMins < 60) return `${totalMins}m`;
+  const totalHours = Math.floor(totalMins / 60);
+  if (totalHours < 24) {
+    const remMins = totalMins % 60;
+    return remMins > 0 ? `${totalHours}h ${remMins}m` : `${totalHours}h`;
+  }
+  const days = Math.floor(totalHours / 24);
+  const remHours = totalHours % 24;
+  return remHours > 0 ? `${days}d ${remHours}h` : `${days}d`;
 }
 
 // "3d ago", "2h ago", "just now" — for sidebar recency labels.

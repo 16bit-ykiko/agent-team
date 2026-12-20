@@ -2,10 +2,13 @@
 import { describe, it, expect } from "vitest";
 import {
   formatSize,
+  formatCompactBytes,
+  formatCompactBytePair,
   formatDuration,
   formatRunTime,
   formatRelative,
   formatResetTime,
+  formatUptime,
   formatTokens,
   shortModel,
 } from "../src/format";
@@ -25,11 +28,68 @@ describe("formatRelative", () => {
 });
 
 describe("formatResetTime", () => {
-  it("formats the remaining time until a unix-seconds reset", () => {
-    expect(formatResetTime(NOW / 1000 - 1, NOW)).toBe("now");
-    expect(formatResetTime(NOW / 1000 + 30 * 60, NOW)).toBe("30m");
-    expect(formatResetTime(NOW / 1000 + 90 * 60, NOW)).toBe("1h30m");
-    expect(formatResetTime(NOW / 1000 + 120 * 60, NOW)).toBe("2h");
+  it("formats the remaining time until a unix-seconds reset with day and space rules", () => {
+    const base = NOW / 1000;
+    expect(formatResetTime(0, NOW)).toBe("—");
+    expect(formatResetTime(-10, NOW)).toBe("—");
+    expect(formatResetTime(Number.NaN, NOW)).toBe("—");
+    expect(formatResetTime(Number.POSITIVE_INFINITY, NOW)).toBe("—");
+    expect(formatResetTime(base, NOW)).toBe("now");
+    expect(formatResetTime(base - 1, NOW)).toBe("now");
+    expect(formatResetTime(base + 1, NOW)).toBe("<1m");
+    expect(formatResetTime(base + 59, NOW)).toBe("<1m");
+    expect(formatResetTime(base + 60, NOW)).toBe("1m");
+    expect(formatResetTime(base + 30 * 60, NOW)).toBe("30m");
+    expect(formatResetTime(base + 59 * 60 + 59, NOW)).toBe("59m");
+    expect(formatResetTime(base + 60 * 60, NOW)).toBe("1h");
+    expect(formatResetTime(base + 90 * 60, NOW)).toBe("1h 30m");
+    expect(formatResetTime(base + 120 * 60, NOW)).toBe("2h");
+    expect(formatResetTime(base + 4 * 3600 + 30 * 60, NOW)).toBe("4h 30m");
+    expect(formatResetTime(base + 23 * 3600 + 59 * 60, NOW)).toBe("23h 59m");
+    expect(formatResetTime(base + 24 * 3600, NOW)).toBe("1d");
+    expect(formatResetTime(base + 25 * 3600, NOW)).toBe("1d 1h");
+    expect(formatResetTime(base + 158 * 3600 + 18 * 60, NOW)).toBe("6d 14h");
+    expect(formatResetTime(base + 157 * 3600 + 56 * 60, NOW)).toBe("6d 13h");
+    expect(formatResetTime(base + 168 * 3600, NOW)).toBe("7d");
+  });
+});
+
+describe("formatCompactBytes and formatCompactBytePair", () => {
+  const KiB = 1024;
+  const MiB = 1024 * KiB;
+  const GiB = 1024 * MiB;
+  const TiB = 1024 * GiB;
+
+  it("formats compact single byte quantities and invalid values", () => {
+    expect(formatCompactBytes(0)).toBe("0 B");
+    expect(formatCompactBytes(812)).toBe("812 B");
+    expect(formatCompactBytes(2 * KiB)).toBe("2 KB");
+    expect(formatCompactBytes(768 * MiB)).toBe("768 MB");
+    expect(formatCompactBytes(5.8 * GiB)).toBe("5.8 GB");
+    expect(formatCompactBytes(32 * GiB)).toBe("32 GB");
+    expect(formatCompactBytes(62.5 * GiB)).toBe("62.5 GB");
+    expect(formatCompactBytes(1.5 * TiB)).toBe("1.5 TB");
+    expect(formatCompactBytes(-1)).toBe("—");
+    expect(formatCompactBytes(Number.NaN)).toBe("—");
+  });
+
+  it("shares units when in the same scale and keeps separate units across boundaries", () => {
+    expect(formatCompactBytePair(5.8 * GiB, 62.5 * GiB)).toBe("5.8 / 62.5 GB");
+    expect(formatCompactBytePair(12 * GiB, 32 * GiB)).toBe("12 / 32 GB");
+    expect(formatCompactBytePair(768 * MiB, 16 * GiB)).toBe("768 MB / 16 GB");
+    expect(formatCompactBytePair(0, 16 * GiB)).toBe("0 / 16 GB");
+    expect(formatCompactBytePair(100, 0)).toBe("—");
+    expect(formatCompactBytePair(-5, 16 * GiB)).toBe("—");
+  });
+});
+
+describe("formatUptime", () => {
+  it("formats server uptime compactly", () => {
+    expect(formatUptime(-1)).toBe("—");
+    expect(formatUptime(42)).toBe("<1m");
+    expect(formatUptime(45 * 60)).toBe("45m");
+    expect(formatUptime(3 * 3600 + 12 * 60)).toBe("3h 12m");
+    expect(formatUptime(12 * 86400 + 4 * 3600)).toBe("12d 4h");
   });
 });
 

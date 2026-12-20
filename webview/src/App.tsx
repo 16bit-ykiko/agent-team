@@ -1,9 +1,11 @@
-import { lazy, useCallback, useMemo, useRef, useState } from "react";
+import { lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useServer } from "./state/useServer";
 import { SidePanel } from "./panels/SidePanel";
 import { Rail } from "./panels/Rail";
 import { Icon } from "./panels/Icon";
 import { UiBuilds } from "./shell/UiBuilds";
+import { StatusPopover, type StatusPopoverTab } from "./shell/StatusPopover";
+import { StatusDetails } from "./sidebar/SystemStatusPanel";
 import { LazyView } from "./shell/LazyView";
 import type { CodeQuote } from "./panels/FilesPanel";
 import { SessionLinkContext } from "./chat/messages";
@@ -34,6 +36,13 @@ export function App() {
   const [picker, setPicker] = useState(false);
   const openPreviews = useCallback(() => setPicker(true), []);
   const closePreviews = useCallback(() => setPicker(false), []);
+  const statusButtonRef = useRef<HTMLButtonElement>(null);
+  const [statusSurface, setStatusSurface] = useState<{
+    tab: StatusPopoverTab;
+    anchor: HTMLElement | null;
+    placement: "sidebar" | "header";
+  } | null>(null);
+  const closeStatusSurface = useCallback(() => setStatusSurface(null), []);
   const {
     workspaces,
     projects,
@@ -59,6 +68,17 @@ export function App() {
     onCreateWorkspaceIn,
     onPurgeArchived,
   } = overlays;
+  const toggleStatusSurface = useCallback(() => {
+    closeAgentPopover();
+    setStatusSurface((cur) =>
+      cur && cur.placement === "sidebar" && cur.tab === "status"
+        ? null
+        : { tab: "status", anchor: statusButtonRef.current, placement: "sidebar" },
+    );
+  }, [closeAgentPopover]);
+  useEffect(() => {
+    if (overlays.agentPopover) setStatusSurface(null);
+  }, [overlays.agentPopover]);
   const {
     activeWsId,
     activeWs,
@@ -185,6 +205,10 @@ export function App() {
             systemStatus={systemStatus}
             accounts={accounts}
             defaultAccount={defaultAccount}
+            sidebarWidth={sidebarWidth}
+            statusOpen={statusSurface?.tab === "status"}
+            statusButtonRef={statusButtonRef}
+            onOpenStatus={toggleStatusSurface}
             onSelect={onSelectWorkspace}
             onDelete={onDeleteWorkspace}
             onDeleteProject={askDeleteProject}
@@ -315,6 +339,25 @@ export function App() {
           </SidePanel>
         )}
         {activeWs && <Rail className="side-rail" items={railItems} />}
+
+        <StatusPopover
+          open={statusSurface !== null}
+          tab={statusSurface?.tab ?? "status"}
+          onTabChange={(tab) => setStatusSurface((cur) => (cur ? { ...cur, tab } : null))}
+          hasPreviewsTab={false}
+          anchor={statusSurface?.anchor ?? null}
+          placement={statusSurface?.placement ?? "sidebar"}
+          onClose={closeStatusSurface}
+          statusContent={
+            <StatusDetails
+              status={systemStatus}
+              connected={connected}
+              accounts={accounts}
+              defaultAccount={defaultAccount}
+              onSetDefault={setDefaultAccount}
+            />
+          }
+        />
 
         <AppOverlays
           overlays={overlays}
