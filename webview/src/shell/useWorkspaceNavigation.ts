@@ -1,11 +1,10 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from "react";
 import { AUTO_RELOAD } from "../state/useServer";
 import { groupWorkspaces } from "../sidebar/groups";
-import type { Server } from "../state/useServer";
+import type { Server, Workspace } from "../state/useServer";
 
 export function useWorkspaceNavigation(
-  { workspaces, projects, startReplayDemo, deleteWorkspace, connected, markSeen }: Server,
-  boardProjectId: string | null,
+  { workspaces, projects, startReplayDemo, deleteWorkspace }: Server,
   closeAgentPopover: () => void,
   setNotice: (msg: string) => void,
 ) {
@@ -138,33 +137,14 @@ export function useWorkspaceNavigation(
     setActiveWsId(wsId);
     setSidebarOpen(false);
   }, [startReplayDemo]);
-  // The session on screen is read on every device, also when a turn of it
-  // ends; a page in the background or out of focus reads nothing.
-  const attended = usePageAttended();
-  const hasActive = !!activeWs;
-  const activeBusy = activeWs?.agents.some((a) => a.busy) ?? false;
-  const needsMark = (activeWs?.unread ?? 0) > 0;
-  // What was last marked: the session and whether it ran. Marked again when
-  // it has unread messages (a mark lost with a dead socket comes back after
-  // the reconnect), when a turn of it starts or ends, and on coming back.
-  const marked = useRef("");
-  useEffect(() => {
-    // The board covers the session.
-    if (!activeWsId || !hasActive || !attended || !connected || boardProjectId) {
-      marked.current = "";
-      return;
-    }
-    const key = `${activeWsId} ${activeBusy}`;
-    if (!needsMark && key === marked.current) return;
-    marked.current = key;
-    markSeen(activeWsId);
+  const clearFinished = useCallback((wsId: string) => {
     setFinishedStatus((prev) => {
-      if (!(activeWsId in prev)) return prev;
+      if (!(wsId in prev)) return prev;
       const next = { ...prev };
-      delete next[activeWsId];
+      delete next[wsId];
       return next;
     });
-  }, [activeWsId, hasActive, needsMark, activeBusy, attended, connected, boardProjectId, markSeen]);
+  }, []);
 
   // A session another device showed is no longer "finished" here either.
   const seenTicks = useRef<Record<string, number>>({});
@@ -235,11 +215,40 @@ export function useWorkspaceNavigation(
     groupOverrides,
     toggleGroup,
     finishedStatus,
+    clearFinished,
     onSelectWorkspace,
     openWorkspace,
     onDeleteWorkspace,
     onReplayDemo,
   };
+}
+
+// Marks the active session read when its Chat surface is actually visible and
+// attended. Skips when Board, desktop Editor-only, or mobile full-screen
+// document view covers the Chat so unread counts stay accurate.
+export function useWorkspaceMarkSeen(
+  activeWs: Workspace | undefined,
+  connected: boolean,
+  chatHidden: boolean,
+  markSeen: (wsId: string) => void,
+  clearFinished: (wsId: string) => void,
+) {
+  const attended = usePageAttended();
+  const activeWsId = activeWs?.id ?? null;
+  const activeBusy = activeWs?.agents.some((a) => a.busy) ?? false;
+  const needsMark = (activeWs?.unread ?? 0) > 0;
+  const marked = useRef("");
+  useEffect(() => {
+    if (!activeWsId || !attended || !connected || chatHidden) {
+      marked.current = "";
+      return;
+    }
+    const key = `${activeWsId} ${activeBusy}`;
+    if (!needsMark && key === marked.current) return;
+    marked.current = key;
+    markSeen(activeWsId);
+    clearFinished(activeWsId);
+  }, [activeWsId, needsMark, activeBusy, attended, connected, chatHidden, markSeen, clearFinished]);
 }
 // The page is in front of the user: visible, focused, and touched in the
 // last few minutes (a desktop left on reads nothing for the phone).

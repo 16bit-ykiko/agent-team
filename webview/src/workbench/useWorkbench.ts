@@ -1,0 +1,842 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { parseFileRef, type FileRef } from "../chat/fileRef";
+import type { Project, Workspace } from "../state/useServer";
+import {
+  CHAT_MIN,
+  EXTERNAL_ROOT_ID,
+  SIDEBAR_DEFAULT,
+  SIDEBAR_MIN,
+  activateTabInGroup,
+  closeOtherTabsInGroup,
+  closeTabInGroup,
+  computeLayout,
+  emptyEditorGroup,
+  fallbackRootsFromWorkspaces,
+  normalizePosixPath,
+  openTabInGroup,
+  pinTabInGroup,
+  resolveRootForPath,
+  scopeMapKey,
+  setTabModeInGroup,
+  type DiffComparison,
+  type DocumentRef,
+  type DocumentViewMode,
+  type EditorGroup,
+  type EditorScope,
+  type EditorTab,
+  type FileRootDescriptor,
+  type InlineSectionsState,
+  type OpenTabRequest,
+  type WorkbenchLayoutMode,
+} from "./model";
+import {
+  loadLayoutState,
+  loadScopeState,
+  loadSessionActiveTab,
+  saveLayoutState,
+  saveScopeState,
+  saveSessionActiveTab,
+} from "./persistence";
+
+export interface RevealRequest {
+  rootId: string;
+  path: string;
+  seq: number;
+}
+
+const CLOSED_SECTIONS: InlineSectionsState = { changesOpen: false, filesOpen: false };
+
+export interface WorkbenchController {
+  inlineSections: InlineSectionsState;
+  toggleInlineSection: (section: "changes" | "files") => void;
+  openInlineSection: (section: "changes" | "files") => void;
+  sidebarCollapsed: boolean;
+  setSidebarCollapsed: (collapsed: boolean) => void;
+  toggleSidebarCollapsed: () => void;
+  layoutMode: WorkbenchLayoutMode;
+  setLayoutMode: (mode: WorkbenchLayoutMode) => void;
+  layout: ReturnType<typeof computeLayout>;
+  chatHidden: boolean;
+  roots: FileRootDescriptor[];
+  activeRoot: FileRootDescriptor | null;
+  rootsApiSupported: boolean;
+  activeScope: EditorScope | null;
+  group: EditorGroup;
+  activeTab: EditorTab | null;
+  quickOpenOpen: boolean;
+  openQuickOpen: () => void;
+  closeQuickOpen: () => void;
+  revealRequest: RevealRequest | null;
+  revealInExplorer: (rootId: string, relPath: string) => void;
+  openDocument: (req: OpenTabRequest) => void;
+  openDiff: (params: {
+    rootId: string;
+    path: string;
+    oldPath?: string;
+    comparison: DiffComparison;
+    against?: string;
+    sourceWsId: string;
+    rootLabel?: string;
+    pin?: boolean;
+  }) => void;
+  openFileRef: (sourceWsId: string, ref: FileRef, opts?: { pin?: boolean }) => void;
+  fileOpener: (wsId: string) => (ref: string) => void;
+  activateTab: (tabId: string) => void;
+  pinTab: (tabId: string) => void;
+  closeTab: (tabId: string) => void;
+  closeOtherTabs: (tabId: string) => void;
+  setTabMode: (tabId: string, mode: DocumentViewMode) => void;
+  setExpandedDirectories: (dirs: string[]) => void;
+  onSidebarResizeStart: (e: React.PointerEvent) => void;
+  onChatResizeStart: (e: React.PointerEvent) => void;
+  adjustSidebarWidth: (delta: number) => void;
+  adjustChatWidth: (delta: number) => void;
+  resetSidebarWidth: () => void;
+  resetChatWidth: () => void;
+  revealComposer: () => void;
+  diffRefreshSeq: number;
+  bumpDiffRefresh: () => void;
+  knownFilesByRoot: React.RefObject<Map<string, Set<string>>>;
+  rememberKnownFiles: (rootId: string, paths: string[]) => void;
+}
+
+export function useWorkbench(params: {
+  activeWs: Workspace | undefined;
+  activeProject: Project | undefined;
+  workspaces: Workspace[];
+  boardOpen: boolean;
+  openSidebarOverlay: () => void;
+  closeMobileDrawer: () => void;
+}): WorkbenchController {
+  const { activeWs, activeProject, workspaces, boardOpen, openSidebarOverlay, closeMobileDrawer } =
+    params;
+  const activeWsId = activeWs?.id ?? null;
+
+  const initialLayout = useMemo(() => loadLayoutState(), []);
+  const [sectionsByWs, setSectionsByWs] = useState<Record<string, InlineSectionsState>>({});
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(initialLayout.sidebarCollapsed);
+  const [sidebarWidth, setSidebarWidth] = useState<number>(initialLayout.sidebarWidth);
+  const [chatWidth, setChatWidth] = useState<number | null>(initialLayout.chatWidth);
+  const [layoutMode, setLayoutModeState] = useState<WorkbenchLayoutMode>(initialLayout.layoutMode);
+  const [quickOpenOpen, setQuickOpenOpen] = useState(false);
+  const [workbenchEngaged, setWorkbenchEngaged] = useState(
+    () => initialLayout.layoutMode !== "chat",
+  );
+  const [revealRequest, setRevealRequest] = useState<RevealRequest | null>(null);
+  const [diffRefreshSeq, setDiffRefreshSeq] = useState(0);
+  const bumpDiffRefresh = useCallback(() => setDiffRefreshSeq((n) => n + 1), []);
+  const revealSeqRef = useRef(0);
+
+  const inlineSections = activeWsId
+    ? (sectionsByWs[activeWsId] ?? CLOSED_SECTIONS)
+    : CLOSED_SECTIONS;
+
+  const [viewport, setViewport] = useState(() => ({
+    width: window.innerWidth,
+    height: window.innerHeight,
+  }));
+  useEffect(() => {
+    const onResize = () => setViewport({ width: window.innerWidth, height: window.innerHeight });
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  // Persist layout metadata whenever it changes.
+  useEffect(() => {
+    saveLayoutState({
+      sidebarWidth,
+      chatWidth,
+      sidebarCollapsed,
+      layoutMode,
+    });
+  }, [sidebarWidth, chatWidth, sidebarCollapsed, layoutMode]);
+
+  // Fallback roots synthesized deterministically from workspace list.
+  const fallbackRoots = useMemo(
+    () => fallbackRootsFromWorkspaces(activeWs, workspaces),
+    [activeWs, workspaces],
+  );
+
+  // Server-authorized roots per workspace (with graceful fallback when running
+  // against an older backend lacking GET /api/files/roots).
+  const [serverRoots, setServerRoots] = useState<{
+    wsId: string;
+    roots: FileRootDescriptor[];
+    activeRootId: string | null;
+  } | null>(null);
+  const [rootsApiSupported, setRootsApiSupported] = useState(false);
+
+  const rootsKey = useMemo(
+    () => fallbackRoots.map((r) => `${r.path}\0${r.branch ?? ""}`).join("\n"),
+    [fallbackRoots],
+  );
+
+  // Only query /api/files/roots once the user actually engages the workbench
+  // (Explorer, Changes, Quick Open, or opening a document) so fresh Chat-only
+  // boots perform zero extra workbench network requests.
+  useEffect(() => {
+    if (!activeWsId || !workbenchEngaged) {
+      return;
+    }
+    let cancelled = false;
+    fetch(`api/files/roots?ws=${encodeURIComponent(activeWsId)}`)
+      .then(async (res) => {
+        if (cancelled) return;
+        if (!res.ok) {
+          if (res.status === 404) setRootsApiSupported(false);
+          return;
+        }
+        const body = (await res.json()) as {
+          roots?: FileRootDescriptor[];
+          activeRootId?: string | null;
+        };
+        if (cancelled || !Array.isArray(body.roots)) return;
+        setRootsApiSupported(true);
+        setServerRoots({
+          wsId: activeWsId,
+          roots: body.roots,
+          activeRootId: body.activeRootId ?? body.roots[0]?.id ?? null,
+        });
+      })
+      .catch(() => {
+        // Offline or legacy backend: fall back quietly to workspace-derived roots.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeWsId, rootsKey, workbenchEngaged]);
+
+  // Freeze root ordering per project/workspace so streaming agents never jump folders.
+  // Keep server roots active across sibling workspaces already authorized in the
+  // same root set so switching sessions in one checkout never flickers through fallback.
+  const rootOrderRef = useRef<Map<string, string[]>>(new Map());
+  const serverRootsMatchesActive =
+    !!serverRoots &&
+    serverRoots.roots.length > 0 &&
+    (serverRoots.wsId === activeWsId ||
+      (!!activeWsId && serverRoots.roots.some((r) => r.workspaceIds.includes(activeWsId))));
+  const rawRoots = serverRootsMatchesActive ? serverRoots.roots : fallbackRoots;
+
+  const roots = useMemo(() => {
+    const bucket = activeProject?.id ?? activeWsId ?? "_";
+    const order = rootOrderRef.current.get(bucket) ?? [];
+    const nextOrder = order.slice();
+    for (const r of rawRoots) {
+      if (!nextOrder.includes(r.path)) nextOrder.push(r.path);
+    }
+    rootOrderRef.current.set(bucket, nextOrder);
+    const rank = new Map(nextOrder.map((p, i) => [p, i]));
+    return [...rawRoots].sort((a, b) => (rank.get(a.path) ?? 999) - (rank.get(b.path) ?? 999));
+  }, [rawRoots, activeProject?.id, activeWsId]);
+
+  const activeRoot = useMemo(() => {
+    if (!roots.length) return null;
+    if (serverRoots && serverRoots.wsId === activeWsId && serverRoots.activeRootId) {
+      const hit = roots.find((r) => r.id === serverRoots.activeRootId);
+      if (hit) return hit;
+    }
+    if (activeWsId) {
+      const owned = roots.find((r) => r.workspaceIds.includes(activeWsId));
+      if (owned) return owned;
+    }
+    return roots[0] ?? null;
+  }, [roots, serverRoots, activeWsId]);
+
+  const activeProjectId = activeProject?.id;
+  const activeWsHostId = activeWs?.hostId || "local";
+  const activeRootId = activeRoot?.id ?? null;
+
+  const activeScope = useMemo<EditorScope | null>(() => {
+    if (!activeWsId || !activeRootId) return null;
+    return {
+      hostId: activeWsHostId,
+      ...(activeProjectId && { projectId: activeProjectId }),
+      rootId: activeRootId,
+    };
+  }, [activeWsId, activeWsHostId, activeProjectId, activeRootId]);
+
+  const activeScopeKey = activeScope ? scopeMapKey(activeScope) : null;
+
+  // Per-checkout tab groups, lazily hydrated from localStorage.
+  const [groups, setGroups] = useState<Record<string, EditorGroup>>({});
+  const sessionTabsRef = useRef<Record<string, string | null>>({});
+
+  const group = useMemo(() => {
+    if (!activeScope || !activeScopeKey) return emptyEditorGroup();
+    return groups[activeScopeKey] ?? loadScopeState(activeScope);
+  }, [activeScope, activeScopeKey, groups]);
+
+  // Ensure scope state is materialized, merge any temporary fallback-scope
+  // tabs onto persisted server scope state without losing saved pinned tabs,
+  // and restore per-session preferred active tabs once the real scope resolves.
+  const prevWsIdRef = useRef<string | null>(activeWsId);
+  const prevScopeKeyRef = useRef<string | null>(activeScopeKey);
+  const pendingSessionRestoreRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!activeScope || !activeScopeKey || !activeWsId) return;
+    const switchedSession = prevWsIdRef.current !== activeWsId;
+    const prevScopeKey = prevScopeKeyRef.current;
+    prevWsIdRef.current = activeWsId;
+    prevScopeKeyRef.current = activeScopeKey;
+    if (switchedSession) pendingSessionRestoreRef.current = activeWsId;
+
+    const isServerScope = !activeScope.rootId.startsWith("local-");
+
+    setGroups((prev) => {
+      let current = prev[activeScopeKey] ?? loadScopeState(activeScope);
+      const migratingFromFallback =
+        !switchedSession &&
+        prevScopeKey &&
+        prevScopeKey !== activeScopeKey &&
+        prevScopeKey.includes(":local-") &&
+        isServerScope &&
+        prev[prevScopeKey];
+
+      if (migratingFromFallback) {
+        const oldGroup = prev[prevScopeKey];
+        const fallbackIdToPath = new Map(fallbackRoots.map((r) => [r.id, r.path]));
+        const remapDir = (d: string): string => {
+          const cut = d.indexOf(":");
+          if (cut < 0) return d;
+          const oldId = d.slice(0, cut);
+          const rel = d.slice(cut + 1);
+          const fbPath = fallbackIdToPath.get(oldId);
+          if (!fbPath) return d;
+          const abs = rel ? `${fbPath}/${rel}` : fbPath;
+          const matched = resolveRootForPath(abs, roots);
+          if (!matched) return d;
+          return `${matched.root.id}:${matched.relPath === "." ? "" : matched.relPath}`;
+        };
+        const remapTab = (t: EditorTab): EditorTab => {
+          const fbPath = fallbackIdToPath.get(t.document.rootId);
+          const abs = t.document.absPath ?? (fbPath ? `${fbPath}/${t.document.path}` : undefined);
+          const matched = abs ? resolveRootForPath(abs, roots) : null;
+          if (!matched || matched.relPath === ".") return t;
+          const nextRootId = matched.root.id;
+          const nextPath = matched.relPath;
+          const nextId =
+            t.kind === "diff"
+              ? `diff:${t.comparison ?? "branch"}:${nextRootId}:${nextPath}`
+              : `${nextRootId}:${nextPath}`;
+          return {
+            ...t,
+            id: nextId,
+            document: {
+              ...t.document,
+              rootId: nextRootId,
+              path: nextPath,
+              absPath: abs,
+              rootLabel: matched.root.label,
+              external: false,
+              crossWorktree: nextRootId !== activeScope.rootId,
+            },
+          };
+        };
+
+        let merged = current;
+        let lastMigratedActiveId: string | null = null;
+        for (const oldTab of oldGroup.tabs) {
+          const remapped = remapTab(oldTab);
+          merged = openTabInGroup(merged, {
+            document: remapped.document,
+            kind: remapped.kind,
+            mode: remapped.mode,
+            pin: remapped.pinned,
+            comparison: remapped.comparison,
+            oldPath: remapped.oldPath,
+            against: remapped.against,
+            line: remapped.line,
+            endLine: remapped.endLine,
+          });
+          if (oldTab.id === oldGroup.activeTabId) lastMigratedActiveId = remapped.id;
+        }
+        if (lastMigratedActiveId && merged.tabs.some((t) => t.id === lastMigratedActiveId)) {
+          merged = activateTabInGroup(merged, lastMigratedActiveId);
+        }
+        const mergedDirs = Array.from(
+          new Set([...merged.expandedDirectories, ...oldGroup.expandedDirectories.map(remapDir)]),
+        );
+        current = { ...merged, expandedDirectories: mergedDirs };
+        if (oldGroup.tabs.some((t) => t.pinned) || oldGroup.expandedDirectories.length > 0) {
+          saveScopeState(activeScope, current);
+        }
+      }
+
+      let next = current;
+      if (pendingSessionRestoreRef.current === activeWsId) {
+        const preferred =
+          activeWsId in sessionTabsRef.current
+            ? sessionTabsRef.current[activeWsId]
+            : loadSessionActiveTab(activeWsId);
+        if (preferred && current.tabs.some((t) => t.id === preferred)) {
+          next = activateTabInGroup(current, preferred);
+          pendingSessionRestoreRef.current = null;
+        } else if (isServerScope || !workbenchEngaged) {
+          pendingSessionRestoreRef.current = null;
+        }
+      }
+
+      if (prev[activeScopeKey] === next) return prev;
+      return { ...prev, [activeScopeKey]: next };
+    });
+
+    // Switching sessions always reveals destination Chat, restoring Split when appropriate.
+    if (switchedSession) {
+      setLayoutModeState((cur) => {
+        if (cur !== "editor") return cur;
+        const current = groups[activeScopeKey] ?? loadScopeState(activeScope);
+        return current.tabs.length > 0 ? "split" : "chat";
+      });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- intentionally runs when active workspace or checkout scope changes
+  }, [activeWsId, activeScopeKey]);
+
+  const updateActiveGroup = useCallback(
+    (updater: (g: EditorGroup) => EditorGroup, opts?: { autoCloseEmpty?: boolean }) => {
+      if (!activeScope || !activeScopeKey) return;
+      setGroups((prev) => {
+        const cur = prev[activeScopeKey] ?? loadScopeState(activeScope);
+        const next = updater(cur);
+        if (next === cur) return prev;
+        saveScopeState(activeScope, next);
+        if (activeWsId) {
+          sessionTabsRef.current[activeWsId] = next.activeTabId;
+          saveSessionActiveTab(activeWsId, next.activeTabId);
+        }
+        if (opts?.autoCloseEmpty && next.tabs.length === 0) {
+          setLayoutModeState("chat");
+        }
+        return { ...prev, [activeScopeKey]: next };
+      });
+    },
+    [activeScope, activeScopeKey, activeWsId],
+  );
+
+  const activeTab = useMemo(
+    () => (group.activeTabId ? (group.tabs.find((t) => t.id === group.activeTabId) ?? null) : null),
+    [group.tabs, group.activeTabId],
+  );
+
+  const layout = useMemo(
+    () =>
+      computeLayout({
+        viewportWidth: viewport.width,
+        viewportHeight: viewport.height,
+        layoutMode,
+        hasActiveTab: !!activeTab,
+        sidebarCollapsed,
+        sidebarWidth,
+        chatWidth,
+      }),
+    [
+      viewport.width,
+      viewport.height,
+      layoutMode,
+      activeTab,
+      sidebarCollapsed,
+      sidebarWidth,
+      chatWidth,
+    ],
+  );
+
+  const chatHidden = boardOpen || !layout.showChat;
+
+  const toggleInlineSection = useCallback(
+    (section: "changes" | "files") => {
+      if (!activeWsId) return;
+      setSectionsByWs((prev) => {
+        const cur = prev[activeWsId] ?? CLOSED_SECTIONS;
+        const nextVal = section === "changes" ? !cur.changesOpen : !cur.filesOpen;
+        if (nextVal) setWorkbenchEngaged(true);
+        return {
+          ...prev,
+          [activeWsId]:
+            section === "changes"
+              ? { ...cur, changesOpen: nextVal }
+              : { ...cur, filesOpen: nextVal },
+        };
+      });
+    },
+    [activeWsId],
+  );
+
+  const openInlineSection = useCallback(
+    (section: "changes" | "files") => {
+      if (!activeWsId) return;
+      setWorkbenchEngaged(true);
+      setSidebarCollapsed(false);
+      setSectionsByWs((prev) => {
+        const cur = prev[activeWsId] ?? CLOSED_SECTIONS;
+        return {
+          ...prev,
+          [activeWsId]:
+            section === "changes" ? { ...cur, changesOpen: true } : { ...cur, filesOpen: true },
+        };
+      });
+    },
+    [activeWsId],
+  );
+
+  const toggleSidebarCollapsed = useCallback(() => {
+    setSidebarCollapsed((c) => !c);
+  }, []);
+
+  const setLayoutMode = useCallback(
+    (mode: WorkbenchLayoutMode) => {
+      if (mode !== "chat" && !activeTab) return;
+      setLayoutModeState(mode);
+    },
+    [activeTab],
+  );
+
+  const openDocument = useCallback(
+    (req: OpenTabRequest) => {
+      setWorkbenchEngaged(true);
+      updateActiveGroup((g) => openTabInGroup(g, req));
+      setLayoutModeState((cur) => (cur === "chat" ? "split" : cur));
+      closeMobileDrawer();
+    },
+    [updateActiveGroup, closeMobileDrawer],
+  );
+
+  const openDiff = useCallback(
+    (p: {
+      rootId: string;
+      path: string;
+      oldPath?: string;
+      comparison: DiffComparison;
+      against?: string;
+      sourceWsId: string;
+      rootLabel?: string;
+      pin?: boolean;
+    }) => {
+      const rootObj = roots.find((r) => r.id === p.rootId);
+      const doc: DocumentRef = {
+        rootId: p.rootId,
+        path: p.path,
+        sourceWsId: p.sourceWsId,
+        absPath: rootObj ? `${rootObj.path}/${p.path}` : undefined,
+        rootLabel: p.rootLabel ?? rootObj?.label,
+        crossWorktree: !!activeRoot && p.rootId !== activeRoot.id,
+      };
+      openDocument({
+        document: doc,
+        kind: "diff",
+        comparison: p.comparison,
+        oldPath: p.oldPath,
+        against: p.against,
+        pin: p.pin,
+      });
+    },
+    [roots, activeRoot, openDocument],
+  );
+
+  const workspacesRef = useRef(workspaces);
+  workspacesRef.current = workspaces;
+  const rootsRef = useRef(roots);
+  rootsRef.current = roots;
+  const activeRootRef = useRef(activeRoot);
+  activeRootRef.current = activeRoot;
+
+  const openFileRef = useCallback(
+    (sourceWsId: string, ref: FileRef, opts?: { pin?: boolean }) => {
+      const senderWs = workspacesRef.current.find((w) => w.id === sourceWsId);
+      const rawPath = ref.path.trim();
+      const isNoteRef = /^notes(\/|$)/.test(rawPath);
+      const isHomeRef = rawPath === "~" || rawPath.startsWith("~/");
+      const currentRoots = rootsRef.current;
+      const curActiveRoot = activeRootRef.current;
+
+      let doc: DocumentRef;
+      if (isNoteRef || isHomeRef) {
+        doc = {
+          rootId: EXTERNAL_ROOT_ID,
+          path: rawPath,
+          sourceWsId,
+          external: true,
+        };
+      } else {
+        const abs = rawPath.startsWith("/")
+          ? rawPath
+          : senderWs
+            ? normalizePosixPath(senderWs.cwd, rawPath)
+            : rawPath;
+        const matched = abs.startsWith("/") ? resolveRootForPath(abs, currentRoots) : null;
+        if (matched && matched.relPath !== ".") {
+          doc = {
+            rootId: matched.root.id,
+            path: matched.relPath,
+            sourceWsId,
+            absPath: abs,
+            rootLabel: matched.root.label,
+            external: false,
+            crossWorktree: !!curActiveRoot && matched.root.id !== curActiveRoot.id,
+          };
+        } else {
+          doc = {
+            rootId: EXTERNAL_ROOT_ID,
+            path: abs.startsWith("/") ? abs : rawPath,
+            sourceWsId,
+            absPath: abs.startsWith("/") ? abs : undefined,
+            external: true,
+          };
+        }
+      }
+
+      openDocument({
+        document: doc,
+        line: ref.line,
+        endLine: ref.endLine,
+        pin: opts?.pin,
+      });
+    },
+    [openDocument],
+  );
+
+  // Opens a file reference clicked in Chat without switching sidebar away from Sessions.
+  const fileOpener = useMemo(() => {
+    const byWs = new Map<string, (raw: string) => void>();
+    return (wsId: string) => {
+      let fn = byWs.get(wsId);
+      if (!fn) {
+        fn = (raw: string) => openFileRef(wsId, parseFileRef(raw) ?? { path: raw });
+        byWs.set(wsId, fn);
+      }
+      return fn;
+    };
+  }, [openFileRef]);
+
+  const activateTab = useCallback(
+    (tabId: string) => {
+      updateActiveGroup((g) => activateTabInGroup(g, tabId));
+      setLayoutModeState((cur) => (cur === "chat" ? "split" : cur));
+    },
+    [updateActiveGroup],
+  );
+
+  const pinTab = useCallback(
+    (tabId: string) => updateActiveGroup((g) => pinTabInGroup(g, tabId)),
+    [updateActiveGroup],
+  );
+
+  const closeTab = useCallback(
+    (tabId: string) =>
+      updateActiveGroup((g) => closeTabInGroup(g, tabId), { autoCloseEmpty: true }),
+    [updateActiveGroup],
+  );
+
+  const closeOtherTabs = useCallback(
+    (tabId: string) => updateActiveGroup((g) => closeOtherTabsInGroup(g, tabId)),
+    [updateActiveGroup],
+  );
+
+  const setTabMode = useCallback(
+    (tabId: string, mode: DocumentViewMode) =>
+      updateActiveGroup((g) => setTabModeInGroup(g, tabId, mode)),
+    [updateActiveGroup],
+  );
+
+  const setExpandedDirectories = useCallback(
+    (dirs: string[]) => updateActiveGroup((g) => ({ ...g, expandedDirectories: dirs })),
+    [updateActiveGroup],
+  );
+
+  const revealInExplorer = useCallback(
+    (rootId: string, relPath: string) => {
+      setWorkbenchEngaged(true);
+      setSidebarCollapsed(false);
+      if (activeWsId) {
+        setSectionsByWs((prev) => {
+          const cur = prev[activeWsId] ?? CLOSED_SECTIONS;
+          return { ...prev, [activeWsId]: { ...cur, filesOpen: true } };
+        });
+      }
+      if (layoutRef.current.sidebarOverlay) openSidebarOverlay();
+      setRevealRequest({ rootId, path: relPath, seq: ++revealSeqRef.current });
+    },
+    [activeWsId, openSidebarOverlay],
+  );
+
+  const openQuickOpen = useCallback(() => {
+    if (!activeWsId) return;
+    setWorkbenchEngaged(true);
+    setQuickOpenOpen(true);
+  }, [activeWsId]);
+  const closeQuickOpen = useCallback(() => setQuickOpenOpen(false), []);
+
+  // Resize handles (pointer drag + keyboard + double-click reset).
+  const layoutRef = useRef(layout);
+  layoutRef.current = layout;
+
+  const onSidebarResizeStart = useCallback((e: React.PointerEvent) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startW = layoutRef.current.sidebarWidth;
+    const onMove = (ev: PointerEvent) => {
+      const maxW = layoutRef.current.maxSidebarWidth;
+      const next = Math.round(Math.min(maxW, Math.max(SIDEBAR_MIN, startW + ev.clientX - startX)));
+      setSidebarWidth(next);
+    };
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+    };
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+  }, []);
+
+  const onChatResizeStart = useCallback((e: React.PointerEvent) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startChatW = layoutRef.current.chatWidth;
+    const onMove = (ev: PointerEvent) => {
+      const maxChat = layoutRef.current.maxChatWidth;
+      const next = Math.round(
+        Math.min(maxChat, Math.max(CHAT_MIN, startChatW + (startX - ev.clientX))),
+      );
+      setChatWidth(next);
+    };
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+    };
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+  }, []);
+
+  const adjustSidebarWidth = useCallback((delta: number) => {
+    setSidebarWidth((w) =>
+      Math.round(Math.min(layoutRef.current.maxSidebarWidth, Math.max(SIDEBAR_MIN, w + delta))),
+    );
+  }, []);
+
+  const adjustChatWidth = useCallback((delta: number) => {
+    setChatWidth((cur) => {
+      const base = cur ?? layoutRef.current.chatWidth;
+      return Math.round(Math.min(layoutRef.current.maxChatWidth, Math.max(CHAT_MIN, base + delta)));
+    });
+  }, []);
+
+  const resetSidebarWidth = useCallback(() => setSidebarWidth(SIDEBAR_DEFAULT), []);
+  const resetChatWidth = useCallback(() => setChatWidth(null), []);
+
+  const revealComposer = useCallback(() => {
+    if (layoutRef.current.isPhone || !layoutRef.current.canSplit) {
+      setLayoutModeState("chat");
+    } else if (layoutRef.current.effectiveMode === "editor") {
+      setLayoutModeState("split");
+    }
+  }, []);
+
+  // Known files cache populated by Explorer so Quick Open has an instant
+  // fallback even if previewed against a backend lacking /api/files/list.
+  const knownFilesByRoot = useRef<Map<string, Set<string>>>(new Map());
+  const rememberKnownFiles = useCallback((rootId: string, paths: string[]) => {
+    let set = knownFilesByRoot.current.get(rootId);
+    if (!set) {
+      set = new Set();
+      knownFilesByRoot.current.set(rootId, set);
+    }
+    for (const p of paths) set.add(p);
+  }, []);
+
+  // Global keyboard shortcuts: Cmd/Ctrl+P, Cmd/Ctrl+K, Alt+W, Esc.
+  const activeTabRef = useRef(activeTab);
+  activeTabRef.current = activeTab;
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.defaultPrevented) return;
+      const mod = e.metaKey || e.ctrlKey;
+      if (
+        mod &&
+        !e.altKey &&
+        !e.shiftKey &&
+        (e.key === "p" || e.key === "P" || e.key === "k" || e.key === "K")
+      ) {
+        if (!activeWsId) return;
+        e.preventDefault();
+        setWorkbenchEngaged(true);
+        setQuickOpenOpen((open) => !open);
+        return;
+      }
+      if (mod && !e.altKey && !e.shiftKey && (e.key === "b" || e.key === "B")) {
+        if (!layoutRef.current.sidebarOverlay) {
+          e.preventDefault();
+          setSidebarCollapsed((c) => !c);
+        }
+        return;
+      }
+      if (e.altKey && !mod && (e.key === "w" || e.key === "W")) {
+        const tab = activeTabRef.current;
+        if (tab && layoutRef.current.showEditor) {
+          e.preventDefault();
+          closeTab(tab.id);
+        }
+        return;
+      }
+      if (e.key === "Escape" && quickOpenOpen) {
+        e.preventDefault();
+        setQuickOpenOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [activeWsId, closeTab, quickOpenOpen]);
+
+  return {
+    inlineSections,
+    toggleInlineSection,
+    openInlineSection,
+    sidebarCollapsed,
+    setSidebarCollapsed,
+    toggleSidebarCollapsed,
+    layoutMode,
+    setLayoutMode,
+    layout,
+    chatHidden,
+    roots,
+    activeRoot,
+    rootsApiSupported,
+    activeScope,
+    group,
+    activeTab,
+    quickOpenOpen,
+    openQuickOpen,
+    closeQuickOpen,
+    revealRequest,
+    revealInExplorer,
+    openDocument,
+    openDiff,
+    openFileRef,
+    fileOpener,
+    activateTab,
+    pinTab,
+    closeTab,
+    closeOtherTabs,
+    setTabMode,
+    setExpandedDirectories,
+    onSidebarResizeStart,
+    onChatResizeStart,
+    adjustSidebarWidth,
+    adjustChatWidth,
+    resetSidebarWidth,
+    resetChatWidth,
+    revealComposer,
+    diffRefreshSeq,
+    bumpDiffRefresh,
+    knownFilesByRoot,
+    rememberKnownFiles,
+  };
+}
