@@ -117,7 +117,7 @@ npm install
 cp config.example.toml config.toml
 $EDITOR config.toml          # see "Configuration" below
 
-npm run build                # webview, then service
+npm run build                # service, then publish the UI
 node dist/server.js          # http://localhost:9800
 ```
 
@@ -126,11 +126,28 @@ With pixi, `pixi run serve` builds and starts in one step.
 ### Development
 
 ```bash
-pixi run dev-webview         # Vite dev server with HMR
+npm run dev:ui               # loopback Vite with HMR
+npm run build:ui             # publish to this checkout's dist/webview
+npm run preview:ui           # publish this checkout as a preview
+npm run preview:ui -- ../feature  # publish a registered worktree with its own dependencies
 npm run check                # tsc (strict) + ESLint + prettier, zero tolerance
 npm test                     # service + webview (vitest)
 npm run fmt                  # prettier
 ```
+
+After the first backend upgrade, the running server picks up UI publications
+without restarting. The sidebar's **UI Previews** picker switches between
+production and published Git worktrees on the same port. Publish only trusted
+code. Previews share the production origin, authentication and live workspace
+data. A preview lives under `/preview/<id>/` and keeps its own releases in
+`dist/webview-preview`. Forward WebSocket upgrades throughout the application
+prefix, including `/ws` and nested preview sockets. Without authentication,
+preview access is limited to direct loopback connections.
+
+Vite listens on `http://127.0.0.1:5173` and proxies login, API requests,
+uploads and the application socket to `127.0.0.1:${AGENT_TEAM_PORT:-9800}`.
+Use the same hostname for login and development. For remote work, forward
+the port over SSH. Use `?mock` or `?replay` for local fixtures.
 
 To try the UI without touching your own data, seed a demo — a project with a
 lead, workers, history and a board; no session is started — into a separate

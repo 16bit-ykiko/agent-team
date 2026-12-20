@@ -18,6 +18,16 @@ grep -qa "AGENT_TEAM" /proc/$$/environ && echo "running inside the server"
 
 A "busy agent" seen in the UI while you are working is usually you. Never conclude the server is idle from the panel.
 
+## Frontend changes
+
+The first upgrade to the release-aware backend requires an explicitly requested deferred deployment. Verify that the reverse proxy forwards WebSocket upgrades under the entire application prefix.
+
+- Run `npm run build:ui` in the serving checkout to publish frontend-only changes. The server reads the atomic pointer in `dist/webview`. Keep its retained releases for open tabs. Never point raw Vite builds at a release container.
+- Run `npm run preview:ui` in a feature checkout, or `npm run preview:ui -- ../feature` from an updated checkout with the target worktree's dependencies installed. The sidebar's UI Previews picker opens the published `dist/webview-preview` on the same server. Only publish trusted code, as previews share the authenticated origin and live data.
+- Run `npm run dev:ui` for loopback HMR at `127.0.0.1:5173`. Set `AGENT_TEAM_PORT` to proxy a different backend. Use SSH forwarding for remote development.
+
+None of these commands restarts the server. Reserve `scripts/deploy-deferred.sh` for backend deployments.
+
 ## Redeploy
 
 Only when the user asked for a restart in this turn. Finish all edits, run `npm run check && npm test` first, then schedule `scripts/deploy-deferred.sh` outside the current command runner and server cgroup. Prefer `systemd-run --user` when available (`agy`'s command runner reaps backgrounded `setsid nohup ... &` children when the call exits):

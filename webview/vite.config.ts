@@ -3,6 +3,7 @@ import * as path from "path";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 
+const backend = `http://127.0.0.1:${process.env.AGENT_TEAM_PORT || 9800}`;
 const outDir = "../dist/webview-disposable";
 
 function packageName(id: string): string | null {
@@ -95,6 +96,18 @@ export default defineConfig({
     })(),
   ],
   base: "./",
+  server: {
+    host: "127.0.0.1",
+    port: 5173,
+    proxy: {
+      "^/ws(?:\\?|$)": { target: backend, ws: true },
+      "^/api(?:/|$)": backend,
+      "^/upload(?:\\?|$)": backend,
+      "^/uploads/": backend,
+      "^/login(?:\\?|$)": backend,
+      "^/debug/snapshot(?:\\?|$)": backend,
+    },
+  },
   // The KaTeX stylesheet and the renderer rehype-katex bundles must be one
   // version: npm installs a copy per dependent.
   resolve: { dedupe: ["katex"] },

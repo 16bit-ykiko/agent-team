@@ -58,7 +58,8 @@ Tests and tooling:
 - Node ≥ 26 (the history is in `node:sqlite`), npm workspaces rooted at the repo top level — `npm install` at the root only. TypeScript scripts run through `tsx` (`npm run capture -- …`), never compiled.
 - `npm run check` runs `scripts/check.mjs` with bounded parallelism across incremental `tsc` (root, service, webview), uncached type-aware ESLint with React Hooks rules, and content-cached Prettier. Caches live in `node_modules/.cache/{tsc,prettier}/`. No `eslint-disable` except `react-hooks/exhaustive-deps` with a stated reason. Format with `npm run fmt`.
 - `npm test` runs both Vitest suites in parallel via `scripts/test.mjs`. Target one with `npm test -- --service tests/unit/state.test.ts` or `npm test -- --webview`. Service includes unit and snap replay tests. Webview uses Node or jsdom with Testing Library. `scripts/runner.mjs` handles child processes and signals for both scripts.
-- `npm run build` — Vite bundle then esbuild server bundle into `dist/`. The Claude and Cursor SDKs are `external` and the codex binary is found in `node_modules`: the server resolves them at runtime. `agy` is found on `PATH` or in `~/.local/bin`.
+- `npm run build` — esbuild server bundle first, then atomic Vite publication into `dist/webview/`. The Claude and Cursor SDKs are `external` and the codex binary is found in `node_modules`: the server resolves them at runtime. `agy` is found on `PATH` or in `~/.local/bin`.
+- `npm run build:ui` publishes this checkout's UI without a server restart. `npm run preview:ui [-- ../feature]` publishes a trusted worktree to the sidebar's UI Previews picker. Both use `scripts/build-web.mjs`. `npm run dev:ui` runs local Vite HMR against the live backend. See the deploy skill for rollout and isolation.
 - CI (`.github/workflows/ci.yml`) runs check, test, build on every push and PR.
 
 ## Commits
