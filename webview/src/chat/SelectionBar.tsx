@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "../panels/Icon";
 import { INTENT_META, PICK_KIND_LABEL, type Intent, type PickItem } from "./multiSelect";
@@ -165,6 +165,27 @@ export function SelectionBar({
   onClearNote?: () => void;
 }) {
   const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 });
+  const [dockBottom, setDockBottom] = useState<number | null>(null);
+  useEffect(() => {
+    const measure = () => {
+      const area = document.querySelector(".input-area");
+      if (!area) return;
+      const rect = area.getBoundingClientRect();
+      if (rect.height <= 0) return;
+      setDockBottom(Math.max(68, Math.round(window.innerHeight - rect.top + 8)));
+    };
+    measure();
+    const area = document.querySelector(".input-area");
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
+    if (ro && area) ro.observe(area);
+    window.addEventListener("resize", measure);
+    window.visualViewport?.addEventListener("resize", measure);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener("resize", measure);
+      window.visualViewport?.removeEventListener("resize", measure);
+    };
+  }, []);
   const dragRef = useRef<{
     id: number;
     startX: number;
@@ -258,11 +279,12 @@ export function SelectionBar({
         className={`pick-shell is-floating${boxArmed ? " is-box-armed" : ""}`}
         role="region"
         aria-label="选择模式操作栏"
-        style={
-          dragOffset.x !== 0 || dragOffset.y !== 0
+        style={{
+          ...(dockBottom != null ? { bottom: `${dockBottom}px` } : {}),
+          ...(dragOffset.x !== 0 || dragOffset.y !== 0
             ? { transform: `translate3d(${dragOffset.x}px, ${dragOffset.y}px, 0)` }
-            : undefined
-        }
+            : {}),
+        }}
       >
         {boxArmed && (
           <div className="pick-box-hint" role="status">

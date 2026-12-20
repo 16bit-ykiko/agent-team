@@ -10,7 +10,7 @@ import { recipientFor } from "../chat/multiSelect";
 import { SelectionBar, AttachedPicksBar } from "../chat/SelectionBar";
 import { isTextInput } from "../viewport/viewportHeal";
 import { PHONE } from "../viewport/useAppViewport";
-import { useDraft, type ComposerState, type WorkspaceDraft } from "./useComposer";
+import { autosizeTextarea, useDraft, type ComposerState, type WorkspaceDraft } from "./useComposer";
 import type { MessagePicks } from "./useMessagePicks";
 import { useSuggestions } from "./useSuggestions";
 import { VoiceBar, VoiceErrorBanner } from "../workspace/VoiceRecorder";
@@ -179,9 +179,8 @@ function ComposerInput({
   useLayoutEffect(() => {
     if (voice.phase !== "idle") return;
     const el = textareaRef.current;
-    if (!el || !el.value) return;
-    el.style.height = "36px";
-    el.style.height = Math.min(el.scrollHeight, 120) + "px";
+    if (!el) return;
+    autosizeTextarea(el);
   }, [voice.phase, hasInput, textareaRef]);
 
   return (
@@ -332,31 +331,6 @@ function ComposerInput({
           hidden
           onChange={handleFileSelect}
         />
-        <button
-          type="button"
-          className="composer-icon-btn btn-attach"
-          onClick={() => fileInputRef.current?.click()}
-          disabled={!hasAgents}
-          title="Attach image"
-          aria-label="Attach image"
-        >
-          <Icon name="plus" />
-        </button>
-        <button
-          type="button"
-          className={`composer-icon-btn btn-attach btn-pick-toggle${pickMode ? " is-active" : ""}${attachedPicks.length > 0 ? " has-picks" : ""}`}
-          onClick={pickMode ? exitPickMode : enterPickMode}
-          aria-pressed={pickMode}
-          title={
-            pickMode ? "关闭荧光笔/框选浮窗" : "荧光笔标注与全页框选 — 浮窗独立操作，不影响输入栏"
-          }
-          aria-label="选择模式"
-        >
-          <Icon name="pen" />
-          {attachedPicks.length > 0 && (
-            <span className="pick-toggle-badge">{attachedPicks.length}</span>
-          )}
-        </button>
         <textarea
           ref={textareaRef}
           value={text}
@@ -394,6 +368,31 @@ function ComposerInput({
           }
           rows={1}
         />
+        <button
+          type="button"
+          className="composer-icon-btn btn-attach"
+          onClick={() => fileInputRef.current?.click()}
+          disabled={!hasAgents}
+          title="Attach image"
+          aria-label="Attach image"
+        >
+          <Icon name="plus" />
+        </button>
+        <button
+          type="button"
+          className={`composer-icon-btn btn-attach btn-pick-toggle${pickMode ? " is-active" : ""}${attachedPicks.length > 0 ? " has-picks" : ""}`}
+          onClick={pickMode ? exitPickMode : enterPickMode}
+          aria-pressed={pickMode}
+          title={
+            pickMode ? "关闭荧光笔/框选浮窗" : "荧光笔标注与全页框选 — 浮窗独立操作，不影响输入栏"
+          }
+          aria-label="选择模式"
+        >
+          <Icon name="pen" />
+          {attachedPicks.length > 0 && (
+            <span className="pick-toggle-badge">{attachedPicks.length}</span>
+          )}
+        </button>
         {voiceEnabled && (
           <button
             type="button"
@@ -455,7 +454,11 @@ function ComposerInput({
             {uploading ? "Uploading..." : targetBusy ? "Queue" : "Send"}
           </span>
           <span className="btn-icon" aria-hidden="true">
-            <Icon name={targetBusy ? "queue" : "send"} />
+            {uploading ? (
+              <span className="composer-spinner" />
+            ) : (
+              <Icon name={targetBusy ? "queue" : "send"} />
+            )}
           </span>
         </button>
       </div>

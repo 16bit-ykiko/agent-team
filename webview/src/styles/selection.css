@@ -8,10 +8,12 @@
   position: relative;
 }
 .btn-pick-toggle.is-active {
-  background: var(--control-selected);
-  color: var(--action-top);
+  color: #b7ccfe;
 }
-.btn-pick-toggle.has-picks {
+.btn-pick-toggle.is-active::before {
+  background: #40506a;
+}
+.btn-pick-toggle.has-picks:not(.is-active) {
   color: var(--warning);
 }
 .pick-toggle-badge {
@@ -127,7 +129,7 @@
   position: fixed;
   left: 0;
   right: 0;
-  bottom: calc(68px + env(safe-area-inset-bottom, 0px));
+  bottom: calc(104px + env(safe-area-inset-bottom, 0px));
   margin: 0 auto;
   width: fit-content;
   max-width: calc(100vw - 16px);

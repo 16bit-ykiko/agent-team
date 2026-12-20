@@ -315,6 +315,42 @@ function isHiddenElement(el: Element): boolean {
   return false;
 }
 
+function visibleRectOf(el: Element): ViewportRect | null {
+  const r = el.getBoundingClientRect();
+  if (r.width <= 0 && r.height <= 0) return null;
+  let curRect: ViewportRect = { left: r.left, top: r.top, width: r.width, height: r.height };
+  if (typeof getComputedStyle !== "function") return curRect;
+  let parent = el.parentElement;
+  while (parent && parent !== document.body && parent !== document.documentElement) {
+    const cs = getComputedStyle(parent);
+    const clipsY =
+      cs.overflowY === "auto" ||
+      cs.overflowY === "scroll" ||
+      cs.overflowY === "hidden" ||
+      cs.overflowY === "clip";
+    const clipsX =
+      cs.overflowX === "auto" ||
+      cs.overflowX === "scroll" ||
+      cs.overflowX === "hidden" ||
+      cs.overflowX === "clip";
+    if (clipsX || clipsY) {
+      const pr = parent.getBoundingClientRect();
+      if (pr.width > 0 || pr.height > 0) {
+        const next = intersect(toBounds(curRect), {
+          left: clipsX ? pr.left : Number.NEGATIVE_INFINITY,
+          right: clipsX ? pr.right : Number.POSITIVE_INFINITY,
+          top: clipsY ? pr.top : Number.NEGATIVE_INFINITY,
+          bottom: clipsY ? pr.bottom : Number.POSITIVE_INFINITY,
+        });
+        if (!next) return null;
+        curRect = next;
+      }
+    }
+    parent = parent.parentElement;
+  }
+  return curRect;
+}
+
 function svgBoxCoords(svg: SVGSVGElement, hit: ViewportRect): string | null {
   try {
     const ctm = typeof svg.getScreenCTM === "function" ? svg.getScreenCTM() : null;
@@ -392,31 +428,35 @@ function collectIntersectingContent(
     const raw = textNode.nodeValue ?? "";
     const parent = textNode.parentElement;
     if (raw.trim() && parent && !isHiddenElement(parent) && !parent.closest(".mermaid-block")) {
-      let hit: ViewportRect | null = null;
-      if (typeof range.getClientRects === "function") {
-        range.selectNodeContents(textNode);
-        const rects = range.getClientRects();
-        for (let i = 0; i < rects.length; i++) {
-          const h = intersect(boxBounds, rects[i]);
-          if (h) {
-            hit = h;
-            break;
+      const parentVisible = visibleRectOf(parent);
+      if (parentVisible) {
+        let hit: ViewportRect | null = null;
+        if (typeof range.getClientRects === "function") {
+          range.selectNodeContents(textNode);
+          const rects = range.getClientRects();
+          const visBounds = toBounds(parentVisible);
+          for (let i = 0; i < rects.length; i++) {
+            const clipped = intersect(visBounds, rects[i]);
+            const h = clipped ? intersect(boxBounds, toBounds(clipped)) : null;
+            if (h) {
+              hit = h;
+              break;
+            }
           }
         }
-      }
-      if (!hit) {
-        const pr = parent.getBoundingClientRect();
-        if (pr.width > 0 || pr.height > 0) hit = intersect(boxBounds, pr);
-      }
-      if (hit) {
-        recordPrimary(parent, hit);
-        // Expand to the touched semantic unit's full text instead of clipping mid-phrase.
-        const unit = parent.closest(SEMANTIC_UNIT_SELECTOR);
-        const unitText =
-          unit && !isHiddenElement(unit) && (unit.textContent ?? "").length <= 320
-            ? (unit.textContent ?? "")
-            : raw;
-        pushLine(unitText);
+        if (!hit) {
+          hit = intersect(boxBounds, toBounds(parentVisible));
+        }
+        if (hit) {
+          recordPrimary(parent, hit);
+          // Expand to the touched semantic unit's full text instead of clipping mid-phrase.
+          const unit = parent.closest(SEMANTIC_UNIT_SELECTOR);
+          const unitText =
+            unit && !isHiddenElement(unit) && (unit.textContent ?? "").length <= 320
+              ? (unit.textContent ?? "")
+              : raw;
+          pushLine(unitText);
+        }
       }
     }
     node = walker.nextNode();
@@ -427,9 +467,9 @@ function collectIntersectingContent(
     ".task-item, .ws-group-header, .sidebar-header, .panel-title, .ws-info-item, .status-chip, .step-header, .subagent-header",
   )) {
     if (isHiddenElement(unit)) continue;
-    const r = unit.getBoundingClientRect();
-    if (r.width <= 0 && r.height <= 0) continue;
-    const hit = intersect(boxBounds, r);
+    const vis = visibleRectOf(unit);
+    if (!vis) continue;
+    const hit = intersect(boxBounds, toBounds(vis));
     if (!hit) continue;
     recordPrimary(unit, hit);
     pushLine(unit.textContent ?? "");
@@ -440,9 +480,9 @@ function collectIntersectingContent(
     "button, a, textarea, input, select, [role='button'], [aria-label]",
   )) {
     if (isHiddenElement(el)) continue;
-    const r = el.getBoundingClientRect();
-    if (r.width <= 0 && r.height <= 0) continue;
-    const hit = intersect(boxBounds, r);
+    const vis = visibleRectOf(el);
+    if (!vis) continue;
+    const hit = intersect(boxBounds, toBounds(vis));
     if (!hit) continue;
     recordPrimary(el, hit);
     if (el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) {
@@ -653,9 +693,9 @@ function buildRegionDomDump(
   for (let i = 0; i < all.length; i++) {
     const el = all[i];
     if (isHiddenElement(el)) continue;
-    const r = el.getBoundingClientRect();
-    if (r.width <= 0 && r.height <= 0) continue;
-    if (!intersect(boxBounds, r)) continue;
+    const vis = visibleRectOf(el);
+    if (!vis) continue;
+    if (!intersect(boxBounds, toBounds(vis))) continue;
     candidates.push(el);
   }
 

@@ -318,6 +318,51 @@ describe("regionCapture unit tests", () => {
     expect(res!.markdown).toContain("选定图片区域");
     expect(res!.markdown).toContain("Above caption text");
   });
+
+  it("clips scrolled-off elements hidden behind an overflow scroller so they do not leak into composer box selections", async () => {
+    document.body.innerHTML = `
+      <div class="app">
+        <div class="messages" style="overflow-y: auto;">
+          <div id="msg-m1" class="message">
+            <div class="message-content"><p id="clipped-p">Hidden below scroller</p></div>
+          </div>
+        </div>
+        <div class="input-area">
+          <div class="input-row">
+            <textarea placeholder="Message, or / for commands"></textarea>
+            <button class="btn-primary-slot" aria-label="Send">Send</button>
+          </div>
+        </div>
+      </div>
+    `;
+    const app = document.querySelector(".app")!;
+    const scroller = document.querySelector(".messages")!;
+    const msg = document.getElementById("msg-m1")!;
+    const clippedP = document.getElementById("clipped-p")!;
+    const inputRow = document.querySelector(".input-row")!;
+    const sendBtn = document.querySelector(".btn-primary-slot")!;
+
+    vi.spyOn(app, "getBoundingClientRect").mockReturnValue(rect(0, 0, 402, 874));
+    // Scroller visible viewport ends at y = 740, while clippedP sits below it at y = 780..820!
+    vi.spyOn(scroller, "getBoundingClientRect").mockReturnValue(rect(0, 100, 402, 640));
+    vi.spyOn(msg, "getBoundingClientRect").mockReturnValue(rect(0, 600, 402, 240));
+    vi.spyOn(clippedP, "getBoundingClientRect").mockReturnValue(rect(20, 780, 340, 40));
+    vi.spyOn(inputRow, "getBoundingClientRect").mockReturnValue(rect(12, 746, 378, 88));
+    vi.spyOn(sendBtn, "getBoundingClientRect").mockReturnValue(rect(340, 786, 44, 44));
+
+    const res = await capturePageRegion(
+      { left: 10, top: 750, width: 380, height: 80 },
+      app,
+      "ask",
+      [AGENT],
+      [{ id: "m1", kind: "agent", agentId: "a1", content: "", timestamp: 1, status: "done" }],
+    );
+    expect(res).not.toBeNull();
+    expect(res!.region?.surface).toBe("输入栏");
+    expect(res!.markdown).toContain("Send");
+    expect(res!.markdown).not.toContain("Hidden below scroller");
+    expect(res!.region?.dump?.html.join("\n")).not.toContain("Hidden below scroller");
+  });
 });
 
 describe("one-shot Box tool integration in App", () => {

@@ -423,8 +423,11 @@ describe("the transcript's rules", () => {
     expect(mobileIcon.body).toMatch(/height:\s*44px/);
 
     const mobileSend = rule(".btn-primary-slot", phone);
-    expect(mobileSend.body).toMatch(/width:\s*36px/);
-    expect(mobileSend.body).toMatch(/height:\s*36px/);
+    expect(mobileSend.body).toMatch(/width:\s*44px/);
+    expect(mobileSend.body).toMatch(/height:\s*44px/);
+
+    expect(rule(".input-area").body).toMatch(/background:\s*transparent/);
+    expect(rule(".input-row").body).toMatch(/flex-wrap:\s*wrap/);
 
     const previewBar = rule('nav#ui-preview[data-managed="true"]');
     expect(previewBar.body).toMatch(/min-height:\s*44px/);

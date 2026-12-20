@@ -1,136 +1,181 @@
 /* ---- Composer ----------------------------------------------------------- */
 
 .input-area {
-  padding: 10px 20px calc(14px + env(safe-area-inset-bottom, 0px));
-  background: var(--bg-secondary);
-  border-top: 1px solid var(--border);
-}
-.input-area.is-pick-mode {
+  padding: 8px 20px calc(14px + env(safe-area-inset-bottom, 0px));
   background: transparent;
-  border-top-color: transparent;
+  border-top: none;
+}
+.input-area > .quote-bar,
+.input-area > .command-popup,
+.input-area > .mention-popup,
+.input-area > .image-preview-strip,
+.input-area > .attached-picks-bar,
+.input-area > .voice-error-bar,
+.input-area > .voice-bar,
+.input-area > .input-row {
+  width: 100%;
+  max-width: 840px;
+  margin-inline: auto;
 }
 .input-row {
   display: flex;
-  gap: 6px;
-  align-items: flex-end;
-  background: #20242b;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 14px;
-  padding: 6px 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0;
+  background: #323842;
+  border: 1px solid #505967;
+  border-radius: 18px;
+  padding: 0 5px 5px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.2);
   transition: border-color 0.12s;
 }
 .input-row:focus-within {
-  border-color: rgba(183, 204, 254, 0.45);
+  border-color: #93aae1;
 }
 .input-row .chat-input {
-  flex: 1;
+  flex: 1 0 100%;
+  width: 100%;
   background: transparent;
   border: none;
-  color: var(--text-primary);
-  padding: 7px 6px;
+  color: #d7dae0;
+  padding: 9px 10px 4px;
   font-family: inherit;
-  font-size: 13px;
+  font-size: 14px;
+  line-height: 20px;
   outline: none;
-  min-height: 34px;
-  max-height: 120px;
+  min-height: 33px;
+  max-height: 133px;
   overflow-y: auto;
   white-space: pre-wrap;
   word-break: break-word;
   resize: none;
-  line-height: 1.45;
 }
 .input-row .chat-input::placeholder {
-  color: #929cad;
+  color: #9da8ba;
+  font-size: inherit;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .composer-icon-btn {
+  position: relative;
+  z-index: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 34px;
-  min-width: 34px;
-  height: 34px;
+  width: 36px;
+  min-width: 36px;
+  height: 36px;
   padding: 0;
   border: none;
-  border-radius: var(--radius-control);
+  border-radius: 50%;
   background: transparent;
-  color: var(--control-icon);
+  color: #b4bed0;
   cursor: pointer;
-  align-self: flex-end;
   transition:
-    background 0.12s,
     color 0.12s,
     transform 0.08s;
 }
+.composer-icon-btn::before {
+  content: "";
+  position: absolute;
+  inset: 2px;
+  border-radius: 50%;
+  background: transparent;
+  z-index: -1;
+  transition: background 0.12s;
+}
 .composer-icon-btn .icon {
-  width: 17px;
-  height: 17px;
+  width: 18px;
+  height: 18px;
+  stroke-width: 1.75px;
+}
+.btn-attach:not(.btn-pick-toggle) .icon {
+  width: 22px;
+  height: 22px;
+}
+.btn-pick-toggle {
+  margin-inline-end: auto;
+}
+.btn-pick-toggle .icon {
+  width: 20px;
+  height: 20px;
+}
+.btn-voice .icon {
+  width: 19px;
+  height: 19px;
 }
 .composer-icon-btn:active:not(:disabled) {
-  background: rgba(255, 255, 255, 0.08);
   color: var(--control-fg);
   transform: scale(0.97);
+}
+.composer-icon-btn:active:not(:disabled)::before {
+  background: rgba(255, 255, 255, 0.1);
 }
 .composer-icon-btn:disabled {
   color: var(--control-disabled);
   cursor: not-allowed;
 }
 .btn-primary-slot {
+  position: relative;
+  z-index: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 5px;
-  min-width: 78px;
-  height: 34px;
-  padding: 0 14px;
+  min-width: 80px;
+  height: 36px;
+  padding: 0 16px;
+  margin-inline-start: 4px;
   border: 0;
-  border-radius: var(--radius-control);
+  border-radius: 18px;
   color: var(--action-ink);
-  background: linear-gradient(180deg, var(--action-top), var(--action-bottom));
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.22),
-    0 2px 5px rgba(0, 0, 0, 0.13);
+  background: var(--action-top);
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
-  align-self: flex-end;
   transition:
     background 0.12s,
     color 0.12s,
-    box-shadow 0.12s,
     transform 0.08s;
 }
 .btn-primary-slot:active:not(:disabled) {
   background: var(--action-pressed);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
   transform: scale(0.97);
 }
 .btn-primary-slot:disabled {
-  background: var(--control-bg);
-  color: var(--control-disabled);
-  box-shadow: none;
+  background: #414d60;
+  color: #9da8ba;
   cursor: not-allowed;
 }
+.composer-spinner {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  border-top-color: transparent;
+  animation: voice-spin 0.8s linear infinite;
+}
 .btn-abort {
+  position: relative;
+  z-index: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 5px;
-  height: 34px;
-  min-width: 34px;
+  height: 32px;
+  min-width: 32px;
   padding: 0 10px;
+  margin-inline-end: 4px;
   border: 1px solid rgba(224, 108, 117, 0.28);
-  border-radius: var(--radius-control);
+  border-radius: 16px;
   background: var(--danger-soft);
   color: var(--danger-fg);
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
-  align-self: flex-end;
   transition:
     background 0.12s,
     border-color 0.12s,
@@ -143,6 +188,7 @@
 .btn-abort .icon {
   width: 15px;
   height: 15px;
+  stroke-width: 1.75px;
 }
 .btn-abort-others {
   font-size: 12px;
@@ -155,8 +201,10 @@
 }
 @media (hover: hover) {
   .composer-icon-btn:hover:not(:disabled) {
-    background: rgba(255, 255, 255, 0.06);
     color: var(--control-fg);
+  }
+  .composer-icon-btn:hover:not(:disabled)::before {
+    background: rgba(255, 255, 255, 0.07);
   }
   .btn-primary-slot:hover:not(:disabled) {
     filter: brightness(1.04);
@@ -168,6 +216,7 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .composer-icon-btn,
+  .composer-icon-btn::before,
   .btn-primary-slot,
   .btn-abort {
     transition: none;
@@ -186,10 +235,11 @@
   align-items: center;
   gap: 8px;
   min-height: 48px;
-  background: #20242b;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 14px;
+  background: #323842;
+  border: 1px solid #505967;
+  border-radius: 18px;
   padding: 6px 8px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.2);
 }
 .voice-bar-recording {
   border-color: rgba(224, 108, 117, 0.55);

@@ -262,40 +262,58 @@
     row-gap: 2px;
   }
 
-  /* Composer: 52px rounded pill, ghost icon targets, rounded-square Send. */
+  /* Composer: 2-row floating card, full-width input, symmetric 44px touch targets. */
   .input-area {
     flex-shrink: 0;
-    padding: 6px 10px calc(6px + env(safe-area-inset-bottom, 0px));
+    padding: 4px 12px calc(6px + env(safe-area-inset-bottom, 0px));
+    background: transparent;
     border-top: none;
   }
+  html[data-keyboard="open"] .input-area {
+    padding-bottom: 6px;
+  }
   .input-row {
-    align-items: flex-end;
-    min-height: 52px;
-    border-radius: 18px;
-    padding: 3px 6px 3px 2px;
-    gap: 2px;
-    background: #20242b;
-    border-color: rgba(255, 255, 255, 0.08);
+    align-items: center;
+    border-radius: 22px;
+    padding: 0 5px 5px;
+    gap: 0;
+    background: #323842;
+    border-color: #505967;
   }
   .input-row .chat-input {
     font-size: 16px;
-    padding: 10px 4px;
-    min-height: 44px;
-    line-height: 1.35;
+    line-height: 22px;
+    padding: 11px 10px 4px;
+    min-height: 37px;
+    max-height: 125px;
+  }
+  html[data-keyboard="open"] .input-row .chat-input {
+    max-height: 81px;
   }
   .input-row .chat-input::placeholder {
-    font-size: 14px;
-    color: #929cad;
+    font-size: inherit;
+    color: #9da8ba;
   }
   .composer-icon-btn {
     width: 44px;
     min-width: 44px;
     height: 44px;
-    border-radius: 12px;
+    border-radius: 50%;
   }
-  .composer-icon-btn .icon {
-    width: 19px;
-    height: 19px;
+  .composer-icon-btn::before {
+    inset: 6px;
+  }
+  .btn-attach:not(.btn-pick-toggle) .icon {
+    width: 28px;
+    height: 28px;
+  }
+  .btn-pick-toggle .icon {
+    width: 24px;
+    height: 24px;
+  }
+  .btn-voice .icon {
+    width: 22px;
+    height: 22px;
   }
   .input-row .btn-text {
     display: none;
@@ -306,38 +324,80 @@
     justify-content: center;
   }
   .btn-primary-slot {
-    width: 36px;
-    min-width: 36px;
-    height: 36px;
+    width: 44px;
+    min-width: 44px;
+    height: 44px;
     padding: 0;
-    margin: 4px 2px 4px 4px;
-    border-radius: 12px;
+    margin: 0;
+    border-radius: 50%;
+    background: transparent;
+    box-shadow: none;
+  }
+  .btn-primary-slot::before {
+    content: "";
+    position: absolute;
+    inset: 4px;
+    border-radius: 50%;
+    background: var(--action-top);
+    z-index: -1;
+    transition: background 0.12s;
+  }
+  .btn-primary-slot:active:not(:disabled) {
+    background: transparent;
+  }
+  .btn-primary-slot:active:not(:disabled)::before {
+    background: var(--action-pressed);
+  }
+  .btn-primary-slot:disabled {
+    background: transparent;
+    color: #9da8ba;
+  }
+  .btn-primary-slot:disabled::before {
+    background: #414d60;
   }
   .btn-primary-slot .icon {
-    width: 19px;
-    height: 19px;
+    width: 24px;
+    height: 24px;
+    stroke-width: 2px;
   }
   .btn-abort {
-    width: 36px;
-    min-width: 36px;
-    height: 36px;
+    width: 44px;
+    min-width: 44px;
+    height: 44px;
     padding: 0;
-    margin: 4px 2px;
-    border-radius: 12px;
+    margin: 0;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+  }
+  .btn-abort::before {
+    content: "";
+    position: absolute;
+    inset: 6px;
+    border-radius: 50%;
+    background: var(--danger-soft);
+    z-index: -1;
+    transition: background 0.12s;
+  }
+  .btn-abort:active {
+    background: transparent;
+  }
+  .btn-abort:active::before {
+    background: rgba(224, 108, 117, 0.24);
   }
   .btn-abort .icon {
-    width: 16px;
-    height: 16px;
+    width: 20px;
+    height: 20px;
   }
   .voice-bar {
     min-height: 52px;
-    border-radius: 18px;
+    border-radius: 22px;
     padding: 4px 6px;
     gap: 6px;
   }
   .voice-btn {
     height: 36px;
-    border-radius: 12px;
+    border-radius: 18px;
     padding: 0 11px;
     font-size: 13px;
   }
@@ -345,7 +405,7 @@
     width: 36px;
     min-width: 36px;
     padding: 0;
-    border-radius: 12px;
+    border-radius: 50%;
   }
   .voice-bar-recording .voice-btn-cancel .voice-btn-label {
     display: none;

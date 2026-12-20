@@ -83,6 +83,8 @@ export function useAppViewport() {
       else el.style.removeProperty("--app-height");
       if (vars.offset) el.style.setProperty("--app-offset", vars.offset);
       else el.style.removeProperty("--app-offset");
+      if (keyboard) el.dataset.keyboard = "open";
+      else delete el.dataset.keyboard;
       if (focused && scroller) scroller.scrollTop = scroller.scrollHeight;
       if (keyboard !== keyboardWasOpen) {
         // The scroller's box just changed height: see settleScroller.

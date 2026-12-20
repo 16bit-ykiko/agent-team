@@ -326,6 +326,18 @@ export function useComposer(
   };
 }
 
+export function autosizeTextarea(el: HTMLTextAreaElement) {
+  const cs = typeof getComputedStyle === "function" ? getComputedStyle(el) : null;
+  const minH = (cs && parseFloat(cs.minHeight)) || 33;
+  const maxH = (cs && parseFloat(cs.maxHeight)) || 133;
+  if (!el.value) {
+    el.style.height = "";
+    return;
+  }
+  el.style.height = `${minH}px`;
+  el.style.height = `${Math.min(Math.max(el.scrollHeight, minH), maxH)}px`;
+}
+
 export function useDraft(
   { drafts, id, focus }: ComposerState,
   textareaRef: React.RefObject<HTMLTextAreaElement | null>,
@@ -334,8 +346,7 @@ export function useDraft(
   useLayoutEffect(() => {
     const el = textareaRef.current;
     if (!el) return;
-    el.style.height = "36px";
-    if (draft.text) el.style.height = Math.min(el.scrollHeight, 120) + "px";
+    autosizeTextarea(el);
     if (focus.current?.id === id) {
       const { caret } = focus.current;
       focus.current = null;
