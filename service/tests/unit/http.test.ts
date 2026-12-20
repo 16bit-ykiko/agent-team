@@ -596,6 +596,8 @@ describe("UI publishing", () => {
       "./api/ui",
     ])
       expect(html).toContain(part);
+    for (const overlay of [".media-lightbox", ".board-overlay", ".side-panel"])
+      expect(html).toContain(overlay);
     expect(html.indexOf("ui-preview")).toBeLessThan(html.indexOf('id="root"'));
     for (const res of [page, await get("/assets/test.js")])
       expect(res.headers["cache-control"]).toBe("private, no-store");
@@ -652,4 +654,17 @@ describe("UI publishing", () => {
     for (const route of ["/replay.jsonl", "/.current.json", "/.releases/v4/index.html"])
       expect((await request(route, { headers })).status).toBe(404);
   });
+});
+
+it("retries an asset open that races with cleanup", async () => {
+  const headers = { Cookie: await login() };
+  const read = vi
+    .spyOn(fs.promises, "readFile")
+    .mockRejectedValueOnce(Object.assign(new Error("pruned"), { code: "ENOENT" }));
+  try {
+    expect((await request("/", { headers })).status).toBe(200);
+    expect(read).toHaveBeenCalledTimes(2);
+  } finally {
+    read.mockRestore();
+  }
 });

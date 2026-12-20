@@ -119,3 +119,40 @@ it("serializes the build itself and recovers the lock after a crash", async () =
     "fast",
   );
 });
+
+it("honors an embedded build when the release is served as a flat web directory", () => {
+  const id = build("a");
+  expect(new Assets(path.join(web, ".releases", id)).buildId()).toBe(id);
+});
+
+it("replaces incomplete unreferenced releases left by interrupted pruning", () => {
+  const id = build("a");
+  const dir = path.join(web, ".releases", id);
+  const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 1);
+  ["b", "c", "d"].forEach(build);
+  now.mockReturnValue(Date.now() + 2_000_000);
+  build("e");
+  fs.mkdirSync(dir);
+  fs.writeFileSync(path.join(dir, "index.html"), "partial");
+  expect(build("a")).toBe(id);
+  expect(fs.readFileSync(path.join(dir, "bundle.js"), "utf8")).toBe("a");
+});
+
+it("does not propagate an invalid history into a new pointer", () => {
+  build("a");
+  const pointer = path.join(web, ".current.json");
+  fs.writeFileSync(pointer, '{"previous":[]}');
+  expect(() => build("b")).toThrow();
+  expect(fs.readFileSync(pointer, "utf8")).toBe('{"previous":[]}');
+});
+
+it("retains hashed assets during the initial flat migration", () => {
+  fs.mkdirSync(path.join(web, "assets"), { recursive: true });
+  fs.writeFileSync(path.join(web, "assets/old.js"), "old");
+  fs.writeFileSync(path.join(web, "index.html"), "old");
+  const id = assets.buildId();
+  build("a");
+  const dir = path.join(web, ".releases", id);
+  expect(assets.release()?.directories).toContain(dir);
+  expect(fs.readFileSync(path.join(dir, "assets/old.js"), "utf8")).toBe("old");
+});

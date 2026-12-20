@@ -64,8 +64,11 @@ export class Assets {
         const key = identity(index);
         if (!key || !canonical(index)) return;
         if (key !== this.key) {
+          const html = fs.readFileSync(index, "utf8");
           this.cached = {
-            buildId: createHash("sha1").update(fs.readFileSync(index)).digest("hex").slice(0, 12),
+            buildId:
+              /<meta name="agent-team-build" content="([a-zA-Z0-9_-]{1,64})"/.exec(html)?.[1] ??
+              createHash("sha1").update(html).digest("hex").slice(0, 12),
             publishedAt: fs.statSync(index).mtimeMs,
             directories: [this.webDir],
           };
@@ -152,6 +155,8 @@ export class Assets {
         } catch (e) {
           if ((e as NodeJS.ErrnoException).code !== "ENOENT")
             return json(res, 500, { error: "Asset read failed" });
+          release = this.release();
+          continue;
         }
         const next = this.release();
         if (next === release) break;

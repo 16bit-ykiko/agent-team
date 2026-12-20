@@ -39,6 +39,43 @@ function seal(stage) {
   return buildId;
 }
 
+function readCurrent(pointer) {
+  const current = JSON.parse(fs.readFileSync(pointer, "utf8"));
+  const valid = (id, time) =>
+    typeof id === "string" &&
+    /^[a-zA-Z0-9_-]{1,64}$/.test(id) &&
+    Number.isSafeInteger(time) &&
+    time >= 0;
+  if (
+    !valid(current.buildId, current.publishedAt) ||
+    !Array.isArray(current.previous) ||
+    current.previous.some((item) => !valid(item.buildId, item.retiredAt))
+  )
+    throw new Error("Invalid release pointer");
+  return current;
+}
+
+function retainFlat(target, releases, next) {
+  const index = path.join(target, "index.html");
+  const assets = path.join(target, "assets");
+  if (!fs.existsSync(index) || !fs.existsSync(assets)) return null;
+  const html = fs.readFileSync(index, "utf8");
+  const buildId =
+    /<meta name="agent-team-build" content="([a-zA-Z0-9_-]{1,64})"/.exec(html)?.[1] ??
+    createHash("sha1").update(html).digest("hex").slice(0, 12);
+  if (buildId === next) return null;
+  const dir = path.join(releases, buildId);
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(dir);
+  fs.writeFileSync(path.join(dir, "index.html"), html);
+  fs.cpSync(assets, path.join(dir, "assets"), {
+    recursive: true,
+    filter: (file) =>
+      !fs.lstatSync(file).isSymbolicLink() && path.basename(file) !== "replay.jsonl",
+  });
+  return { buildId, previous: [] };
+}
+
 export function publish(worktree, preview, build) {
   const dist = directory(path.join(worktree, "dist"));
   const target = directory(path.join(dist, preview ? "webview-preview" : "webview"));
@@ -54,7 +91,11 @@ export function publish(worktree, preview, build) {
       build(stage);
       const buildId = seal(stage);
       const destination = path.join(releases, buildId);
-      const current = fs.existsSync(pointer) ? JSON.parse(fs.readFileSync(pointer, "utf8")) : null;
+      const current = fs.existsSync(pointer)
+        ? readCurrent(pointer)
+        : preview
+          ? null
+          : retainFlat(target, releases, buildId);
       const publishedAt = Date.now();
       const history = current
         ? [{ buildId: current.buildId, retiredAt: publishedAt }, ...current.previous]
@@ -62,6 +103,8 @@ export function publish(worktree, preview, build) {
       const previous = history
         .filter((item) => item.buildId !== buildId)
         .filter((item, i) => i < 2 || item.retiredAt >= publishedAt - 30 * 60_000);
+      if (!history.some((item) => item.buildId === buildId))
+        fs.rmSync(destination, { recursive: true, force: true });
       if (!fs.existsSync(destination)) fs.renameSync(stage, destination);
       fs.writeFileSync(temp, JSON.stringify({ buildId, publishedAt, previous }), { flag: "wx" });
       fs.renameSync(temp, pointer);
