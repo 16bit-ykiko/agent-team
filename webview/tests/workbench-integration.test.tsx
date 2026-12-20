@@ -1,0 +1,633 @@
+// Comprehensive Phase 1 Left Editor Workbench integration tests:
+// - Explorer lazy expand, reveal-active-file, filter, truncation & keyboard nav
+// - ChangesSidebar Local (Staged/Unstaged/Untracked) & Branch toggle + legacy fallback
+// - Quick Open (Cmd/Ctrl+P, Shift+Enter pin, file:line, legacy 404 fallback)
+// - EditorTabBar context menu (Pin, Close Others, Copy Path, Reveal) & Alt+W
+// - DocumentHost pluggable DocumentViewerProps seam, sandboxed HTML preview, diff line jump
+// - Mobile 390px full-screen document flow & unread markSeen pause
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { render, fireEvent, act, waitFor } from "@testing-library/react";
+import { App } from "../src/App";
+import { DocumentHost, type DocumentViewerProps } from "../src/workbench/DocumentHost";
+import { ChangesSidebar } from "../src/workbench/ChangesSidebar";
+import { parseDiff } from "../src/panels/ChangesView";
+import type { Project, Workspace } from "../src/state/useServer";
+import { FakeSocket } from "./fakeSocket";
+
+const NOW = Date.now();
+const ws = (id: string, over: Partial<Workspace> = {}): Workspace => ({
+  id,
+  name: id,
+  project: "demo",
+  hostId: "local",
+  cwd: `/repo/${id}`,
+  git: { branch: "main", dirty: 2, ahead: 0, behind: 0 },
+  pr: null,
+  agents: [{ id: `${id}-a`, name: "A", model: "m", avatar: "A", color: "#fff", isDefault: true }],
+  messages: [],
+  createdAt: NOW - 5000,
+  lastMessageAt: NOW - 5000,
+  ...over,
+});
+const project: Project = {
+  id: "p1",
+  name: "demo",
+  root: "/repo/main",
+  leadWorkspaceId: "lead",
+  createdAt: 0,
+  objectives: [],
+};
+const lead = ws("lead", {
+  name: "demo · lead",
+  cwd: "/repo/main",
+  projectLink: { projectId: "p1", role: "lead" },
+});
+const worker = ws("w1", {
+  name: "worker-wt",
+  cwd: "/repo/wt-feature",
+  git: { branch: "feat/x", dirty: 1, ahead: 1, behind: 0 },
+  projectLink: { projectId: "p1", role: "worker" },
+});
+
+function stubStorage() {
+  const store = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => void store.set(k, String(v)),
+    removeItem: (k: string) => void store.delete(k),
+    clear: () => store.clear(),
+  });
+}
+
+describe("Phase 1 workbench integration", () => {
+  let failListEndpoint = false;
+  let truncatedDir = false;
+
+  beforeEach(() => {
+    failListEndpoint = false;
+    truncatedDir = false;
+    stubStorage();
+    vi.stubGlobal("innerWidth", 1723);
+    vi.stubGlobal("innerHeight", 960);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string) => {
+        if (url === "api/html-previews") {
+          return Promise.resolve(Response.json({ error: "not found" }, { status: 404 }));
+        }
+        if (url.startsWith("api/files/roots?")) {
+          return Promise.resolve(
+            Response.json({
+              roots: [
+                {
+                  id: "r-main",
+                  path: "/repo/main",
+                  label: "main · main",
+                  branch: "main",
+                  isGit: true,
+                  workspaceIds: ["lead"],
+                },
+                {
+                  id: "r-wt",
+                  path: "/repo/wt-feature",
+                  label: "wt-feature · feat/x",
+                  branch: "feat/x",
+                  isGit: true,
+                  workspaceIds: ["w1"],
+                },
+              ],
+              activeRootId: url.includes("ws=w1") ? "r-wt" : "r-main",
+            }),
+          );
+        }
+        if (url.startsWith("api/files/list?")) {
+          if (failListEndpoint) {
+            return Promise.resolve(Response.json({ error: "Not found" }, { status: 404 }));
+          }
+          return Promise.resolve(
+            Response.json({
+              rootId: "r-main",
+              files: ["src/nested/deep.ts", "src/index.ts", "docs/page.html", "README.md"],
+              truncated: true,
+              generation: 1,
+            }),
+          );
+        }
+        if (url.startsWith("api/diff/file?")) {
+          return Promise.resolve(
+            Response.json({
+              path: "src/index.ts",
+              binary: false,
+              truncated: false,
+              diff: "@@ -1,2 +1,3 @@\n const a = 1;\n+const b = 2;\n export { a };\n",
+            }),
+          );
+        }
+        if (url.startsWith("api/diff?")) {
+          if (url.includes("mode=branch")) {
+            return Promise.resolve(
+              Response.json({
+                top: "/repo/main",
+                branch: "main",
+                base: "origin/main",
+                against: "a".repeat(40),
+                files: [{ path: "src/index.ts", status: "modified", added: 1, removed: 0 }],
+                truncated: false,
+              }),
+            );
+          }
+          return Promise.resolve(
+            Response.json({
+              top: "/repo/main",
+              branch: "main",
+              mode: "local",
+              staged: [{ path: "src/index.ts", status: "modified", added: 1, removed: 0 }],
+              unstaged: [{ path: "src/index.ts", status: "modified", added: 2, removed: 1 }],
+              untracked: [{ path: "todo.md", status: "untracked", added: 4, removed: 0 }],
+              truncated: false,
+            }),
+          );
+        }
+        if (url.startsWith("api/file?")) {
+          const q = new URLSearchParams(url.split("?")[1]);
+          const p = q.get("path") ?? ".";
+          if (p === "." || p === "/repo/main") {
+            return Promise.resolve(
+              Response.json({
+                kind: "dir",
+                path: "/repo/main",
+                truncated: truncatedDir,
+                entries: [
+                  { name: ".git", dir: false, size: 42 },
+                  { name: "node_modules", dir: true, size: 0 },
+                  { name: "src", dir: true, size: 0 },
+                  { name: "README.md", dir: false, size: 10 },
+                ],
+              }),
+            );
+          }
+          if (p === "src" || p === "/repo/main/src") {
+            return Promise.resolve(
+              Response.json({
+                kind: "dir",
+                path: "/repo/main/src",
+                truncated: false,
+                entries: [
+                  { name: "nested", dir: true, size: 0 },
+                  { name: "index.ts", dir: false, size: 30 },
+                ],
+              }),
+            );
+          }
+          if (p === "src/nested" || p === "/repo/main/src/nested") {
+            return Promise.resolve(
+              Response.json({
+                kind: "dir",
+                path: "/repo/main/src/nested",
+                truncated: false,
+                entries: [{ name: "deep.ts", dir: false, size: 20 }],
+              }),
+            );
+          }
+          if (p.endsWith("page.html")) {
+            return Promise.resolve(
+              Response.json({
+                kind: "text",
+                path: "/repo/main/docs/page.html",
+                size: 20,
+                content: "<h1>Hello</h1>",
+                truncated: false,
+              }),
+            );
+          }
+          return Promise.resolve(
+            Response.json({
+              kind: "text",
+              path: p.startsWith("/") ? p : `/repo/main/${p}`,
+              size: 40,
+              content: "const a = 1;\nconst b = 2;\nexport { a };\n",
+              truncated: false,
+            }),
+          );
+        }
+        throw new Error(`Unexpected fetch: ${url}`);
+      }),
+    );
+    FakeSocket.instances = [];
+    vi.stubGlobal("WebSocket", FakeSocket);
+    Element.prototype.scrollIntoView = vi.fn();
+  });
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  function boot(active = "lead") {
+    localStorage.setItem("activeWsId", active);
+    const utils = render(<App />);
+    const sock = FakeSocket.instances.at(-1)!;
+    act(() => sock.open());
+    act(() =>
+      sock.receive({
+        type: "init",
+        workspaces: [lead, worker],
+        config: { presets: [], models: [], commands: [], hosts: {} },
+        hosts: [],
+        projects: [project],
+      }),
+    );
+    return { ...utils, sock };
+  }
+
+  it("supports Quick Open Shift+Enter pin, tab context menu Reveal in Explorer, and Alt+W close", async () => {
+    boot("lead");
+    // Open Quick Open with Ctrl+K, open src/nested/deep.ts pinned via Shift+Enter.
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    await act(() => vi.dynamicImportSettled());
+    await waitFor(() => expect(document.querySelector(".quick-open-item")).not.toBeNull());
+    expect(document.querySelector(".quick-open-warn")?.textContent).toContain("Index truncated");
+
+    const qInput = document.querySelector<HTMLInputElement>(".quick-open-input")!;
+    fireEvent.change(qInput, { target: { value: "deep.ts" } });
+    fireEvent.keyDown(qInput, { key: "Enter", shiftKey: true });
+    await act(() => vi.dynamicImportSettled());
+    await waitFor(() => expect(document.querySelector(".wb-tab")).not.toBeNull());
+    expect(document.querySelector(".wb-tab")!.className).not.toContain("wb-tab-preview");
+
+    // Right-click tab -> Reveal in Explorer expands ancestor chain src -> nested -> deep.ts.
+    fireEvent.contextMenu(document.querySelector(".wb-tab")!, { clientX: 100, clientY: 50 });
+    fireEvent.click(
+      [...document.querySelectorAll('.wb-context-menu [role="menuitem"]')].find(
+        (b) => b.textContent === "Reveal in Explorer",
+      )!,
+    );
+    await act(() => vi.dynamicImportSettled());
+    await waitFor(() =>
+      expect(
+        [...document.querySelectorAll(".explorer-file-row")].some((el) =>
+          el.textContent?.includes("deep.ts"),
+        ),
+      ).toBe(true),
+    );
+
+    // Alt+W closes the active tab and returns to Chat-only.
+    fireEvent.keyDown(window, { key: "w", altKey: true });
+    expect(document.querySelector(".workbench-editor")).toBeNull();
+  });
+
+  it("falls back cleanly in Quick Open when /api/files/list returns 404, and shows Explorer truncation", async () => {
+    failListEndpoint = true;
+    truncatedDir = true;
+    boot("lead");
+    fireEvent.click(document.querySelector('.ws-inline-panel [aria-label="Files"]')!);
+    await act(() => vi.dynamicImportSettled());
+    await waitFor(() => expect(document.querySelector(".explorer-note")).not.toBeNull());
+    expect(document.querySelector(".explorer-note")?.textContent).toContain(
+      "Only the first entries are listed",
+    );
+
+    fireEvent.click(document.querySelector('.ws-inline-panel [aria-label="Quick Open"]')!);
+    await act(() => vi.dynamicImportSettled());
+    await waitFor(() => expect(document.querySelector(".quick-open-item")).not.toBeNull());
+    expect(document.querySelector(".quick-open-item")?.textContent).toContain("README.md");
+    expect(document.querySelector(".quick-open-warn")?.textContent).toContain(
+      "Loaded folders only",
+    );
+  });
+
+  it("shows Local Staged/Unstaged/Untracked groups (with partially staged files in both) and jumps from diff line to source", async () => {
+    boot("lead");
+    fireEvent.click(document.querySelector('.ws-inline-panel [aria-label="Changes"]')!);
+    await act(() => vi.dynamicImportSettled());
+    await waitFor(() => expect(document.querySelectorAll(".changes-group-title")).toHaveLength(3));
+    const titles = [...document.querySelectorAll(".changes-group-title")].map(
+      (el) => el.textContent,
+    );
+    expect(titles).toEqual(["Staged", "Unstaged", "Untracked"]);
+
+    // Click staged src/index.ts to open staged diff tab.
+    fireEvent.click(document.querySelector(".changes-group .change-entry")!);
+    await act(() => vi.dynamicImportSettled());
+    await waitFor(() => expect(document.querySelector(".diff-view")).not.toBeNull());
+    expect(document.querySelector(".wb-pill-diff")?.textContent).toBe("HEAD → Index");
+
+    // Click new-side line number 2 in diff to jump to source file at line 2.
+    const jumpBtn = [...document.querySelectorAll(".diff-num-jump")].find(
+      (b) => b.textContent === "2",
+    )!;
+    fireEvent.click(jumpBtn);
+    await waitFor(() => expect(document.querySelector(".code-mark")).not.toBeNull());
+    expect((document.querySelector(".code-mark") as HTMLElement).style.top).toBe("18px");
+
+    // Toggle Changes sidebar to Branch mode.
+    fireEvent.click(
+      [...document.querySelectorAll(".changes-mode-btn")].find((b) => b.textContent === "Branch")!,
+    );
+    await waitFor(() =>
+      expect(document.querySelector(".changes-base")?.textContent).toBe("origin/main"),
+    );
+  });
+
+  it("renders mobile 390px full-screen document view, pauses markSeen, and returns to Chat on Back", async () => {
+    const focused = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    vi.stubGlobal("innerWidth", 390);
+    vi.stubGlobal("innerHeight", 844);
+    const { sock } = boot("lead");
+
+    // Open mobile drawer via hamburger, expand inline Files directly under active session, open README.md.
+    fireEvent.click(document.querySelector(".mobile-menu-btn")!);
+    expect(document.querySelector(".sidebar")!.className).toContain("sidebar-open");
+    fireEvent.click(document.querySelector('.ws-inline-panel [aria-label="Files"]')!);
+    await act(() => vi.dynamicImportSettled());
+    await waitFor(() => expect(document.querySelector(".explorer-file-row")).not.toBeNull());
+    fireEvent.click(document.querySelector(".explorer-file-row")!);
+    await act(() => vi.dynamicImportSettled());
+    await waitFor(() => expect(document.querySelector(".workbench-editor-mobile")).not.toBeNull());
+
+    // Mobile full-screen document hides chat and pauses mark_seen.
+    expect(document.querySelector(".main-panel")!.classList.contains("wb-pane-hidden")).toBe(true);
+    sock.sent = [];
+    act(() => {
+      sock.receive({
+        type: "new_message",
+        workspaceId: "lead",
+        message: {
+          id: "m-mob",
+          kind: "agent",
+          agentId: "lead-a",
+          content: "reply",
+          timestamp: NOW,
+          status: "done",
+        },
+      });
+    });
+    expect(sock.frames().filter((f) => f.type === "mark_seen")).toEqual([]);
+
+    // Tap Back -> returns to Chat and marks seen.
+    fireEvent.click(document.querySelector(".wb-mobile-back")!);
+    expect(document.querySelector(".main-panel")!.classList.contains("wb-pane-hidden")).toBe(false);
+    expect(
+      sock
+        .frames()
+        .filter((f) => f.type === "mark_seen")
+        .map((f) => f.workspaceId),
+    ).toContain("lead");
+    focused.mockRestore();
+  });
+
+  it("supports pluggable DocumentViewerProps seam and sandboxed HTML preview", async () => {
+    const CustomMd = ({ content, mode, onModeChange }: DocumentViewerProps) => (
+      <div data-testid="custom-md" data-mode={mode}>
+        <span>{content}</span>
+        <button type="button" onClick={() => onModeChange("source")}>
+          to-source
+        </button>
+      </div>
+    );
+
+    const onModeChange = vi.fn();
+    const mdView = render(
+      <DocumentHost
+        wsId="lead"
+        tab={{
+          id: "r-main:README.md",
+          document: { rootId: "r-main", path: "README.md", sourceWsId: "lead" },
+          kind: "markdown",
+          mode: "preview",
+          pinned: true,
+        }}
+        roots={[
+          {
+            id: "r-main",
+            path: "/repo/main",
+            label: "main · main",
+            branch: "main",
+            isGit: true,
+            workspaceIds: ["lead"],
+          },
+        ]}
+        rootsApiSupported
+        viewers={{ markdown: CustomMd }}
+        onModeChange={onModeChange}
+        onOpenRef={() => {}}
+        onOpenLineFromDiff={() => {}}
+        onAsk={() => {}}
+      />,
+    );
+    await waitFor(() => expect(mdView.queryByTestId("custom-md")).not.toBeNull());
+    fireEvent.click(mdView.getByText("to-source"));
+    expect(onModeChange).toHaveBeenCalledWith("source");
+    mdView.unmount();
+
+    const htmlView = render(
+      <DocumentHost
+        wsId="lead"
+        tab={{
+          id: "r-main:docs/page.html",
+          document: { rootId: "r-main", path: "docs/page.html", sourceWsId: "lead" },
+          kind: "html",
+          mode: "preview",
+          pinned: true,
+        }}
+        roots={[
+          {
+            id: "r-main",
+            path: "/repo/main",
+            label: "main · main",
+            branch: "main",
+            isGit: true,
+            workspaceIds: ["lead"],
+          },
+        ]}
+        rootsApiSupported
+        onModeChange={() => {}}
+        onOpenRef={() => {}}
+        onOpenLineFromDiff={() => {}}
+        onAsk={() => {}}
+      />,
+    );
+    await waitFor(() =>
+      expect(htmlView.container.querySelector("iframe.html-preview-frame")).not.toBeNull(),
+    );
+    expect(htmlView.container.querySelector("iframe")!.getAttribute("sandbox")).toBe("");
+    htmlView.unmount();
+  });
+
+  it("falls back gracefully in ChangesSidebar when server returns legacy branch diff for mode=local", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() =>
+        Promise.resolve(
+          Response.json({
+            top: "/repo/main",
+            branch: "main",
+            base: "origin/main",
+            against: "a".repeat(40),
+            files: [{ path: "legacy.ts", status: "modified", added: 1, removed: 0 }],
+            truncated: false,
+          }),
+        ),
+      ),
+    );
+    const { container } = render(
+      <ChangesSidebar
+        wsId="lead"
+        roots={[
+          {
+            id: "r-main",
+            path: "/repo/main",
+            label: "main · main",
+            branch: "main",
+            isGit: true,
+            workspaceIds: ["lead"],
+          },
+        ]}
+        activeRootId="r-main"
+        rootsApiSupported={false}
+        activeTab={null}
+        onOpenDiff={() => {}}
+      />,
+    );
+    await waitFor(() => expect(container.querySelector(".changes-fallback-note")).not.toBeNull());
+    expect(container.querySelector(".change-entry")?.textContent).toContain("legacy.ts");
+  });
+
+  it("preserves persisted pinned tabs across reload, refreshes active diff, collapses sole Explorer root, and opens overlay sidebar on Reveal", async () => {
+    // Seed 2 persisted pinned tabs in server scope `r-main` before boot.
+    localStorage.setItem(
+      "workbench:v1:scope:local:p1:r-main",
+      JSON.stringify({
+        tabs: [
+          {
+            id: "r-main:README.md",
+            document: {
+              rootId: "r-main",
+              path: "README.md",
+              sourceWsId: "lead",
+              absPath: "/repo/main/README.md",
+            },
+            kind: "markdown",
+            mode: "preview",
+            pinned: true,
+          },
+          {
+            id: "r-main:src/index.ts",
+            document: {
+              rootId: "r-main",
+              path: "src/index.ts",
+              sourceWsId: "lead",
+              absPath: "/repo/main/src/index.ts",
+            },
+            kind: "file",
+            mode: "source",
+            pinned: true,
+          },
+        ],
+        activeTabId: "r-main:src/index.ts",
+        expandedDirectories: [],
+      }),
+    );
+    localStorage.setItem(
+      "workbench:v1:layout",
+      JSON.stringify({
+        sidebarWidth: 260,
+        chatWidth: null,
+        sidebarCollapsed: false,
+        layoutMode: "split",
+      }),
+    );
+
+    boot("lead");
+    await act(() => vi.dynamicImportSettled());
+    await waitFor(() => expect(document.querySelectorAll(".wb-tab")).toHaveLength(2));
+
+    // Inline Files defaults collapsed and expands/collapses cleanly on click.
+    const filesToggle = document.querySelector('.ws-inline-panel [aria-label="Files"]')!;
+    expect(filesToggle.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(filesToggle);
+    await act(() => vi.dynamicImportSettled());
+    await waitFor(() => expect(document.querySelector(".explorer-file-row")).not.toBeNull());
+    fireEvent.click(filesToggle);
+    expect(filesToggle.getAttribute("aria-expanded")).toBe("false");
+
+    // At overlay width (1000px), Reveal in Explorer opens the overlay sidebar and expands Files.
+    act(() => {
+      vi.stubGlobal("innerWidth", 1000);
+      window.dispatchEvent(new Event("resize"));
+    });
+    fireEvent.contextMenu(document.querySelector(".wb-tab.active")!, { clientX: 80, clientY: 40 });
+    fireEvent.click(
+      [...document.querySelectorAll('.wb-context-menu [role="menuitem"]')].find(
+        (b) => b.textContent === "Reveal in Explorer",
+      )!,
+    );
+    expect(document.querySelector(".sidebar")!.className).toContain("sidebar-open");
+    expect(
+      document
+        .querySelector('.ws-inline-panel [aria-label="Files"]')
+        ?.getAttribute("aria-expanded"),
+    ).toBe("true");
+
+    // Refreshing Changes re-fetches an already-open diff tab.
+    const fetchSpy = vi.mocked(fetch);
+    fireEvent.click(document.querySelector('.ws-inline-panel [aria-label="Changes"]')!);
+    await act(() => vi.dynamicImportSettled());
+    await waitFor(() =>
+      expect(document.querySelector(".changes-group .change-entry")).not.toBeNull(),
+    );
+    fireEvent.click(document.querySelector(".changes-group .change-entry")!);
+    await act(() => vi.dynamicImportSettled());
+    await waitFor(() => expect(document.querySelector(".diff-view")).not.toBeNull());
+    const diffCallsBefore = fetchSpy.mock.calls.filter(
+      ([u]) => typeof u === "string" && u.startsWith("api/diff/file?"),
+    ).length;
+    fireEvent.click(document.querySelector('[aria-label="Refresh changes"]')!);
+    await waitFor(() => {
+      const diffCallsAfter = fetchSpy.mock.calls.filter(
+        ([u]) => typeof u === "string" && u.startsWith("api/diff/file?"),
+      ).length;
+      expect(diffCallsAfter).toBeGreaterThan(diffCallsBefore);
+    });
+  });
+
+  it("wraps the active session and inline workspace in a unified card, hides .git, and dims vendor dirs", async () => {
+    boot();
+    // Active lead header and inline workspace share one .ws-active-card container.
+    const leadCard = document.querySelector(".ws-active-card.ws-active-card-lead");
+    expect(leadCard).not.toBeNull();
+    expect(leadCard!.querySelector(".ws-group-header.active")).not.toBeNull();
+    expect(leadCard!.querySelector(".ws-inline-panel")).not.toBeNull();
+
+    // Expand Files: .git is hidden, node_modules is dimmed, src is normal.
+    fireEvent.click(leadCard!.querySelector('[aria-label="Files"]')!);
+    await act(() => vi.dynamicImportSettled());
+    await waitFor(() => expect(document.querySelector(".explorer-dir-row")).not.toBeNull());
+    const rowNames = [...document.querySelectorAll(".explorer-row .explorer-name")].map(
+      (el) => el.textContent,
+    );
+    expect(rowNames).not.toContain(".git");
+    expect(rowNames).toContain("node_modules");
+    expect(rowNames).toContain("src");
+    const nmRow = [...document.querySelectorAll(".explorer-dir-row")].find(
+      (el) => el.querySelector(".explorer-name")?.textContent === "node_modules",
+    );
+    expect(nmRow?.classList.contains("explorer-dim")).toBe(true);
+
+    // Selecting the worker session moves the unified .ws-active-card to its .task-item.
+    const workerRow = [...document.querySelectorAll(".task-item")].find((el) =>
+      el.textContent?.includes("worker-wt"),
+    )!;
+    fireEvent.click(workerRow);
+    await act(async () => {});
+    const workerCard = document.querySelector(".ws-active-card:not(.ws-active-card-lead)");
+    expect(workerCard).not.toBeNull();
+    expect(workerCard!.querySelector(".task-item.active")).not.toBeNull();
+    expect(workerCard!.querySelector(".ws-inline-panel")).not.toBeNull();
+  });
+
+  it("parses combined @@@ conflict diffs into visible hunk/add/del rows", () => {
+    const rows = parseDiff(
+      "@@@ -1,1 -1,1 +1,5 @@@\n++<<<<<<< HEAD\n +main\n++=======\n+ side\n++>>>>>>> side\n",
+    );
+    expect(rows[0]).toMatchObject({ kind: "hunk" });
+    expect(rows.filter((r) => r.kind === "add")).toHaveLength(5);
+  });
+});

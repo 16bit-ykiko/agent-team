@@ -1,35 +1,39 @@
 import { lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useServer } from "./state/useServer";
-import { SidePanel } from "./panels/SidePanel";
-import { Rail } from "./panels/Rail";
+import { useServer, type Workspace } from "./state/useServer";
+import type { RailItem } from "./panels/Rail";
 import { Icon } from "./panels/Icon";
 import { UiBuilds, useUiBuilds } from "./shell/UiBuilds";
 import { PreviewHeaderControl, PreviewsList } from "./shell/PreviewControl";
 import { StatusPopover, type StatusPopoverMode } from "./shell/StatusPopover";
 import { StatusDetails } from "./sidebar/SystemStatusPanel";
 import { LazyView } from "./shell/LazyView";
-import type { CodeQuote } from "./panels/FilesPanel";
 import { SessionLinkContext } from "./chat/messages";
 import { Sidebar } from "./sidebar/Sidebar";
+import { SidebarShell } from "./sidebar/SidebarShell";
 import { useAppViewport } from "./viewport/useAppViewport";
 import { WorkspaceHeader } from "./shell/WorkspaceHeader";
 import { useOverlays, Notices, AppOverlays } from "./shell/AppOverlays";
-import { usePanels } from "./shell/usePanels";
-import { useWorkspaceNavigation } from "./shell/useWorkspaceNavigation";
+import { useWorkspaceMarkSeen, useWorkspaceNavigation } from "./shell/useWorkspaceNavigation";
 import { useHistorySearch } from "./shell/useHistorySearch";
 import { useTranscriptScroll } from "./shell/useTranscriptScroll";
 import { Transcript } from "./shell/Transcript";
 import { useComposer } from "./composer/useComposer";
 import { useMessagePicks } from "./composer/useMessagePicks";
 import { Composer } from "./composer/Composer";
+import { InlineWorkspacePanel } from "./workbench/InlineWorkspacePanel";
+import { useWorkbench } from "./workbench/useWorkbench";
+import { CHAT_MIN, SIDEBAR_MIN, type CodeQuote, type EditorTab } from "./workbench/model";
 
 export { GitBar } from "./workspace/GitBar";
 export { EventItem, SubAgentItem, StepGroup, MessageItem, BannerItem } from "./chat/messages";
 export { AddAgentDialog, CreateWorkspaceDialog, ConfirmDialog } from "./workspace/dialogs";
 export { Sidebar } from "./sidebar/Sidebar";
 
-const FilesPanel = lazy(async () => ({
-  default: (await import("./panels/FilesPanel")).FilesPanel,
+const EditorStage = lazy(async () => ({
+  default: (await import("./workbench/EditorStage")).EditorStage,
+}));
+const QuickOpen = lazy(async () => ({
+  default: (await import("./workbench/QuickOpen")).QuickOpen,
 }));
 
 export function App() {
@@ -105,11 +109,28 @@ export function App() {
     groupOverrides,
     toggleGroup,
     finishedStatus,
+    clearFinished,
     onSelectWorkspace,
     openWorkspace,
     onDeleteWorkspace,
     onReplayDemo,
-  } = useWorkspaceNavigation(server, boardProjectId, closeAgentPopover, setNotice);
+  } = useWorkspaceNavigation(server, closeAgentPopover, setNotice);
+  const openSidebarOverlay = useCallback(() => setSidebarOpen(true), [setSidebarOpen]);
+  const closeMobileDrawer = useCallback(() => setSidebarOpen(false), [setSidebarOpen]);
+
+  const wb = useWorkbench({
+    activeWs,
+    activeProject,
+    workspaces,
+    boardOpen: boardProjectId !== null,
+    openSidebarOverlay,
+    closeMobileDrawer,
+  });
+
+  // Mark active session seen only when Chat is actually visible (not Board,
+  // Editor-only, or mobile full-screen document view).
+  useWorkspaceMarkSeen(activeWs, connected, wb.chatHidden, server.markSeen, clearFinished);
+
   const search = useHistorySearch(server, activeWsId, onSelectWorkspace);
   const { searchQuery, setSearchQuery, searchHits, jumpToMessage } = search;
   const isPaintingRef = useRef(false);
@@ -121,38 +142,12 @@ export function App() {
     setNotice,
     isPaintingRef,
   );
-  const {
-    openPanel,
-    panelPinned,
-    panelMax,
-    filesWidth,
-    setFilesWidth,
-    togglePin,
-    toggleMax,
-    closePanel,
-    files,
-    keepFile,
-    showFile,
-    fileScope,
-    roots,
-    railItems,
-    fileOpener,
-    sidebarWidth,
-    onResizeStart,
-    revealComposer,
-  } = usePanels(
-    activeWs,
-    activeProject,
-    workspaces,
-    boardProjectId,
-    setBoardProjectId,
-    closeAgentPopover,
-  );
   const composer = useComposer(activeWsId, server, textareaRef);
   const { insertText, getText, handleQuote } = composer;
   const picks = useMessagePicks(activeWs, composer, messagesContainerRef, isPaintingRef);
   const hasOpenOverlay = Boolean(
     statusSurface ||
+    wb.quickOpenOpen ||
     overlays.agentPopover ||
     boardProjectId ||
     overlays.showCreate ||
@@ -229,11 +224,90 @@ export function App() {
     (projectId: string) => archiveProject(projectId, false),
     [archiveProject],
   );
-  // Lines picked in the Files panel, quoted into the composer under their
-  // path (relative to the session's folder when inside it; in backticks, so
-  // an absolute one does not open the message as a slash command), ready for
-  // the question. A panel covering the composer (a phone's, a maximised
-  // one) steps aside.
+
+  // Close the overlay sidebar when opening Board, matching prior panel behavior.
+  const toggleBoard = useCallback(() => {
+    if (!activeProject) return;
+    closeAgentPopover();
+    closeStatusSurface();
+    setSidebarOpen(false);
+    setBoardProjectId((cur) => (cur === activeProject.id ? null : activeProject.id));
+  }, [activeProject, closeAgentPopover, closeStatusSurface, setBoardProjectId, setSidebarOpen]);
+
+  const handleToggleSidebar = useCallback(() => {
+    if (wb.layout.sidebarOverlay) {
+      setSidebarOpen((open) => !open);
+    } else {
+      wb.toggleSidebarCollapsed();
+    }
+  }, [wb, setSidebarOpen]);
+
+  // Mobile header rail items: Files, Changes, and Board directly accessible.
+  const mobileRailItems = useMemo<RailItem[]>(() => {
+    if (!activeWs) return [];
+    const items: RailItem[] = [
+      ...(activeProject
+        ? [
+            {
+              id: "board",
+              label: `Objectives of ${activeProject.name}`,
+              icon: "board" as const,
+              page: true,
+              active: boardProjectId === activeProject.id,
+              onClick: toggleBoard,
+            },
+          ]
+        : []),
+      {
+        id: "files",
+        label: "Files",
+        icon: "files",
+        active: wb.inlineSections.filesOpen && sidebarOpen,
+        onClick: () => {
+          closeAgentPopover();
+          wb.openInlineSection("files");
+          setSidebarOpen(true);
+        },
+      },
+      {
+        id: "changes",
+        label: "Changes",
+        icon: "changes",
+        active: wb.inlineSections.changesOpen && sidebarOpen,
+        badge: activeWs.git?.dirty,
+        onClick: () => {
+          closeAgentPopover();
+          wb.openInlineSection("changes");
+          setSidebarOpen(true);
+        },
+      },
+    ];
+    return items;
+  }, [
+    activeWs,
+    activeProject,
+    boardProjectId,
+    wb,
+    sidebarOpen,
+    closeAgentPopover,
+    setSidebarOpen,
+    toggleBoard,
+  ]);
+
+  const boardAction = useMemo(() => {
+    if (!activeProject) return undefined;
+    return {
+      label: `Objectives of ${activeProject.name}`,
+      open: boardProjectId === activeProject.id,
+      count: 0,
+      onClick: toggleBoard,
+    };
+  }, [activeProject, boardProjectId, toggleBoard]);
+
+  // Lines picked in the Editor, quoted into the composer under their path
+  // (relative to the session's folder when inside it; in backticks, so an
+  // absolute one does not open the message as a slash command), ready for
+  // the question.
   const askAbout = useCallback(
     (q: CodeQuote) => {
       if (!activeWsId) return;
@@ -247,10 +321,92 @@ export function App() {
       const draft = getText(activeWsId);
       insertText(activeWsId, draft.trim() ? `${draft.trimEnd()}\n\n${quote}` : quote);
 
-      revealComposer();
+      wb.revealComposer();
     },
-    [activeWsId, activeWs?.cwd, insertText, getText, revealComposer],
+    [activeWsId, activeWs?.cwd, insertText, getText, wb],
   );
+
+  const openSourceFromDiff = useCallback(
+    (tab: EditorTab, line?: number) => {
+      if (!activeWs) return;
+      wb.openDocument({
+        document: {
+          rootId: tab.document.rootId,
+          path: tab.document.path,
+          sourceWsId: tab.document.sourceWsId || activeWs.id,
+          rootLabel: tab.document.rootLabel,
+        },
+        line,
+        pin: true,
+      });
+    },
+    [activeWs, wb],
+  );
+
+  // Close the overlay sidebar when selecting a workspace in overlay/phone mode.
+  const handleSelectWorkspace = useCallback(
+    (wsId: string) => {
+      onSelectWorkspace(wsId);
+      if (wb.layout.sidebarOverlay) setSidebarOpen(false);
+    },
+    [onSelectWorkspace, wb.layout.sidebarOverlay, setSidebarOpen],
+  );
+
+  const renderActiveWorkspace = useCallback(
+    (ws: Workspace) => (
+      <InlineWorkspacePanel
+        wsId={ws.id}
+        dirtyCount={ws.git?.dirty ?? 0}
+        sections={wb.inlineSections}
+        roots={wb.roots}
+        activeRoot={wb.activeRoot}
+        rootsApiSupported={wb.rootsApiSupported}
+        activeTab={wb.activeTab}
+        expandedDirectories={wb.group.expandedDirectories}
+        revealRequest={wb.revealRequest}
+        onToggleSection={wb.toggleInlineSection}
+        onExpandedChange={wb.setExpandedDirectories}
+        onOpenFile={({ root, relPath, pin }) => {
+          wb.openDocument({
+            document: {
+              rootId: root.id,
+              path: relPath,
+              sourceWsId: ws.id,
+              rootLabel: root.label,
+            },
+            pin,
+          });
+          if (wb.layout.sidebarOverlay) setSidebarOpen(false);
+        }}
+        onOpenDiff={({ root, file, comparison, against, pin }) => {
+          wb.openDiff({
+            rootId: root.id,
+            path: file.path,
+            oldPath: file.oldPath,
+            comparison,
+            against,
+            sourceWsId: ws.id,
+            rootLabel: root.label,
+            pin,
+          });
+          if (wb.layout.sidebarOverlay) setSidebarOpen(false);
+        }}
+        onOpenQuickOpen={wb.openQuickOpen}
+        onRefreshChanges={wb.bumpDiffRefresh}
+        rememberKnownFiles={wb.rememberKnownFiles}
+      />
+    ),
+    [wb, setSidebarOpen],
+  );
+
+  const showSidebarHandle = !wb.layout.sidebarOverlay && !wb.sidebarCollapsed;
+  const showSplitHandle = wb.layout.showEditor && wb.layout.showChat;
+  const showSidebarToggle = wb.layout.sidebarOverlay || wb.sidebarCollapsed;
+  const chatStyle =
+    wb.layout.showEditor && wb.layout.showChat && wb.layout.canSplit
+      ? { width: wb.layout.chatWidth, flex: "0 0 auto" }
+      : undefined;
+
   return (
     <SessionLinkContext.Provider value={sessionLinks}>
       <div className="app" ref={appRef}>
@@ -262,9 +418,12 @@ export function App() {
             onClick={() => setSidebarOpen(false)}
           />
         )}
-        <div
-          className={`sidebar${sidebarOpen ? " sidebar-open" : ""}`}
-          style={{ width: sidebarWidth }}
+
+        <SidebarShell
+          open={sidebarOpen}
+          overlay={wb.layout.sidebarOverlay}
+          collapsed={wb.sidebarCollapsed}
+          width={wb.layout.sidebarWidth}
         >
           <Sidebar
             workspaces={workspaces}
@@ -278,7 +437,7 @@ export function App() {
             systemStatus={systemStatus}
             accounts={accounts}
             defaultAccount={defaultAccount}
-            sidebarWidth={sidebarWidth}
+            sidebarWidth={wb.layout.sidebarWidth}
             statusOpen={statusSurface?.mode === "status"}
             statusButtonRef={statusButtonRef}
             onOpenStatus={toggleStatusSurface}
@@ -292,7 +451,7 @@ export function App() {
             onOpenPreviews={import.meta.env.DEV ? undefined : toggleFooterPreviews}
             workspacePreviews={import.meta.env.DEV ? undefined : workspacePreviews}
             onOpenWorkspacePreview={import.meta.env.DEV ? undefined : onOpenWorkspacePreview}
-            onSelect={onSelectWorkspace}
+            onSelect={handleSelectWorkspace}
             onDelete={onDeleteWorkspace}
             onDeleteProject={askDeleteProject}
             onToggleGroup={toggleGroup}
@@ -307,138 +466,203 @@ export function App() {
             onRestoreProject={onRestoreProject}
             onDebugSnapshot={takeSnapshot}
             onSetDefaultAccount={setDefaultAccount}
+            renderActiveWorkspace={renderActiveWorkspace}
           />
-        </div>
+        </SidebarShell>
 
-        <div className="resize-handle" onMouseDown={onResizeStart} />
-
-        <div className="main-panel">
-          {activeWs ? (
-            <>
-              <WorkspaceHeader
-                activeWs={activeWs}
-                server={server}
-                headerRef={headerRef}
-                setSidebarOpen={setSidebarOpen}
-                overlays={overlays}
-                railItems={railItems}
-                builds={builds}
-                previewSwitcherOpen={
-                  statusSurface?.placement === "header" && statusSurface.mode === "previews"
-                }
-                previewTriggerRef={headerPreviewButtonRef}
-                onOpenPreviewSwitcher={toggleHeaderPreviews}
-              />
-              <Transcript
-                activeWs={activeWs}
-                server={server}
-                picks={picks}
-                handleQuote={handleQuote}
-                openWorkspace={openWorkspace}
-                openAgentFromChat={openAgentFromChat}
-                messagesContainerRef={messagesContainerRef}
-                scroll={scroll}
-                fileOpener={fileOpener}
-              />
-            </>
-          ) : (
-            <>
-              <div
-                className={`empty-header${builds.isPreview ? " is-preview-mode" : " mobile-only"}`}
-              >
-                <button
-                  type="button"
-                  className="mobile-menu-btn"
-                  aria-label="Open menu"
-                  onClick={() => setSidebarOpen(true)}
-                >
-                  <Icon name="menu" />
-                </button>
-                <span className="empty-header-title">Agent Team</span>
-                {builds.isPreview && (
-                  <PreviewHeaderControl
-                    builds={builds}
-                    switcherOpen={
-                      statusSurface?.placement === "header" && statusSurface.mode === "previews"
-                    }
-                    triggerRef={headerPreviewButtonRef}
-                    onOpenSwitcher={toggleHeaderPreviews}
-                  />
-                )}
-              </div>
-              <div className="empty-state">
-                {workspaces.length === 0
-                  ? "No workspaces yet. Click + to create one."
-                  : "Select a workspace."}
-              </div>
-            </>
-          )}
-          <Composer
-            activeWs={activeWs}
-            server={server}
-            composer={composer}
-            picks={picks}
-            textareaRef={textareaRef}
-            setNotice={setNotice}
+        {showSidebarHandle && (
+          <div
+            className="resize-handle"
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize sidebar"
+            aria-valuemin={SIDEBAR_MIN}
+            aria-valuemax={wb.layout.maxSidebarWidth}
+            aria-valuenow={wb.layout.sidebarWidth}
+            tabIndex={0}
+            onPointerDown={wb.onSidebarResizeStart}
+            onDoubleClick={wb.resetSidebarWidth}
+            onKeyDown={(e) => {
+              if (e.key === "ArrowLeft") {
+                e.preventDefault();
+                wb.adjustSidebarWidth(-16);
+              } else if (e.key === "ArrowRight") {
+                e.preventDefault();
+                wb.adjustSidebarWidth(16);
+              } else if (e.key === "Home") {
+                e.preventDefault();
+                wb.resetSidebarWidth();
+              }
+            }}
           />
-        </div>
-
-        {files && openPanel === "files" && (
-          <SidePanel
-            title="Files"
-            subtitle={activeProject?.name ?? activeWs?.name}
-            kind="wide"
-            pinned={panelPinned}
-            maximized={panelMax}
-            inset={sidebarWidth}
-            width={filesWidth}
-            onPin={togglePin}
-            onMaximize={toggleMax}
-            onClose={closePanel}
-            onWidth={setFilesWidth}
-            flush
-          >
-            <LazyView name="Files">
-              <FilesPanel
-                key={`${files.wsId}:${files.seq}`}
-                wsId={files.wsId}
-                target={files.ref}
-                roots={roots}
-                onAsk={askAbout}
-                onOpen={keepFile}
-              />
-            </LazyView>
-          </SidePanel>
         )}
-        {activeWs && openPanel === "changes" && (
-          <SidePanel
-            title="Changes"
-            subtitle={activeWs.name}
-            kind="wide"
-            pinned={panelPinned}
-            maximized={panelMax}
-            inset={sidebarWidth}
-            width={filesWidth}
-            onPin={togglePin}
-            onMaximize={toggleMax}
-            onClose={closePanel}
-            onWidth={setFilesWidth}
-            flush
-          >
-            <LazyView name="Changes">
-              <FilesPanel
-                key={activeWs.id}
+
+        <div className="workbench-main">
+          {wb.layout.showEditor && wb.activeTab && activeWs && (
+            <LazyView name="Editor">
+              <EditorStage
                 wsId={activeWs.id}
-                target={{ path: activeWs.cwd }}
-                roots={roots}
+                tabs={wb.group.tabs}
+                activeTab={wb.activeTab}
+                roots={wb.roots}
+                rootsApiSupported={wb.rootsApiSupported}
+                isPhone={wb.layout.isPhone}
+                canSplit={wb.layout.canSplit}
+                effectiveMode={wb.layout.effectiveMode}
+                chatUnread={activeWs.unread ?? 0}
+                activeSessionName={activeWs.name}
+                diffRefreshSeq={wb.diffRefreshSeq}
+                onActivateTab={wb.activateTab}
+                onPinTab={wb.pinTab}
+                onCloseTab={wb.closeTab}
+                onCloseOtherTabs={wb.closeOtherTabs}
+                onSetTabMode={wb.setTabMode}
+                onSetLayoutMode={wb.setLayoutMode}
+                onOpenRef={wb.openFileRef}
+                onOpenSourceFromDiff={openSourceFromDiff}
+                onRevealInExplorer={wb.revealInExplorer}
                 onAsk={askAbout}
-                changesOnly
-                openFile={(path) => showFile(activeWs.id, { path }, fileScope)}
               />
             </LazyView>
-          </SidePanel>
+          )}
+
+          {showSplitHandle && (
+            <div
+              className="resize-handle wb-split-handle"
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Resize editor and chat"
+              aria-valuemin={CHAT_MIN}
+              aria-valuemax={wb.layout.maxChatWidth}
+              aria-valuenow={wb.layout.chatWidth}
+              tabIndex={0}
+              onPointerDown={wb.onChatResizeStart}
+              onDoubleClick={wb.resetChatWidth}
+              onKeyDown={(e) => {
+                if (e.key === "ArrowLeft") {
+                  e.preventDefault();
+                  wb.adjustChatWidth(16);
+                } else if (e.key === "ArrowRight") {
+                  e.preventDefault();
+                  wb.adjustChatWidth(-16);
+                } else if (e.key === "Home") {
+                  e.preventDefault();
+                  wb.resetChatWidth();
+                }
+              }}
+            />
+          )}
+
+          {/* Chat stays mounted across Chat-only, Split, Editor-only, and mobile
+              full-screen document view so drafts, scroll, and streams survive. */}
+          <div
+            className={`main-panel${wb.layout.showChat ? "" : " wb-pane-hidden"}`}
+            style={chatStyle}
+            aria-hidden={!wb.layout.showChat || undefined}
+          >
+            {activeWs ? (
+              <>
+                <WorkspaceHeader
+                  activeWs={activeWs}
+                  server={server}
+                  headerRef={headerRef}
+                  setSidebarOpen={setSidebarOpen}
+                  showSidebarToggle={showSidebarToggle}
+                  onToggleSidebar={handleToggleSidebar}
+                  overlays={overlays}
+                  railItems={mobileRailItems}
+                  boardAction={boardAction}
+                  openTabsCount={!wb.layout.showEditor ? wb.group.tabs.length : 0}
+                  onShowEditor={() => wb.setLayoutMode(wb.layout.canSplit ? "split" : "editor")}
+                  builds={builds}
+                  previewSwitcherOpen={
+                    statusSurface?.placement === "header" && statusSurface.mode === "previews"
+                  }
+                  previewTriggerRef={headerPreviewButtonRef}
+                  onOpenPreviewSwitcher={toggleHeaderPreviews}
+                />
+                <Transcript
+                  activeWs={activeWs}
+                  server={server}
+                  picks={picks}
+                  handleQuote={handleQuote}
+                  openWorkspace={openWorkspace}
+                  openAgentFromChat={openAgentFromChat}
+                  messagesContainerRef={messagesContainerRef}
+                  scroll={scroll}
+                  fileOpener={wb.fileOpener}
+                />
+              </>
+            ) : (
+              <>
+                <div
+                  className={`empty-header${builds.isPreview ? " is-preview-mode" : " mobile-only"}`}
+                >
+                  <button
+                    type="button"
+                    className={`mobile-menu-btn${showSidebarToggle ? " sidebar-toggle-visible" : ""}`}
+                    aria-label="Open menu"
+                    onClick={handleToggleSidebar}
+                  >
+                    <Icon name="menu" />
+                  </button>
+                  <span className="empty-header-title">Agent Team</span>
+                  {builds.isPreview && (
+                    <PreviewHeaderControl
+                      builds={builds}
+                      switcherOpen={
+                        statusSurface?.placement === "header" && statusSurface.mode === "previews"
+                      }
+                      triggerRef={headerPreviewButtonRef}
+                      onOpenSwitcher={toggleHeaderPreviews}
+                    />
+                  )}
+                </div>
+                <div className="empty-state">
+                  {workspaces.length === 0
+                    ? "No workspaces yet. Click + to create one."
+                    : "Select a workspace."}
+                </div>
+              </>
+            )}
+            <Composer
+              activeWs={activeWs}
+              server={server}
+              composer={composer}
+              picks={picks}
+              textareaRef={textareaRef}
+              setNotice={setNotice}
+            />
+          </div>
+        </div>
+
+        {wb.quickOpenOpen && activeWs && (
+          <LazyView name="Quick Open">
+            <QuickOpen
+              wsId={activeWs.id}
+              roots={wb.roots}
+              activeRoot={wb.activeRoot}
+              rootsApiSupported={wb.rootsApiSupported}
+              recentTabs={wb.group.tabs}
+              knownFilesByRoot={wb.knownFilesByRoot}
+              onSelect={({ root, relPath, line, endLine, pin }) => {
+                wb.openDocument({
+                  document: {
+                    rootId: root.id,
+                    path: relPath,
+                    sourceWsId: activeWs.id,
+                    rootLabel: root.label,
+                  },
+                  line,
+                  endLine,
+                  pin,
+                });
+                wb.closeQuickOpen();
+              }}
+              onClose={wb.closeQuickOpen}
+            />
+          </LazyView>
         )}
-        {activeWs && <Rail className="side-rail" items={railItems} />}
 
         <StatusPopover
           open={statusSurface !== null}

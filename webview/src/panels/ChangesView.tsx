@@ -51,20 +51,43 @@ const LETTER: Record<ChangeStatus, string> = {
 const HIGHLIGHT_ROWS = 4000;
 
 // A unified diff's rows, each with its line numbers on the old and the new
-// side.
+// side. Also handles git combined diffs (`@@@ ... @@@`) for unmerged files.
 export function parseDiff(diff: string): DiffRow[] {
   const rows: DiffRow[] = [];
   let o = 0;
   let n = 0;
+  let combinedCols = 0;
   for (const line of diff.split("\n")) {
+    const combined = /^(@{3,})\s.*?\+(\d+)(?:,\d+)?\s@{3,}/.exec(line);
+    if (combined) {
+      combinedCols = combined[1].length - 1;
+      n = Number(combined[2]);
+      rows.push({ kind: "hunk", text: line });
+      continue;
+    }
     const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
     if (hunk) {
+      combinedCols = 0;
       o = Number(hunk[1]);
       n = Number(hunk[2]);
       rows.push({ kind: "hunk", text: line });
-    } else if (line.startsWith("+")) rows.push({ kind: "add", new: n++, text: line.slice(1) });
+      continue;
+    }
+    if (line.startsWith("\\")) {
+      rows.push({ kind: "note", text: line.slice(2) });
+      continue;
+    }
+    if (combinedCols > 0) {
+      if (line.length < combinedCols) continue;
+      const prefix = line.slice(0, combinedCols);
+      const body = line.slice(combinedCols);
+      if (prefix.includes("+")) rows.push({ kind: "add", new: n++, text: body });
+      else if (prefix.includes("-")) rows.push({ kind: "del", text: body });
+      else if (/^ +$/.test(prefix)) rows.push({ kind: "context", new: n++, text: body });
+      continue;
+    }
+    if (line.startsWith("+")) rows.push({ kind: "add", new: n++, text: line.slice(1) });
     else if (line.startsWith("-")) rows.push({ kind: "del", old: o++, text: line.slice(1) });
-    else if (line.startsWith("\\")) rows.push({ kind: "note", text: line.slice(2) });
     else if (line.startsWith(" ")) {
       rows.push({ kind: "context", old: o++, new: n++, text: line.slice(1) });
     }
@@ -249,10 +272,12 @@ export function DiffView({
   diff,
   lang,
   onPick,
+  onOpenLine,
 }: {
   diff: FileDiff;
   lang: string | null;
   onPick?: (lines: PickedLines | null) => void;
+  onOpenLine?: (line: number) => void;
 }) {
   const rows = useMemo(() => parseDiff(diff.diff), [diff.diff]);
   const inner = useRef<HTMLDivElement>(null);
@@ -306,7 +331,18 @@ export function DiffView({
             <div key={i} className={`diff-row diff-${r.kind}`} data-row={i}>
               <span className="diff-gutter">
                 <span className="diff-num">{r.old ?? ""}</span>
-                <span className="diff-num">{r.new ?? ""}</span>
+                {onOpenLine && r.new !== undefined ? (
+                  <button
+                    type="button"
+                    className="diff-num diff-num-jump"
+                    title={`Open file at line ${r.new}`}
+                    onClick={() => onOpenLine(r.new!)}
+                  >
+                    {r.new}
+                  </button>
+                ) : (
+                  <span className="diff-num">{r.new ?? ""}</span>
+                )}
                 <span className="diff-sign">
                   {r.kind === "add" ? "+" : r.kind === "del" ? "−" : " "}
                 </span>

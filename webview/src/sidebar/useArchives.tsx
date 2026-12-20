@@ -5,7 +5,15 @@ import { archivedWorkspaces, type WorkspaceGroup } from "./groups";
 import type { SidebarProps } from "./Sidebar";
 
 export function useArchives(
-  p: Pick<SidebarProps, "workspaces" | "projects" | "activeWsId" | "onSelect" | "onPurgeArchived">,
+  p: Pick<
+    SidebarProps,
+    | "workspaces"
+    | "projects"
+    | "activeWsId"
+    | "onSelect"
+    | "onPurgeArchived"
+    | "renderActiveWorkspace"
+  >,
   groups: WorkspaceGroup[],
   now: number,
   deleteButton: (ws: Workspace) => ReactNode,
@@ -28,29 +36,42 @@ export function useArchives(
       return next;
     });
 
-  const archivedItem = (ws: Workspace, folder: string | null) => (
-    <div
-      key={ws.id}
-      className={`task-item task-item-archived ${ws.id === p.activeWsId ? "active" : ""}`}
-      onClick={() => p.onSelect(ws.id)}
-      title={ws.cwd}
-    >
-      <div className="task-status idle" />
-      <div className="task-info">
-        <div className="task-name">
-          <span className="task-name-text">
-            <span className="clip">{ws.name}</span>
-          </span>
-          <span className="task-time">{formatRelative(ws.lastMessageAt ?? ws.createdAt, now)}</span>
+  const archivedItem = (ws: Workspace, folder: string | null) => {
+    const active = ws.id === p.activeWsId;
+    const inlineWorkspace = active && p.renderActiveWorkspace ? p.renderActiveWorkspace(ws) : null;
+    const row = (
+      <div
+        key={inlineWorkspace ? undefined : ws.id}
+        className={`task-item task-item-archived ${active ? "active" : ""}`}
+        onClick={() => p.onSelect(ws.id)}
+        title={ws.cwd}
+      >
+        <div className="task-status idle" />
+        <div className="task-info">
+          <div className="task-name">
+            <span className="task-name-text">
+              <span className="clip">{ws.name}</span>
+            </span>
+            <span className="task-time">
+              {formatRelative(ws.lastMessageAt ?? ws.createdAt, now)}
+            </span>
+          </div>
+          {folder && <div className="task-meta">{folder}</div>}
         </div>
-        {folder && <div className="task-meta">{folder}</div>}
+        <span className="task-hover">
+          <span className="task-time">{formatRelative(ws.lastMessageAt ?? ws.createdAt, now)}</span>
+          {deleteButton(ws)}
+        </span>
       </div>
-      <span className="task-hover">
-        <span className="task-time">{formatRelative(ws.lastMessageAt ?? ws.createdAt, now)}</span>
-        {deleteButton(ws)}
-      </span>
-    </div>
-  );
+    );
+    if (!inlineWorkspace) return row;
+    return (
+      <div key={ws.id} className="ws-active-card">
+        {row}
+        {inlineWorkspace}
+      </div>
+    );
+  };
 
   // A group's archived sessions, folded until asked for (or one is open).
   const archiveList = (g: WorkspaceGroup, list: Workspace[]) => {

@@ -91,7 +91,7 @@ const textarea = () => document.querySelector("textarea") as HTMLTextAreaElement
 const type = (text: string) => fireEvent.change(textarea(), { target: { value: text } });
 const openBoard = async () => {
   const button = document.querySelector<HTMLButtonElement>(
-    '.side-rail [aria-label^="Objectives of"]',
+    '.ws-board-btn[aria-label^="Objectives of"]',
   )!;
   button.focus();
   fireEvent.click(button);

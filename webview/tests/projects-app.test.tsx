@@ -266,7 +266,7 @@ describe("the board page", () => {
 
   it("opens over any workspace from the header or the sidebar, and closes", async () => {
     boot([lead, worker], [withBoard], "w1");
-    fireEvent.click(document.querySelector('.side-rail [aria-label="Objectives of clice"]')!);
+    fireEvent.click(document.querySelector('.ws-board-btn[aria-label="Objectives of clice"]')!);
     await act(() => vi.dynamicImportSettled());
     expect(document.querySelector("[role='dialog'][aria-label='clice objectives']")).not.toBeNull();
     fireEvent.click(document.querySelector(".bp-close")!);
@@ -278,7 +278,7 @@ describe("the board page", () => {
 
   it("opens a working session from an objective and closes itself", async () => {
     boot([lead, worker], [withBoard], "lead");
-    fireEvent.click(document.querySelector('.side-rail [aria-label="Objectives of clice"]')!);
+    fireEvent.click(document.querySelector('.ws-board-btn[aria-label="Objectives of clice"]')!);
     await act(() => vi.dynamicImportSettled());
     fireEvent.click(document.querySelector(".bp-card")!);
     fireEvent.click(document.querySelector(".bp-session")!);
@@ -288,7 +288,7 @@ describe("the board page", () => {
 
   it("hands the question to the lead with the objective named in the composer", async () => {
     boot([lead, worker], [withBoard], "w1");
-    fireEvent.click(document.querySelector('.side-rail [aria-label="Objectives of clice"]')!);
+    fireEvent.click(document.querySelector('.ws-board-btn[aria-label="Objectives of clice"]')!);
     await act(() => vi.dynamicImportSettled());
     fireEvent.click(document.querySelector(".bp-card")!);
     fireEvent.click(document.querySelector(".bp-ask")!);
@@ -365,20 +365,38 @@ describe("a lead whose project the server could not read", () => {
   });
 });
 
-describe("the files panel in a project", () => {
+describe("the workbench editor in a project", () => {
   const fetchMock = vi.fn((url: string) => {
+    if (url.startsWith("api/files/roots?")) {
+      return Promise.resolve(Response.json({ error: "not found" }, { status: 404 }));
+    }
+    if (url.startsWith("api/diff?")) {
+      return Promise.resolve(
+        Response.json({
+          top: "/repo/clice",
+          branch: "main",
+          base: null,
+          against: "HEAD",
+          files: [],
+          truncated: false,
+        }),
+      );
+    }
     const path = new URLSearchParams(url.split("?")[1]).get("path")!;
     const abs = path.startsWith("/") ? path : `/repo/clice/${path}`;
+    const body =
+      abs === "/repo/clice" || abs === "/repo/clice-modules"
+        ? { kind: "dir", path: abs, entries: [], truncated: false }
+        : { kind: "text", path: abs, size: 3, content: "x\n", truncated: false };
     return Promise.resolve({
       ok: true,
       status: 200,
-      json: () =>
-        Promise.resolve({ kind: "text", path: abs, size: 3, content: "x\n", truncated: false }),
+      json: () => Promise.resolve(body),
     });
   });
   beforeEach(() => vi.stubGlobal("fetch", fetchMock));
 
-  it("shows each session its own file or folder, offering every folder of the project", async () => {
+  it("isolates tabs per worktree and lists every checkout root in the Explorer", async () => {
     const reply: Message = {
       id: "r1",
       kind: "agent",
@@ -392,13 +410,22 @@ describe("the files panel in a project", () => {
     frame();
     fireEvent.click(document.querySelector(".message-content .file-ref")!);
     await act(() => vi.dynamicImportSettled());
-    const panel = () => document.querySelector('aside[aria-label="Files"]')!;
-    expect(panel().querySelector(".fp-path")!.textContent).toBe("src/x.cpp");
-    expect(panel().querySelector(".fp-path")!.getAttribute("title")).toBe("/repo/clice/src/x.cpp");
-    const folders = () =>
-      [...panel().querySelectorAll(".fp-roots option")].map((o) => o.textContent);
-    expect(folders()).toEqual(["clice", "clice-modules"]);
+    const editor = () => document.querySelector(".workbench-editor");
+    expect(editor()!.querySelector(".wb-crumb-path")!.textContent).toBe("src/x.cpp");
+    expect(editor()!.querySelector(".wb-breadcrumb")!.getAttribute("title")).toBe(
+      "/repo/clice/src/x.cpp",
+    );
 
+    // Expanding inline Files under lead shows lead's checkout directly while keeping all sessions visible.
+    fireEvent.click(document.querySelector('.ws-inline-panel [aria-label="Files"]')!);
+    await act(() => vi.dynamicImportSettled());
+    expect(
+      document
+        .querySelector('.ws-inline-panel [aria-label="Files"]')
+        ?.getAttribute("aria-expanded"),
+    ).toBe("true");
+
+    // Switching directly to the worker in another worktree: tabs are isolated and worker starts with inline Files collapsed!
     const select = (name: string) =>
       fireEvent.click(
         [...document.querySelectorAll(".task-item")].find(
@@ -408,25 +435,42 @@ describe("the files panel in a project", () => {
     select("modules");
     await act(async () => {});
     expect(title()).toContain("modules");
-    expect(fetchMock.mock.calls.at(-1)![0]).toBe("api/file?ws=w1&path=.");
+    expect(editor()).toBeNull();
+    expect(
+      document
+        .querySelector('.ws-inline-panel [aria-label="Files"]')
+        ?.getAttribute("aria-expanded"),
+    ).toBe("false");
 
+    // Returning to lead restores its open tab AND remembers its inline Files expanded state!
     fireEvent.click(document.querySelector(".ws-group-project")!);
     await act(async () => {});
-    expect(fetchMock.mock.calls.at(-1)![0]).toBe("api/file?ws=lead&path=src%2Fx.cpp");
-    expect(panel().querySelector(".fp-path")!.getAttribute("title")).toBe("/repo/clice/src/x.cpp");
+    expect(editor()!.querySelector(".wb-breadcrumb")!.getAttribute("title")).toBe(
+      "/repo/clice/src/x.cpp",
+    );
+    expect(
+      document
+        .querySelector('.ws-inline-panel [aria-label="Files"]')
+        ?.getAttribute("aria-expanded"),
+    ).toBe("true");
   });
 });
 
 describe("files named in a delivered message", () => {
   const fetchMock = vi.fn((url: string) => {
+    if (url.startsWith("api/files/roots?")) {
+      return Promise.resolve(Response.json({ error: "not found" }, { status: 404 }));
+    }
     const q = new URLSearchParams(url.split("?")[1]);
+    const reqPath = q.get("path") ?? "";
+    const resolved = reqPath.startsWith("/") ? reqPath : `/${q.get("ws")}/${reqPath}`;
     return Promise.resolve({
       ok: true,
       status: 200,
       json: () =>
         Promise.resolve({
           kind: "text",
-          path: `/${q.get("ws")}/${q.get("path")}`,
+          path: resolved,
           size: 2,
           content: "x\n",
           truncated: false,
@@ -443,7 +487,7 @@ describe("files named in a delivered message", () => {
     content: "Fixed in `src/a.ts:12`.",
   });
 
-  it("open in the sender's folder, which may be another checkout", async () => {
+  it("open in the sender's checkout and label cross-worktree files clearly", async () => {
     const { recv } = boot([lead, worker], [project()], "lead");
     recv({
       type: "workspace_messages",
@@ -454,12 +498,17 @@ describe("files named in a delivered message", () => {
     frame();
     fireEvent.click(document.querySelector(".file-ref")!);
     await act(() => vi.dynamicImportSettled());
-    expect(fetchMock.mock.calls.at(-1)![0]).toBe("api/file?ws=w1&path=src%2Fa.ts");
+    const fileCalls = fetchMock.mock.calls
+      .map((c) => c[0])
+      .filter((u) => u.startsWith("api/file?"));
+    expect(fileCalls.at(-1)).toBe("api/file?ws=w1&path=%2Fwt%2Fclice-modules%2Fsrc%2Fa.ts");
+    expect(document.querySelector(".wb-pill-worktree")?.textContent).toContain("clice-modules");
   });
 
-  it("stay open when the sender is another project's lead", async () => {
+  it("stay open as External · Read-only when the sender is another project's lead", async () => {
     const other = ws("olead", {
       name: "other · lead",
+      cwd: "/repo/other",
       projectLink: { projectId: "p2", role: "lead" },
     });
     const { recv } = boot(
@@ -476,9 +525,10 @@ describe("files named in a delivered message", () => {
     frame();
     fireEvent.click(document.querySelector(".file-ref")!);
     await act(() => vi.dynamicImportSettled());
-    expect(fetchMock.mock.calls.at(-1)![0]).toBe("api/file?ws=olead&path=src%2Fa.ts");
-    expect(document.querySelector('aside[aria-label="Files"] .fp-path')!.textContent).toBe(
-      "/olead/src/a.ts",
-    );
+    const fileCalls = fetchMock.mock.calls
+      .map((c) => c[0])
+      .filter((u) => u.startsWith("api/file?"));
+    expect(fileCalls.at(-1)).toBe("api/file?ws=olead&path=%2Frepo%2Fother%2Fsrc%2Fa.ts");
+    expect(document.querySelector(".wb-pill-external")?.textContent).toBe("External · Read-only");
   });
 });

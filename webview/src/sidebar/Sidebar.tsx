@@ -1,4 +1,4 @@
-import { memo, useState, type Ref } from "react";
+import { memo, useState, type ReactNode, type Ref } from "react";
 import type { Workspace, Project, SystemStatus, SearchHit } from "../state/useServer";
 import { groupWorkspaces, isGroupExpanded, type WorkspaceGroup } from "./groups";
 import { isAgentActive } from "../workspace/agents";
@@ -62,6 +62,8 @@ export interface SidebarProps {
   onRenameProject?: (projectId: string, name: string) => void;
   onRestoreProject?: (projectId: string) => void;
   onSetDefaultAccount: (account: string | null) => void;
+  // Inline files/changes workbench drawer rendered inside the active session card.
+  renderActiveWorkspace?: (ws: Workspace) => ReactNode;
 }
 
 export const Sidebar = memo(function Sidebar(p: SidebarProps) {
@@ -115,132 +117,148 @@ export const Sidebar = memo(function Sidebar(p: SidebarProps) {
     const git = (g.workspaces[0] ?? g.archived[0])?.git;
     // The group of the open session: on touch only its row offers a new one.
     const current = [...g.workspaces, ...g.archived].some((w) => w.id === p.activeWsId);
-    return (
-      <div key={g.key} className="ws-group">
-        <div
-          className={`ws-group-header${g.project ? " ws-group-project" : ""}${lead && lead.id === p.activeWsId ? " active" : ""}${current ? " current" : ""}`}
-          title={lead ? `Open the lead of ${g.label}` : (g.project?.root ?? g.key)}
-          onClick={() => (lead ? p.onSelect(lead.id) : toggle())}
-        >
-          {lead && !hasContent ? (
-            // Nothing to fold: an empty slot keeps the name in line.
-            <span className="events-toggle" />
-          ) : lead ? (
-            <button
-              className="events-toggle ws-group-toggle"
-              aria-label={expanded ? `Fold ${g.label}` : `Unfold ${g.label}`}
-              aria-expanded={expanded}
-              onClick={(e) => {
-                e.stopPropagation();
-                toggle();
-              }}
-            >
-              {expanded ? "▾" : "▸"}
-            </button>
-          ) : (
-            <span className="events-toggle">{expanded ? "▾" : "▸"}</span>
-          )}
-          {g.project && renaming === g.project.id ? (
-            <NameInput
-              name={g.label}
-              label="Project name"
-              className="ws-group-rename"
-              onDone={(name) => {
-                setRenaming(null);
-                if (name) p.onRenameProject?.(g.project!.id, name);
-              }}
-            />
-          ) : (
-            <span
-              className="ws-group-label"
-              {...(g.project &&
-                p.onRenameProject && {
-                  title: "Double-click to rename",
-                  onDoubleClick: (e: React.MouseEvent) => {
-                    e.stopPropagation();
-                    setRenaming(g.project!.id);
-                  },
-                })}
-            >
-              {g.label}
-            </span>
-          )}
-          {leadUnread > 0 && lead!.id !== p.activeWsId && (
-            <span className="unread-badge">{leadUnread}</span>
-          )}
-          {git?.branch && !DEFAULT_BRANCH.test(git.branch) && (
-            <span className="ws-group-branch" title={gitTitle(git)}>
-              {git.branch}
-            </span>
-          )}
+    const leadActive = !!lead && lead.id === p.activeWsId;
+    const leadInline =
+      leadActive && lead && p.renderActiveWorkspace ? p.renderActiveWorkspace(lead) : null;
+    const headerRow = (
+      <div
+        className={`ws-group-header${g.project ? " ws-group-project" : ""}${leadActive ? " active" : ""}${current ? " current" : ""}`}
+        title={lead ? `Open the lead of ${g.label}` : (g.project?.root ?? g.key)}
+        onClick={() => (lead ? p.onSelect(lead.id) : toggle())}
+      >
+        {lead && !hasContent ? (
+          // Nothing to fold: an empty slot keeps the name in line.
+          <span className="events-toggle" />
+        ) : lead ? (
           <button
-            className="ws-group-add"
-            title={g.project ? `New session in ${g.project.name}` : `New workspace in ${g.key}`}
+            className="events-toggle ws-group-toggle"
+            aria-label={expanded ? `Fold ${g.label}` : `Unfold ${g.label}`}
+            aria-expanded={expanded}
             onClick={(e) => {
               e.stopPropagation();
-              p.onCreateIn(g.project?.root ?? g.key);
+              toggle();
             }}
           >
-            <Icon name="plus" />
+            {expanded ? "▾" : "▸"}
           </button>
-          {!expanded && items.length > 0 && <span className="ws-group-count">{items.length}</span>}
-          {g.running && <span className="streaming-dot" />}
-          {!shelf && g.project && p.onArchiveProject && (
-            <button
-              className="ws-group-pill ws-group-archive"
-              title={`Archive ${g.label} with its sessions`}
-              onClick={(e) => {
-                e.stopPropagation();
-                p.onArchiveProject!(g.project!.id);
-              }}
-            >
-              Archive
-            </button>
-          )}
-          {shelf && g.project && p.onRestoreProject && (
-            <button
-              className="ws-group-pill"
-              title={`Bring ${g.label} back among the projects`}
-              onClick={(e) => {
-                e.stopPropagation();
-                p.onRestoreProject!(g.project!.id);
-              }}
-            >
-              Restore
-            </button>
-          )}
-          {lead &&
-            (() => {
-              const lp = p.workspacePreviews?.get(lead.id);
-              if (!lp || !p.onOpenWorkspacePreview) return null;
-              return (
-                <button
-                  type="button"
-                  className={`task-preview-btn ws-group-preview${lp.active ? " is-active" : ""}`}
-                  title={`Open preview · ${lp.branch || lp.label}`}
-                  aria-label={`Open preview for ${g.label}`}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    p.onOpenWorkspacePreview!(lp.id, lead.id);
-                  }}
-                >
-                  <Icon name="preview" />
-                </button>
-              );
-            })()}
-          {lead && deleteButton(lead)}
-        </div>
+        ) : (
+          <span className="events-toggle">{expanded ? "▾" : "▸"}</span>
+        )}
+        {g.project && renaming === g.project.id ? (
+          <NameInput
+            name={g.label}
+            label="Project name"
+            className="ws-group-rename"
+            onDone={(name) => {
+              setRenaming(null);
+              if (name) p.onRenameProject?.(g.project!.id, name);
+            }}
+          />
+        ) : (
+          <span
+            className="ws-group-label"
+            {...(g.project &&
+              p.onRenameProject && {
+                title: "Double-click to rename",
+                onDoubleClick: (e: React.MouseEvent) => {
+                  e.stopPropagation();
+                  setRenaming(g.project!.id);
+                },
+              })}
+          >
+            {g.label}
+          </span>
+        )}
+        {leadUnread > 0 && lead!.id !== p.activeWsId && (
+          <span className="unread-badge">{leadUnread}</span>
+        )}
+        {git?.branch && !DEFAULT_BRANCH.test(git.branch) && (
+          <span className="ws-group-branch" title={gitTitle(git)}>
+            {git.branch}
+          </span>
+        )}
+        <button
+          className="ws-group-add"
+          title={g.project ? `New session in ${g.project.name}` : `New workspace in ${g.key}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            p.onCreateIn(g.project?.root ?? g.key);
+          }}
+        >
+          <Icon name="plus" />
+        </button>
+        {!expanded && items.length > 0 && <span className="ws-group-count">{items.length}</span>}
+        {g.running && <span className="streaming-dot" />}
+        {!shelf && g.project && p.onArchiveProject && (
+          <button
+            className="ws-group-pill ws-group-archive"
+            title={`Archive ${g.label} with its sessions`}
+            onClick={(e) => {
+              e.stopPropagation();
+              p.onArchiveProject!(g.project!.id);
+            }}
+          >
+            Archive
+          </button>
+        )}
+        {shelf && g.project && p.onRestoreProject && (
+          <button
+            className="ws-group-pill"
+            title={`Bring ${g.label} back among the projects`}
+            onClick={(e) => {
+              e.stopPropagation();
+              p.onRestoreProject!(g.project!.id);
+            }}
+          >
+            Restore
+          </button>
+        )}
+        {lead &&
+          (() => {
+            const lp = p.workspacePreviews?.get(lead.id);
+            if (!lp || !p.onOpenWorkspacePreview) return null;
+            return (
+              <button
+                type="button"
+                className={`task-preview-btn ws-group-preview${lp.active ? " is-active" : ""}`}
+                title={`Open preview · ${lp.branch || lp.label}`}
+                aria-label={`Open preview for ${g.label}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  p.onOpenWorkspacePreview!(lp.id, lead.id);
+                }}
+              >
+                <Icon name="preview" />
+              </button>
+            );
+          })()}
+        {lead && deleteButton(lead)}
+      </div>
+    );
+    return (
+      <div key={g.key} className="ws-group">
+        {leadInline ? (
+          <div className="ws-active-card ws-active-card-lead">
+            {headerRow}
+            {leadInline}
+          </div>
+        ) : (
+          headerRow
+        )}
         {expanded && hasContent && (
           <div className="ws-group-items">
             {items.map((ws) => {
+              const active = ws.id === p.activeWsId;
               const running = ws.agents.some(isAgentActive);
               const unread = ws.unread ?? 0;
-              const awaits = ws.awaitsUser && !running && ws.id !== p.activeWsId;
+              const awaits = ws.awaitsUser && !running && !active;
               const wp = p.workspacePreviews?.get(ws.id);
-              return (
+              const inlineWorkspace =
+                active && p.renderActiveWorkspace ? p.renderActiveWorkspace(ws) : null;
+              const row = (
                 <div
-                  key={ws.id}
-                  className={`task-item ${ws.id === p.activeWsId ? "active" : ""}${running ? " task-item-active" : ""}${wp ? " has-preview" : ""}`}
+                  key={inlineWorkspace ? undefined : ws.id}
+                  className={`task-item ${active ? "active" : ""}${running ? " task-item-active" : ""}${wp ? " has-preview" : ""}`}
                   onClick={() => p.onSelect(ws.id)}
                 >
                   <div
@@ -258,9 +276,7 @@ export const Sidebar = memo(function Sidebar(p: SidebarProps) {
                             your turn
                           </span>
                         )}
-                        {unread > 0 && ws.id !== p.activeWsId && (
-                          <span className="unread-badge">{unread}</span>
-                        )}
+                        {unread > 0 && !active && <span className="unread-badge">{unread}</span>}
                       </span>
                     </div>
                   </div>
@@ -284,6 +300,13 @@ export const Sidebar = memo(function Sidebar(p: SidebarProps) {
                       <Icon name="preview" />
                     </button>
                   )}
+                </div>
+              );
+              if (!inlineWorkspace) return row;
+              return (
+                <div key={ws.id} className="ws-active-card">
+                  {row}
+                  {inlineWorkspace}
                 </div>
               );
             })}

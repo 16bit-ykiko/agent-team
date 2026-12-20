@@ -36,6 +36,10 @@ export const ICONS = {
   outline: "M2.5 4h11M2.5 8h8M2.5 12h10",
   more: "M4 8h.01M8 8h.01M12 8h.01",
   external: "M6.5 3.5H3.5v9h9v-3M9.5 2.5h4v4M13.5 2.5 7 9",
+  sessions: "M2.5 3.5h11v7.5h-6l-3 2.5v-2.5h-2z",
+  search: "M7 2.5a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9zM10.4 10.4l3.1 3.1",
+  collapseAll: "M4 5.5l4-3 4 3M4 10.5l4 3 4-3",
+  split: "M2.5 3h11v10h-11zM8 3v10",
 } as const;
 
 export type IconName = keyof typeof ICONS;

@@ -23,8 +23,13 @@ export function WorkspaceHeader({
   server,
   headerRef,
   setSidebarOpen,
+  showSidebarToggle = false,
+  onToggleSidebar,
   overlays,
   railItems,
+  boardAction,
+  openTabsCount = 0,
+  onShowEditor,
   builds,
   previewSwitcherOpen = false,
   previewTriggerRef,
@@ -34,8 +39,13 @@ export function WorkspaceHeader({
   server: Server;
   headerRef: React.Ref<HTMLDivElement>;
   setSidebarOpen: (open: boolean) => void;
+  showSidebarToggle?: boolean;
+  onToggleSidebar?: () => void;
   overlays: Overlays;
   railItems: RailItem[];
+  boardAction?: { label: string; open: boolean; count: number; onClick: () => void };
+  openTabsCount?: number;
+  onShowEditor?: () => void;
   builds?: UiBuildsController;
   previewSwitcherOpen?: boolean;
   previewTriggerRef?: Ref<HTMLButtonElement>;
@@ -88,9 +98,9 @@ export function WorkspaceHeader({
       <div className="panel-header-top">
         <button
           type="button"
-          className="mobile-menu-btn"
+          className={`mobile-menu-btn${showSidebarToggle ? " sidebar-toggle-visible" : ""}`}
           aria-label="Open menu"
-          onClick={() => setSidebarOpen(true)}
+          onClick={() => (onToggleSidebar ? onToggleSidebar() : setSidebarOpen(true))}
         >
           <Icon name="menu" />
         </button>
@@ -145,6 +155,34 @@ export function WorkspaceHeader({
         </span>
         <GitBar git={activeWs.git ?? null} pr={activeWs.pr ?? null} />
         <span className="ws-info-spacer" />
+        {/* Desktop: compact Board button & reopen-editor shortcut (when tabs are hidden). */}
+        {openTabsCount > 0 && onShowEditor && (
+          <button
+            type="button"
+            className="btn-ghost wb-reopen-btn"
+            title="Show open editor tabs"
+            onClick={onShowEditor}
+          >
+            <Icon name="files" />
+            <span>
+              {openTabsCount} {openTabsCount === 1 ? "tab" : "tabs"}
+            </span>
+          </button>
+        )}
+        {boardAction && (
+          <button
+            type="button"
+            className={`btn-ghost ws-board-btn${boardAction.open ? " active" : ""}`}
+            title={boardAction.label}
+            aria-label={boardAction.label}
+            aria-pressed={boardAction.open}
+            onClick={boardAction.onClick}
+          >
+            <Icon name="board" />
+            <span>Board</span>
+            {boardAction.count > 0 && <span className="ws-inline-count">{boardAction.count}</span>}
+          </button>
+        )}
         {/* Phones: the panels' rail shares the branch's line. */}
         <Rail className="header-rail" items={railItems} />
         <ReportSwitch

@@ -517,12 +517,16 @@ describe("the agent popover and board auto-selection in the app", () => {
     expect(names).toEqual(["Isla"]);
   });
 
-  it("keeps three focused buttons on the rail: Objectives, Files and Changes", () => {
+  it("exposes unified inline workspace controls and board entry without an activity bar", () => {
     boot("lead");
-    const railLabels = [...document.querySelectorAll(".side-rail .rail-btn")].map((b) =>
+    expect(document.querySelector(".activity-bar")).toBeNull();
+    const inlineLabels = [...document.querySelectorAll(".ws-inline-panel button")].map((b) =>
       b.getAttribute("aria-label"),
     );
-    expect(railLabels).toEqual(["Objectives of clice", "Files", "Changes"]);
+    expect(inlineLabels).toEqual(["Changes", "Files", "Quick Open"]);
+    expect(document.querySelector(".ws-board-btn")?.getAttribute("aria-label")).toBe(
+      "Objectives of clice",
+    );
     const headerRail = document.querySelector(".header-rail")!;
     expect(headerRail.parentElement!.className).toBe("workspace-info-bar");
     expect(headerRail.querySelectorAll(".rail-btn")).toHaveLength(3);
@@ -530,14 +534,14 @@ describe("the agent popover and board auto-selection in the app", () => {
 
   it("opens the board pre-selected to the open worker session's linked objective", async () => {
     boot("w1");
-    fireEvent.click(document.querySelector('.side-rail [aria-label="Objectives of clice"]')!);
+    fireEvent.click(document.querySelector('.ws-board-btn[aria-label="Objectives of clice"]')!);
     await act(() => vi.dynamicImportSettled());
     expect(document.querySelector(".bp-detail-title")!.textContent).toBe("C++20 modules");
     fireEvent.click(document.querySelector(".bp-close")!);
 
     // From lead (not linked to a single worker objective), the board opens without a selection.
     fireEvent.click(document.querySelector(".ws-group-header")!);
-    fireEvent.click(document.querySelector('.side-rail [aria-label="Objectives of clice"]')!);
+    fireEvent.click(document.querySelector('.ws-board-btn[aria-label="Objectives of clice"]')!);
     await act(() => vi.dynamicImportSettled());
     expect(document.querySelector(".bp-detail-title")).toBeNull();
   });
@@ -559,7 +563,7 @@ describe("the agent popover and board auto-selection in the app", () => {
       ],
     };
     boot("w1", [lead, w1], [opus], [droppedFirst]);
-    fireEvent.click(document.querySelector('.side-rail [aria-label="Objectives of clice"]')!);
+    fireEvent.click(document.querySelector('.ws-board-btn[aria-label="Objectives of clice"]')!);
     await act(() => vi.dynamicImportSettled());
     expect(document.querySelector(".bp-detail-title")!.textContent).toBe("Current work");
     fireEvent.click(document.querySelector(".bp-close")!);
@@ -579,7 +583,7 @@ describe("the agent popover and board auto-selection in the app", () => {
       ],
     };
     boot("w1", [lead, w1], [opus], [archivedOnly]);
-    fireEvent.click(document.querySelector('.side-rail [aria-label="Objectives of clice"]')!);
+    fireEvent.click(document.querySelector('.ws-board-btn[aria-label="Objectives of clice"]')!);
     await act(() => vi.dynamicImportSettled());
     expect(document.querySelector(".bp-detail-title")!.textContent).toBe("Shipped feature");
     expect(document.querySelector(".bp-archive-toggle")?.getAttribute("aria-pressed")).toBe("true");

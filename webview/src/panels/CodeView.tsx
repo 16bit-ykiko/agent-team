@@ -84,11 +84,13 @@ export function CodeView({
   content,
   lang,
   target,
+  jumpSeq,
   onPick,
 }: {
   content: string;
   lang: string | null;
   target: FileRef;
+  jumpSeq?: number;
   onPick?: (lines: PickedLines | null) => void;
 }) {
   const lines = useMemo(() => {
@@ -106,7 +108,7 @@ export function CodeView({
     if (target.line && scroller.current) {
       scroller.current.scrollTop = Math.max(0, (target.line - 4) * LINE_HEIGHT);
     }
-  }, [target.line, content]);
+  }, [target.line, content, jumpSeq]);
   const gutter = useMemo(() => Array.from({ length: lines }, (_, i) => i + 1).join("\n"), [lines]);
   const text = useRef<HTMLPreElement>(null);
   const read = useCallback(

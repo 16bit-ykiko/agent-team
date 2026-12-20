@@ -3,10 +3,14 @@ import { afterEach, expect, it, vi } from "vitest";
 import { App } from "../src/App";
 import { FakeSocket, openWorkspaces } from "./fakeSocket";
 
-const loads = vi.hoisted(() => ({ files: vi.fn(), board: vi.fn() }));
-vi.mock("../src/panels/FilesPanel", () => {
-  loads.files();
-  throw new Error("Files chunk unavailable");
+const loads = vi.hoisted(() => ({ explorer: vi.fn(), editor: vi.fn(), board: vi.fn() }));
+vi.mock("../src/workbench/ExplorerView", () => {
+  loads.explorer();
+  throw new Error("Explorer chunk unavailable");
+});
+vi.mock("../src/workbench/EditorStage", () => {
+  loads.editor();
+  throw new Error("Editor chunk unavailable");
 });
 vi.mock("../src/project/BoardPage", () => {
   loads.board();
@@ -15,7 +19,18 @@ vi.mock("../src/project/BoardPage", () => {
 
 afterEach(() => vi.unstubAllGlobals());
 
-it("loads views on demand and keeps the chat usable when either chunk fails", async () => {
+it("loads workbench and board views on demand and keeps the chat usable when any chunk fails", async () => {
+  const store = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => void store.set(k, String(v)),
+    removeItem: (k: string) => void store.delete(k),
+    clear: () => store.clear(),
+  });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(() => Promise.resolve(Response.json({ error: "not found" }, { status: 404 }))),
+  );
   FakeSocket.instances = [];
   vi.stubGlobal("WebSocket", FakeSocket);
   Element.prototype.scrollIntoView = vi.fn();
@@ -39,30 +54,34 @@ it("loads views on demand and keeps the chat usable when either chunk fails", as
   });
   const input = document.querySelector("textarea")!;
   fireEvent.change(input, { target: { value: "draft" } });
-  expect(loads.files).not.toHaveBeenCalled();
+  // Chat-only boot loads zero workbench or board chunks (inline sections default collapsed).
+  expect(loads.explorer).not.toHaveBeenCalled();
+  expect(loads.editor).not.toHaveBeenCalled();
   expect(loads.board).not.toHaveBeenCalled();
-  const rail = (label: string) =>
-    fireEvent.click(document.querySelector('.side-rail [aria-label="' + label + '"]')!);
-  rail("Files");
-  expect(document.querySelector(".side-panel-close")).toBeTruthy();
-  expect(screen.getByRole("status").textContent).toContain("Loading Files");
+
+  fireEvent.click(document.querySelector('.ws-inline-panel [aria-label="Files"]')!);
+  expect(screen.getByRole("status").textContent).toContain("Loading Explorer");
   await act(() => vi.dynamicImportSettled());
-  expect(loads.files).toHaveBeenCalledOnce();
+  expect(loads.explorer).toHaveBeenCalledOnce();
   expect(screen.getByRole("alert").textContent).toContain("Reload page");
-  fireEvent.click(document.querySelector(".side-panel-close")!);
+  // Collapse inline Files again.
+  fireEvent.click(document.querySelector('.ws-inline-panel [aria-label="Files"]')!);
   expect(loads.board).not.toHaveBeenCalled();
-  rail("Objectives of repo");
+
+  const boardBtn = () => document.querySelector('.ws-board-btn[aria-label="Objectives of repo"]')!;
+  fireEvent.click(boardBtn());
   expect(screen.getByRole("status").textContent).toContain("Loading objectives");
   expect(screen.getByRole("button", { name: "Close" })).toBe(document.activeElement);
   screen.getByRole("button", { name: "Close" }).blur();
   fireEvent.keyDown(document.body, { key: "Escape" });
   expect(screen.queryByRole("dialog")).toBeNull();
-  rail("Objectives of repo");
+  fireEvent.click(boardBtn());
   await act(() => vi.dynamicImportSettled());
   expect(loads.board).toHaveBeenCalledOnce();
   expect(screen.getByRole("alert").textContent).toContain("Reload page");
   fireEvent.click(screen.getByRole("button", { name: "Close" }));
   expect(screen.queryByRole("dialog")).toBeNull();
+
   expect(caught).toHaveBeenCalledTimes(2);
   expect(document.querySelector("textarea")).toBe(input);
   expect(input.value).toBe("draft");

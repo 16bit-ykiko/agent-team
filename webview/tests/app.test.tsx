@@ -703,123 +703,175 @@ describe("search jumps against the server's paging", () => {
   });
 });
 
-describe("files panel", () => {
+describe("files workbench", () => {
   const fetchMock = vi.fn((url: string) => {
+    if (url.startsWith("api/files/roots?")) {
+      return Promise.resolve({
+        ok: false,
+        status: 404,
+        json: () => Promise.resolve({ error: "not found" }),
+      });
+    }
+    if (url.startsWith("api/diff?")) {
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        json: () =>
+          Promise.resolve({
+            top: "/tmp",
+            branch: "main",
+            mode: "local",
+            staged: [],
+            unstaged: [],
+            untracked: [],
+            truncated: false,
+          }),
+      });
+    }
     const path = new URLSearchParams(url.split("?")[1]).get("path")!;
     const view =
-      path === "."
+      path === "." || path === "/tmp"
         ? {
             kind: "dir",
             path: "/tmp",
             truncated: false,
             entries: [{ name: "b.ts", dir: false, size: 3 }],
           }
-        : { kind: "text", path: `/tmp/${path}`, size: 3, content: "hi\n", truncated: false };
+        : {
+            kind: "text",
+            path: path.startsWith("/") ? path : `/tmp/${path}`,
+            size: 3,
+            content: "hi\n",
+            truncated: false,
+          };
     return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(view) });
   });
-  beforeEach(() => vi.stubGlobal("fetch", fetchMock));
+  beforeEach(() => {
+    fetchMock.mockClear();
+    vi.stubGlobal("fetch", fetchMock);
+  });
   afterEach(() => vi.unstubAllGlobals());
 
-  const panel = () => document.querySelector('aside[aria-label="Files"]');
-  const lastFetch = () => fetchMock.mock.calls.at(-1)![0];
+  const editor = () => document.querySelector(".workbench-editor");
+  const lastFileFetch = () =>
+    fetchMock.mock.calls
+      .map((c) => c[0])
+      .filter((u) => u.startsWith("api/file?"))
+      .at(-1);
 
-  it("opens the workspace folder from the rail, and a file named in a reply", async () => {
+  it("browses the workspace inline under the active session and opens a chat file ref in EditorStage", async () => {
     boot([{ ...settled(1), content: "Changed `src/a.ts:3`." }], { others: ["w2"] });
-    fireEvent.click(document.querySelector('.side-rail [aria-label="Files"]')!);
+    // Inline Files defaults collapsed; expanding it keeps the sessions list visible.
+    fireEvent.click(document.querySelector('.ws-inline-panel [aria-label="Files"]')!);
     await act(() => vi.dynamicImportSettled());
-    expect(panel()!.querySelector(".dir-view")).not.toBeNull();
-    expect(lastFetch()).toBe("api/file?ws=w1&path=.");
-    fireEvent.click(panel()!.querySelector(".side-panel-close")!);
-    expect(panel()).toBeNull();
+    await act(async () => {});
+    expect(document.querySelector(".explorer-file-row")?.textContent).toContain("b.ts");
+    expect(document.querySelector(".task-list")).not.toBeNull();
+    expect(lastFileFetch()).toBe("api/file?ws=w1&path=%2Ftmp");
 
+    // Clicking a file reference in Chat opens EditorStage while keeping sessions visible.
     fireEvent.click(document.querySelector(".message-content .file-ref")!);
     await act(() => vi.dynamicImportSettled());
-    expect(lastFetch()).toBe("api/file?ws=w1&path=src%2Fa.ts");
-    expect(panel()!.querySelector(".code-mark")).not.toBeNull();
-
-    // Another workspace's panel shows that workspace's folder.
-    selectWorkspace("w2");
     await act(async () => {});
-    expect(lastFetch()).toBe("api/file?ws=w2&path=.");
-    expect(panel()!.querySelector(".dir-view")).not.toBeNull();
+    expect(document.querySelector(".task-list")).not.toBeNull();
+    expect(lastFileFetch()).toBe("api/file?ws=w1&path=%2Ftmp%2Fsrc%2Fa.ts");
+    expect(editor()!.querySelector(".code-mark")).not.toBeNull();
+
+    // Closing the final tab returns to Chat-only automatically.
+    fireEvent.click(editor()!.querySelector(".wb-tab-close")!);
+    expect(editor()).toBeNull();
   });
-  it("quotes lines picked in a file into the composer, under their path", async () => {
+
+  it("quotes lines picked in EditorStage into the composer and reveals composer on phone or editor-only", async () => {
+    vi.stubGlobal("innerWidth", 1440);
     boot([{ ...settled(1), content: "Changed `src/a.ts:3`." }]);
     const input = document.querySelector("textarea")!;
     fireEvent.input(input, { target: { value: "context first" } });
     fireEvent.click(document.querySelector(".message-content .file-ref")!);
     await act(() => vi.dynamicImportSettled());
+    await act(async () => {});
     const pickAll = () =>
       act(() => {
         const range = document.createRange();
-        range.selectNodeContents(panel()!.querySelector(".code-text")!);
+        range.selectNodeContents(editor()!.querySelector(".code-text")!);
         document.getSelection()!.removeAllRanges();
         document.getSelection()!.addRange(range);
         document.dispatchEvent(new Event("selectionchange"));
       });
     pickAll();
-    fireEvent.click(panel()!.querySelector(".fp-ask")!);
+    fireEvent.click(editor()!.querySelector(".fp-ask")!);
     expect(input.value).toBe("context first\n\n`src/a.ts:1`\n```typescript\nhi\n```\n");
     expect(document.activeElement).toBe(input);
-    expect(panel()).not.toBeNull();
+    expect(editor()).not.toBeNull();
 
-    // A phone's panel covers the composer: it steps aside.
-    vi.stubGlobal("matchMedia", (media: string) => ({
-      matches: true,
-      media,
-      addEventListener: () => {},
-      removeEventListener: () => {},
-    }));
+    // Switching to Editor-only hides Chat visually without unmounting it; Ask Agent restores Split.
+    fireEvent.click(editor()!.querySelector('[aria-label="Focus editor"]')!);
+    expect(document.querySelector(".main-panel")!.classList.contains("wb-pane-hidden")).toBe(true);
     fireEvent.input(input, { target: { value: "" } });
     pickAll();
-    fireEvent.click(panel()!.querySelector(".fp-ask")!);
+    fireEvent.click(editor()!.querySelector(".fp-ask")!);
     expect(input.value).toBe("`src/a.ts:1`\n```typescript\nhi\n```\n");
-    expect(panel()).toBeNull();
-    vi.unstubAllGlobals();
-    vi.stubGlobal("fetch", fetchMock);
+    expect(document.querySelector(".main-panel")!.classList.contains("wb-pane-hidden")).toBe(false);
 
-    // A panel maximised over the chat covers the composer too.
-    fireEvent.click(document.querySelector(".message-content .file-ref")!);
-    await act(() => vi.dynamicImportSettled());
-    fireEvent.click(panel()!.querySelector(".side-panel-max")!);
-    expect(panel()!.classList.contains("maximized")).toBe(true);
+    // On mobile full-screen document view, Ask Agent returns to Chat composer.
+    act(() => {
+      vi.stubGlobal("innerWidth", 390);
+      window.dispatchEvent(new Event("resize"));
+    });
+    expect(document.querySelector(".main-panel")!.classList.contains("wb-pane-hidden")).toBe(true);
     pickAll();
-    fireEvent.click(panel()!.querySelector(".fp-ask")!);
-    expect(panel()!.classList.contains("maximized")).toBe(false);
+    fireEvent.click(editor()!.querySelector(".fp-ask")!);
+    expect(document.querySelector(".main-panel")!.classList.contains("wb-pane-hidden")).toBe(false);
   });
 
-  it("keeps where the reader went in each session's panel", async () => {
+  it("preserves Chat mount and composer draft across Chat-only, Split, and Editor-only transitions", async () => {
+    vi.stubGlobal("innerWidth", 1440);
     boot([settled(1)], { others: ["w2"] });
-    fireEvent.click(document.querySelector('.side-rail [aria-label="Files"]')!);
-    await act(() => vi.dynamicImportSettled());
-    fireEvent.click(panel()!.querySelector(".dir-entry")!);
-    await act(async () => {});
-    expect(lastFetch()).toBe("api/file?ws=w1&path=%2Ftmp%2Fb.ts");
+    const input = document.querySelector("textarea")!;
+    fireEvent.change(input, { target: { value: "keep this draft" } });
 
-    selectWorkspace("w2");
+    fireEvent.click(document.querySelector('.ws-inline-panel [aria-label="Files"]')!);
+    await act(() => vi.dynamicImportSettled());
     await act(async () => {});
-    expect(lastFetch()).toBe("api/file?ws=w2&path=.");
-    selectWorkspace("w");
+    fireEvent.click(document.querySelector(".explorer-file-row")!);
+    await act(() => vi.dynamicImportSettled());
     await act(async () => {});
-    expect(lastFetch()).toBe("api/file?ws=w1&path=%2Ftmp%2Fb.ts");
-    expect(panel()!.querySelector(".code-text")!.textContent).toBe("hi\n");
+    expect(editor()!.querySelector(".code-text")!.textContent).toBe("hi\n");
+
+    // Toggle Editor-only -> Split -> Chat-only: Chat stays mounted with draft intact.
+    fireEvent.click(editor()!.querySelector('[aria-label="Focus editor"]')!);
+    expect(document.querySelector("textarea")).toBe(input);
+    expect(input.value).toBe("keep this draft");
+    fireEvent.click(editor()!.querySelector(".wb-chat-return")!);
+    fireEvent.click(editor()!.querySelector('[aria-label="Hide editor"]')!);
+    expect(editor()).toBeNull();
+    expect(document.querySelector("textarea")).toBe(input);
+    expect(input.value).toBe("keep this draft");
   });
 });
 
-describe("changes panel", () => {
+describe("changes workbench", () => {
   const urls: string[] = [];
   const fetchMock = vi.fn((url: string) => {
     urls.push(url);
+    if (url.startsWith("api/files/roots?")) {
+      return Promise.resolve({
+        ok: false,
+        status: 404,
+        json: () => Promise.resolve({ error: "not found" }),
+      });
+    }
     const body = url.startsWith("api/diff/file")
       ? { path: "src/a.ts", binary: false, truncated: false, diff: "@@ -1 +1 @@\n-a\n+b\n" }
       : url.startsWith("api/diff")
         ? {
             top: "/tmp",
             branch: "feature",
-            base: "origin/main",
-            against: "a".repeat(40),
+            mode: "local",
+            staged: [],
+            unstaged: [{ path: "src/a.ts", status: "modified", added: 1, removed: 1 }],
+            untracked: [],
             truncated: false,
-            files: [{ path: "src/a.ts", status: "modified", added: 1, removed: 1 }],
           }
         : { kind: "text", path: "/tmp/src/a.ts", size: 2, content: "b\n", truncated: false };
     return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) });
@@ -830,34 +882,21 @@ describe("changes panel", () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
-  const aside = (label: string) => document.querySelector(`aside[aria-label="${label}"]`);
-
-  it("opens the session's changes from the rail, and a changed file in the Files panel", async () => {
+  it("opens local changes from the inline panel, shows diff in a tab, and opens source file", async () => {
+    vi.stubGlobal("innerWidth", 1440);
     boot([settled(1)], { others: ["w2"] });
-    fireEvent.click(document.querySelector('.side-rail [aria-label="Changes"]')!);
+    fireEvent.click(document.querySelector('.ws-inline-panel [aria-label="Changes"]')!);
     await act(() => vi.dynamicImportSettled());
-    expect(urls).toEqual(["api/diff?ws=w1&dir=%2Ftmp"]);
-    const panel = aside("Changes")!;
-    expect(panel.querySelector(".change-entry")).not.toBeNull();
-    // Nothing to go back to, nor files to switch to.
-    expect(panel.querySelector(".fp-up")).toBeNull();
-    expect(panel.querySelector(".fp-toggle")).toBeNull();
-
-    fireEvent.click(panel.querySelector(".change-entry")!);
     await act(async () => {});
-    expect(panel.querySelector(".diff-view")).not.toBeNull();
-    fireEvent.click(panel.querySelector('[title="Open the file"]')!);
-    await act(async () => {});
-    expect(aside("Changes")).toBeNull();
-    expect(aside("Files")!.querySelector(".code-text")!.textContent).toBe("b\n");
-    expect(urls.at(-1)).toBe("api/file?ws=w1&path=%2Ftmp%2Fsrc%2Fa.ts");
-
-    // Another session's changes are its own.
-    fireEvent.click(document.querySelector('.side-rail [aria-label="Changes"]')!);
+    expect(document.querySelector(".changes-group-title")?.textContent).toBe("Unstaged");
+    const entry = document.querySelector(".change-entry")!;
+    fireEvent.click(entry);
     await act(() => vi.dynamicImportSettled());
-    selectWorkspace("w2");
     await act(async () => {});
-    expect(urls.at(-1)).toBe("api/diff?ws=w2&dir=%2Ftmp");
+    expect(document.querySelector(".workbench-editor .diff-view")).not.toBeNull();
+    fireEvent.click(document.querySelector('.workbench-editor [title="Open source file"]')!);
+    await act(async () => {});
+    expect(document.querySelector(".workbench-editor .code-text")!.textContent).toBe("b\n");
   });
 });
 
