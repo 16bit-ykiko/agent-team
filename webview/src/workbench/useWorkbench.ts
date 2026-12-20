@@ -182,10 +182,48 @@ export function useWorkbench(params: {
   ]);
 
   // Fallback roots synthesized deterministically from workspace list.
-  const fallbackRoots = useMemo(
-    () => fallbackRootsFromWorkspaces(activeWs, workspaces),
-    [activeWs, workspaces],
-  );
+  // Keyed on a structural string so streaming messages / ticks never create new
+  // root object references or trigger spurious file/diff refetches.
+  const fallbackSpec = JSON.stringify({
+    activeId: activeWs?.id ?? null,
+    activeProjectId: activeWs?.projectLink?.projectId ?? null,
+    items: activeWs
+      ? (activeWs.projectLink?.projectId
+          ? workspaces.filter(
+              (w) =>
+                w.projectLink?.projectId === activeWs.projectLink!.projectId &&
+                (w.archivedAt == null || w.id === activeWs.id),
+            )
+          : [activeWs]
+        ).map((w) => ({
+          id: w.id,
+          cwd: w.cwd,
+          branch: w.git?.branch ?? null,
+        }))
+      : [],
+  });
+
+  const fallbackRoots = useMemo(() => {
+    const parsed = JSON.parse(fallbackSpec) as {
+      activeId: string | null;
+      activeProjectId: string | null;
+      items: Array<{ id: string; cwd: string; branch: string | null }>;
+    };
+    if (!parsed.activeId || parsed.items.length === 0) return [];
+    const synthetic = parsed.items.map(
+      (item) =>
+        ({
+          id: item.id,
+          cwd: item.cwd,
+          git: item.branch ? { branch: item.branch, dirty: 0, ahead: 0, behind: 0 } : null,
+          projectLink: parsed.activeProjectId
+            ? { projectId: parsed.activeProjectId, role: "worker" as const }
+            : undefined,
+        }) as Workspace,
+    );
+    const activeSynthetic = synthetic.find((w) => w.id === parsed.activeId);
+    return fallbackRootsFromWorkspaces(activeSynthetic, synthetic);
+  }, [fallbackSpec]);
 
   // Server-authorized roots per workspace (with graceful fallback when running
   // against an older backend lacking GET /api/files/roots).

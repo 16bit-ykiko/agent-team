@@ -232,7 +232,7 @@ export function useExplorerChanges(params: {
     setLocalData((prev) => ({
       ...prev,
       key: checkoutKey,
-      loading: prev.key !== checkoutKey || prev.value === null,
+      loading: prev.key !== checkoutKey || (prev.value === null && prev.supported),
       error: null,
     }));
 

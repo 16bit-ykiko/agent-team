@@ -669,6 +669,60 @@ describe("Phase 1 workbench integration", () => {
     );
   });
 
+  it("keeps an open diff tab stable without refetching or flickering during streaming workspace updates", async () => {
+    const baseFetch = vi.mocked(fetch).getMockImplementation()!;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string) => {
+        if (url.startsWith("api/files/roots?")) {
+          return Promise.resolve(Response.json({ error: "not found" }, { status: 404 }));
+        }
+        return baseFetch(url);
+      }),
+    );
+
+    const { sock } = boot("lead");
+    fireEvent.click(document.querySelector(".sidebar-files-pane .files-changes-toggle")!);
+    await act(() => vi.dynamicImportSettled());
+    await waitFor(() => expect(document.querySelector(".explorer-file-row")).not.toBeNull());
+    fireEvent.click(document.querySelector(".explorer-file-row")!);
+    await act(() => vi.dynamicImportSettled());
+    await waitFor(() => expect(document.querySelector(".diff-view")).not.toBeNull());
+
+    const fetchSpy = vi.mocked(fetch);
+    const diffCallsBefore = fetchSpy.mock.calls.filter(
+      ([u]) => typeof u === "string" && u.startsWith("api/diff/file?"),
+    ).length;
+
+    // Stream several workspace_updated and new_message frames: diff must NOT refetch or unmount.
+    for (let i = 0; i < 3; i++) {
+      act(() => {
+        sock.receive({
+          type: "workspace_updated",
+          workspace: { ...lead, lastMessageAt: NOW + i + 1 },
+        });
+        sock.receive({
+          type: "new_message",
+          workspaceId: "lead",
+          message: {
+            id: `stream-${i}`,
+            kind: "agent",
+            agentId: "lead-a",
+            content: `chunk ${i}`,
+            timestamp: NOW + i + 1,
+            status: "done",
+          },
+        });
+      });
+    }
+    await act(async () => {});
+    const diffCallsAfter = fetchSpy.mock.calls.filter(
+      ([u]) => typeof u === "string" && u.startsWith("api/diff/file?"),
+    ).length;
+    expect(diffCallsAfter).toBe(diffCallsBefore);
+    expect(document.querySelector(".diff-view")).not.toBeNull();
+  });
+
   it("parses combined @@@ conflict diffs into visible hunk/add/del rows", () => {
     const rows = parseDiff(
       "@@@ -1,1 -1,1 +1,5 @@@\n++<<<<<<< HEAD\n +main\n++=======\n+ side\n++>>>>>>> side\n",

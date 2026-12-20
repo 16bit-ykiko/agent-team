@@ -135,15 +135,17 @@ export const Sidebar = memo(function Sidebar(p: SidebarProps) {
       const container = panesRef.current;
       if (!container) return;
       const rect = container.getBoundingClientRect();
-      const usable = Math.max(120, rect.height - 52);
+      // Flex ratios divide the full panes container height, so measure against
+      // rect.height for 1:1 pointer tracking with the horizontal sash.
+      const total = Math.max(120, rect.height);
       const startY = e.clientY;
       const startRatio = p.panes.filesRatio;
       const onRatio = p.panes.onFilesRatioChange;
 
       const onMove = (ev: PointerEvent) => {
         const deltaY = ev.clientY - startY;
-        const nextFilesPx = startRatio * usable - deltaY;
-        onRatio(nextFilesPx / usable);
+        const nextFilesPx = startRatio * total - deltaY;
+        onRatio(nextFilesPx / total);
       };
       const onUp = () => {
         window.removeEventListener("pointermove", onMove);
@@ -427,7 +429,10 @@ export const Sidebar = memo(function Sidebar(p: SidebarProps) {
                   onClick={() => p.onSelect(ws.id)}
                 >
                   <span className="task-status-slot">
-                    <span className={`task-status ${statusKind}`} />
+                    <span className={`task-status ${statusKind}`} aria-hidden="true">
+                      <Icon name="sessions" className="task-icon" />
+                      {running && <span className="task-running-pip" />}
+                    </span>
                   </span>
                   <div className="task-info">
                     <div className="task-name">

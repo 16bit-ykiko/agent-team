@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
 import type { Workspace } from "../state/useServer";
+import { Icon } from "../panels/Icon";
 import { formatRelative } from "../format";
 import { archivedWorkspaces, type WorkspaceGroup } from "./groups";
 import type { SidebarProps } from "./Sidebar";
@@ -38,7 +39,9 @@ export function useArchives(
         title={folder ? `${ws.cwd}` : ws.name}
       >
         <span className="task-status-slot">
-          <span className="task-status idle" />
+          <span className="task-status idle" aria-hidden="true">
+            <Icon name="sessions" className="task-icon" />
+          </span>
         </span>
         <div className="task-info">
           <div className="task-name">

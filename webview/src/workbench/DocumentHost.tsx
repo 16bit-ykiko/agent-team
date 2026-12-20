@@ -1,4 +1,4 @@
-import { useEffect, useState, type ComponentType } from "react";
+import { useEffect, useRef, useState, type ComponentType } from "react";
 import type { FileRef } from "../chat/fileRef";
 import { MarkdownDocument } from "../documents/MarkdownDocument";
 import { HtmlPreview } from "../media/HtmlPreview";
@@ -183,9 +183,16 @@ export function DocumentHost({
   const [fileLoad, setFileLoad] = useState<FileLoad>({ loading: true });
   const [diffLoad, setDiffLoad] = useState<DiffLoad>({ loading: true });
   const [picked, setPicked] = useState<PickedLines | null>(null);
+  const loadedFileKeyRef = useRef<string>("");
+  const loadedDiffKeyRef = useRef<string>("");
+  const onResolvedPathRef = useRef(onResolvedPath);
+  onResolvedPathRef.current = onResolvedPath;
 
   const tabRoot = roots.find((r) => r.id === tab.document.rootId);
-  const isScoped = !tab.document.external && tab.document.rootId !== EXTERNAL_ROOT_ID && !!tabRoot;
+  const tabRootId = tabRoot?.id ?? null;
+  const tabRootPath = tabRoot?.path ?? null;
+  const isScoped =
+    !tab.document.external && tab.document.rootId !== EXTERNAL_ROOT_ID && !!tabRootId;
 
   // Clear picked lines whenever active tab or view mode switches.
   useEffect(() => {
@@ -196,11 +203,14 @@ export function DocumentHost({
   useEffect(() => {
     if (tab.kind === "diff") return;
     let cancelled = false;
-    setFileLoad({ loading: true });
+    const fileKey = `${wsId}:${tab.document.sourceWsId}:${tab.document.rootId}:${tab.document.path}:${tab.document.absPath ?? ""}:${tabRootPath ?? ""}`;
+    if (loadedFileKeyRef.current !== fileKey) {
+      setFileLoad({ loading: true });
+    }
 
     const unscopedPath =
-      isScoped && tabRoot
-        ? `${tabRoot.path}/${tab.document.path}`
+      isScoped && tabRootPath
+        ? `${tabRootPath}/${tab.document.path}`
         : (tab.document.absPath ?? tab.document.path);
     const fetchUnscoped = () =>
       fetch(
@@ -220,9 +230,10 @@ export function DocumentHost({
         }
         const body = (await res.json()) as FileView & { error?: string };
         if (cancelled) return;
+        loadedFileKeyRef.current = fileKey;
         if (res.ok) {
           setFileLoad({ view: body });
-          onResolvedPath?.(body.path);
+          onResolvedPathRef.current?.(body.path);
         } else {
           setFileLoad({ error: body.error ?? res.statusText, path: body.path });
         }
@@ -244,18 +255,21 @@ export function DocumentHost({
     tab.document.sourceWsId,
     tab.document.external,
     isScoped,
-    tabRoot,
+    tabRootPath,
     rootsApiSupported,
-    onResolvedPath,
   ]);
 
-  // Load diff document.
+  // Load diff document. Keep previously rendered diff mounted during background
+  // refreshes of the same diff target to prevent flickering.
   useEffect(() => {
     if (tab.kind !== "diff") return;
     let cancelled = false;
-    setDiffLoad({ loading: true });
-
     const comparison = tab.comparison ?? "branch";
+    const diffKey = `${wsId}:${tab.document.sourceWsId}:${tab.document.rootId}:${tab.document.path}:${comparison}:${tab.oldPath ?? ""}:${tab.against ?? ""}:${tabRootPath ?? ""}`;
+    if (loadedDiffKeyRef.current !== diffKey) {
+      setDiffLoad({ loading: true });
+    }
+
     const run = async () => {
       try {
         const q = new URLSearchParams({ path: tab.document.path });
@@ -264,7 +278,7 @@ export function DocumentHost({
         const fetchLegacy = () => {
           const lq = new URLSearchParams({
             ws: tab.document.sourceWsId || wsId,
-            dir: tabRoot?.path ?? ".",
+            dir: tabRootPath ?? ".",
             path: tab.document.path,
             against: tab.against || "HEAD",
           });
@@ -274,9 +288,9 @@ export function DocumentHost({
         };
 
         let res: Response;
-        if (rootsApiSupported && tabRoot) {
+        if (rootsApiSupported && tabRootId) {
           q.set("ws", wsId);
-          q.set("root", tabRoot.id);
+          q.set("root", tabRootId);
           q.set("scope", comparison);
           if (comparison === "branch" && tab.against) q.set("against", tab.against);
           res = await fetch(`api/diff/file?${q}`);
@@ -289,6 +303,7 @@ export function DocumentHost({
 
         const body = (await res.json()) as FileDiff & { error?: string };
         if (cancelled) return;
+        loadedDiffKeyRef.current = diffKey;
         setDiffLoad(res.ok ? { diff: body } : { error: body.error ?? res.statusText });
       } catch (e: unknown) {
         if (!cancelled) setDiffLoad({ error: e instanceof Error ? e.message : String(e) });
@@ -310,7 +325,8 @@ export function DocumentHost({
     tab.against,
     tab.jumpSeq,
     diffRefreshSeq,
-    tabRoot,
+    tabRootId,
+    tabRootPath,
     rootsApiSupported,
   ]);
 

@@ -43,6 +43,9 @@
   overflow: hidden;
   background: transparent;
 }
+.sidebar-pane.is-expanded {
+  min-height: 96px;
+}
 
 .sidebar-files-pane {
   border-top: 1px solid var(--border);
@@ -53,8 +56,8 @@
   align-items: center;
   flex: 0 0 auto;
   min-height: 26px;
-  padding: 0 6px 0 6px;
-  gap: 2px;
+  padding: 0 8px;
+  gap: 4px;
   font-size: var(--fs-meta);
   font-weight: 700;
   letter-spacing: 0.5px;
@@ -76,7 +79,7 @@
   align-items: center;
   gap: 4px;
   height: 26px;
-  padding: 0 2px;
+  padding: 0;
   border: 0;
   background: transparent;
   color: inherit;
@@ -178,6 +181,7 @@
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
+  scrollbar-gutter: stable;
   padding: 0;
 }
 
@@ -429,7 +433,7 @@
   align-items: center;
   gap: 4px;
   height: 26px;
-  padding: 0 6px 0 8px;
+  padding: 0 8px;
   margin: 0;
   border: 0;
   border-radius: 0;
@@ -562,7 +566,7 @@
 
 /* Fixed rightmost column for every project's aggregate running indicator. */
 .ws-group-dot-slot {
-  flex: 0 0 16px;
+  flex: 0 0 18px;
   height: 16px;
   display: inline-flex;
   align-items: center;
@@ -587,14 +591,14 @@
   position: relative;
   --row-bg: var(--bg-secondary);
   height: 24px;
-  padding: 0 8px 0 22px;
+  padding: 0 8px 0 28px;
   margin: 0;
   border: 0;
   border-radius: 0;
   cursor: pointer;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   min-width: 0;
 }
 @media (hover: hover) {
@@ -611,47 +615,57 @@
   color: var(--text-strong);
 }
 
+/* 16x16 session icon slot aligned to the exact same column as 16px FileIcons. */
 .task-status-slot {
-  flex: 0 0 12px;
-  height: 12px;
+  flex: 0 0 16px;
+  height: 16px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
 }
 .task-status {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  color: var(--text-muted);
+  transition: color 0.12s;
+}
+.task-icon {
+  width: 14px;
+  height: 14px;
+}
+.task-item:hover .task-status.idle,
+.task-item.active .task-status.idle {
+  color: var(--text-secondary);
+}
+.task-status.running {
+  color: var(--accent);
+}
+.task-running-pip {
+  position: absolute;
+  right: 0;
+  bottom: 0;
   width: 5px;
   height: 5px;
   border-radius: 50%;
-  background: var(--text-muted);
-  opacity: 0.55;
-}
-.task-status.running {
-  width: 6px;
-  height: 6px;
   background: var(--accent);
-  opacity: 1;
+  box-shadow: 0 0 0 1.5px var(--row-bg);
   animation: pulse 2s infinite;
 }
 .task-status.done {
-  width: 6px;
-  height: 6px;
-  background: var(--success);
-  opacity: 1;
+  color: var(--success);
 }
 .task-status.failed {
-  width: 6px;
-  height: 6px;
-  background: var(--danger-fg);
-  opacity: 1;
+  color: var(--danger-fg);
 }
 .task-status.awaits {
-  width: 6px;
-  height: 6px;
-  background: var(--warning);
-  opacity: 1;
+  color: var(--warning);
 }
 @media (prefers-reduced-motion: reduce) {
-  .task-status.running {
+  .task-running-pip {
     animation: none;
   }
 }
@@ -868,10 +882,10 @@
 .ws-archive-toggle {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   height: 24px;
   margin: 0;
-  padding: 0 8px 0 22px;
+  padding: 0 8px 0 28px;
   font-size: var(--fs-meta);
   color: var(--text-muted);
   cursor: pointer;
