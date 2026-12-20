@@ -65,14 +65,24 @@
   min-height: 28px;
   padding: 0 8px;
   gap: 4px;
-  background: rgba(255, 255, 255, 0.028);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.045);
+  background: color-mix(in srgb, var(--bg-elevated) 68%, var(--bg-secondary));
+  border-bottom: 1px solid rgba(255, 255, 255, 0.09);
   font-size: var(--fs-text);
   font-weight: 700;
   letter-spacing: 0.4px;
-  color: var(--text-secondary);
+  color: var(--text-strong);
   user-select: none;
   position: relative;
+  transition: background 0.12s;
+}
+@media (hover: hover) {
+  .sidebar-pane-header:hover {
+    background: color-mix(in srgb, var(--bg-elevated) 88%, var(--bg-secondary));
+  }
+}
+.sidebar-pane-header .explorer-caret {
+  color: var(--text-primary);
+  font-size: var(--fs-name);
 }
 
 /* Top pane header respects iOS standalone safe area without adding extra chrome. */

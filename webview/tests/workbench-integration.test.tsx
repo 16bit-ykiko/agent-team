@@ -723,7 +723,7 @@ describe("Phase 1 workbench integration", () => {
     expect(document.querySelector(".diff-view")).not.toBeNull();
   });
 
-  it("collapses Workspaces cleanly without leaving stale workspace DOM or sash, expanding Files to fill the sidebar", async () => {
+  it("collapses Workspaces and Files independently so both can stay collapsed without reopening each other", async () => {
     boot("lead");
     const wsToggle = () => document.querySelector(".sidebar-workspaces-pane .sidebar-pane-toggle")!;
     const filesToggle = () => document.querySelector(".sidebar-files-pane .sidebar-pane-toggle")!;
@@ -731,20 +731,31 @@ describe("Phase 1 workbench integration", () => {
     expect(wsToggle().getAttribute("aria-expanded")).toBe("true");
     expect(filesToggle().getAttribute("aria-expanded")).toBe("false");
 
-    // Collapsing Workspaces automatically expands Files and unmounts the Workspaces body & sash.
+    // Collapsing Workspaces does NOT forcibly expand Files — both can be collapsed cleanly.
     fireEvent.click(wsToggle());
+    expect(wsToggle().getAttribute("aria-expanded")).toBe("false");
+    expect(filesToggle().getAttribute("aria-expanded")).toBe("false");
+    expect(document.querySelector(".sidebar-workspaces-pane .sidebar-pane-body")).toBeNull();
+    expect(document.querySelector(".sidebar-pane-sash")).toBeNull();
+
+    // Expanding Files while Workspaces stays collapsed fills the sidebar cleanly.
+    fireEvent.click(filesToggle());
     await act(() => vi.dynamicImportSettled());
     await waitFor(() => expect(document.querySelector(".explorer-dir-row")).not.toBeNull());
     expect(wsToggle().getAttribute("aria-expanded")).toBe("false");
     expect(filesToggle().getAttribute("aria-expanded")).toBe("true");
-    expect(document.querySelector(".sidebar-workspaces-pane .sidebar-pane-body")).toBeNull();
-    expect(document.querySelector(".sidebar-pane-sash")).toBeNull();
     expect((document.querySelector(".sidebar-files-pane") as HTMLElement).style.flex).toBe(
       "1 1 0px",
     );
 
-    // Re-expanding Workspaces restores both panes and the horizontal sash.
+    // Collapsing Files again leaves Workspaces collapsed (never unexpectedly reopens Workspaces).
+    fireEvent.click(filesToggle());
+    expect(wsToggle().getAttribute("aria-expanded")).toBe("false");
+    expect(filesToggle().getAttribute("aria-expanded")).toBe("false");
+
+    // Re-expanding both restores the horizontal sash cleanly.
     fireEvent.click(wsToggle());
+    fireEvent.click(filesToggle());
     expect(wsToggle().getAttribute("aria-expanded")).toBe("true");
     expect(filesToggle().getAttribute("aria-expanded")).toBe("true");
     expect(document.querySelector(".sidebar-workspaces-pane .sidebar-pane-body")).not.toBeNull();

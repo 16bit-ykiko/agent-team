@@ -71,8 +71,8 @@
   align-items: center;
   gap: 3px;
   height: 22px;
-  padding: 0 5px;
-  border: 0;
+  padding: 0 6px;
+  border: 1px solid transparent;
   border-radius: 4px;
   background: transparent;
   color: var(--text-secondary);
@@ -83,6 +83,7 @@
   cursor: pointer;
   transition:
     background 0.12s,
+    border-color 0.12s,
     color 0.12s;
 }
 .files-changes-toggle .icon {
@@ -102,7 +103,8 @@
   }
 }
 .files-changes-toggle.is-active {
-  background: var(--control-selected);
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
   color: var(--control-focus);
 }
 

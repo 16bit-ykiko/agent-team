@@ -524,29 +524,21 @@ export function useWorkbench(params: {
     setPaneState((prev) => ({
       ...prev,
       filesExpanded: expanded,
-      workspacesExpanded: expanded ? prev.workspacesExpanded : true,
     }));
   }, []);
 
   const toggleWorkspacesExpanded = useCallback(() => {
-    setPaneState((prev) => {
-      if (prev.workspacesExpanded) {
-        // Collapsing Workspaces automatically expands Files so one pane stays open.
-        return { ...prev, workspacesExpanded: false, filesExpanded: true };
-      }
-      return { ...prev, workspacesExpanded: true };
-    });
+    setPaneState((prev) => ({
+      ...prev,
+      workspacesExpanded: !prev.workspacesExpanded,
+    }));
   }, []);
 
   const toggleFilesExpanded = useCallback(() => {
-    setPaneState((prev) => {
-      const nextFiles = !prev.filesExpanded;
-      return {
-        ...prev,
-        filesExpanded: nextFiles,
-        workspacesExpanded: nextFiles ? prev.workspacesExpanded : true,
-      };
-    });
+    setPaneState((prev) => ({
+      ...prev,
+      filesExpanded: !prev.filesExpanded,
+    }));
   }, []);
 
   const openFilesPane = useCallback((opts?: { changesOnly?: boolean }) => {

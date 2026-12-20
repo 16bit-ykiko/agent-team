@@ -68,7 +68,7 @@ export function loadLayoutState(): PersistedLayout {
     raw?.layoutMode === "split" || raw?.layoutMode === "editor" ? raw.layoutMode : "chat";
   const filesExpanded = Boolean(raw?.filesExpanded);
   const workspacesExpanded =
-    typeof raw?.workspacesExpanded === "boolean" ? raw.workspacesExpanded || !filesExpanded : true;
+    typeof raw?.workspacesExpanded === "boolean" ? raw.workspacesExpanded : true;
   const filesRatio =
     typeof raw?.filesRatio === "number" && Number.isFinite(raw.filesRatio)
       ? Math.min(FILES_RATIO_MAX, Math.max(FILES_RATIO_MIN, raw.filesRatio))
