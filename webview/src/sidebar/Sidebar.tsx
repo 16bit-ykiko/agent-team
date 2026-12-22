@@ -17,6 +17,7 @@ import { SystemStatusPanel, footerDensityFor } from "./SystemStatusPanel";
 import { useArchives } from "./useArchives";
 import { RoleTag } from "../workspace/RoleTag";
 import { NameInput } from "../project/NameInput";
+import { AnchoredMenu } from "../shell/AnchoredMenu";
 
 export interface SidebarFilesPaneConfig {
   workspacesExpanded: boolean;
@@ -85,10 +86,14 @@ export const Sidebar = memo(function Sidebar(p: SidebarProps) {
   const panesRef = useRef<HTMLDivElement>(null);
   const wsPaneRef = useRef<HTMLElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const headerMoreBtnRef = useRef<HTMLButtonElement>(null);
 
   const [searchOpen, setSearchOpen] = useState(false);
   const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
-  const [projectMenuKey, setProjectMenuKey] = useState<string | null>(null);
+  const [projectMenu, setProjectMenu] = useState<{
+    key: string;
+    anchor: HTMLButtonElement;
+  } | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
 
   const showSearch = searchOpen || p.searchQuery.length > 0;
@@ -98,29 +103,6 @@ export const Sidebar = memo(function Sidebar(p: SidebarProps) {
       requestAnimationFrame(() => searchInputRef.current?.focus());
     }
   }, [searchOpen]);
-
-  // Close open overflow menus on outside click or Escape.
-  useEffect(() => {
-    if (!headerMenuOpen && !projectMenuKey) return;
-    const onDown = (e: PointerEvent) => {
-      const target = e.target as Element | null;
-      if (target?.closest(".sidebar-menu-anchor")) return;
-      setHeaderMenuOpen(false);
-      setProjectMenuKey(null);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setHeaderMenuOpen(false);
-        setProjectMenuKey(null);
-      }
-    };
-    window.addEventListener("pointerdown", onDown);
-    window.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("pointerdown", onDown);
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [headerMenuOpen, projectMenuKey]);
 
   const onSashPointerDown = useCallback(
     (e: React.PointerEvent) => {
@@ -216,7 +198,7 @@ export const Sidebar = memo(function Sidebar(p: SidebarProps) {
       lead?.projectLink?.role === "lead" && known.has(lead.projectLink.projectId)
         ? lead.projectLink.projectId
         : null;
-    const menuOpen = projectMenuKey === g.key;
+    const menuOpen = projectMenu?.key === g.key;
     const hasOverflowMenu = Boolean(
       lead ||
       (g.project && (p.onRenameProject || p.onArchiveProject || p.onRestoreProject)) ||
@@ -298,93 +280,96 @@ export const Sidebar = memo(function Sidebar(p: SidebarProps) {
                   aria-label={`Actions for ${g.label}`}
                   aria-haspopup="menu"
                   aria-expanded={menuOpen}
-                  onClick={() => {
+                  onClick={(e) => {
                     setHeaderMenuOpen(false);
-                    setProjectMenuKey((cur) => (cur === g.key ? null : g.key));
+                    const btn = e.currentTarget;
+                    setProjectMenu((cur) =>
+                      cur?.key === g.key ? null : { key: g.key, anchor: btn },
+                    );
                   }}
                 >
                   <Icon name="more" />
                 </button>
-                {menuOpen && (
-                  <div
-                    className="sidebar-popover-menu"
-                    role="menu"
-                    aria-label={`${g.label} actions`}
-                  >
-                    {lead && leadPreview && p.onOpenWorkspacePreview && (
+                <AnchoredMenu
+                  open={menuOpen}
+                  anchorEl={menuOpen ? projectMenu.anchor : null}
+                  align="end"
+                  ariaLabel={`${g.label} actions`}
+                  onClose={() => setProjectMenu(null)}
+                >
+                  {lead && leadPreview && p.onOpenWorkspacePreview && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setProjectMenu(null);
+                        p.onOpenWorkspacePreview!(leadPreview.id, lead.id);
+                      }}
+                    >
+                      <span className="sidebar-menu-label">
+                        {leadPreview.active ? "Open active preview" : "Open preview"}
+                      </span>
+                    </button>
+                  )}
+                  {g.project && p.onRenameProject && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setProjectMenu(null);
+                        setRenaming(g.project!.id);
+                      }}
+                    >
+                      <span className="sidebar-menu-label">Rename project</span>
+                    </button>
+                  )}
+                  {!shelf && g.project && p.onArchiveProject && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      title={`Archive ${g.label} with its sessions`}
+                      onClick={() => {
+                        setProjectMenu(null);
+                        p.onArchiveProject!(g.project!.id);
+                      }}
+                    >
+                      <span className="sidebar-menu-label">Archive project</span>
+                    </button>
+                  )}
+                  {shelf && g.project && p.onRestoreProject && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      title={`Bring ${g.label} back among the projects`}
+                      onClick={() => {
+                        setProjectMenu(null);
+                        p.onRestoreProject!(g.project!.id);
+                      }}
+                    >
+                      <span className="sidebar-menu-label">Restore project</span>
+                    </button>
+                  )}
+                  {lead && (
+                    <>
+                      <div className="sidebar-menu-sep" />
                       <button
                         type="button"
                         role="menuitem"
+                        className="sidebar-menu-danger"
+                        title={leadProject ? "Delete project" : "Delete"}
                         onClick={() => {
-                          setProjectMenuKey(null);
-                          p.onOpenWorkspacePreview!(leadPreview.id, lead.id);
+                          setProjectMenu(null);
+                          if (leadProject && p.onDeleteProject) p.onDeleteProject(leadProject);
+                          else p.onDelete(lead.id);
                         }}
                       >
                         <span className="sidebar-menu-label">
-                          {leadPreview.active ? "Open active preview" : "Open preview"}
+                          {leadProject ? "Delete project…" : "Delete"}
                         </span>
                       </button>
-                    )}
-                    {g.project && p.onRenameProject && (
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => {
-                          setProjectMenuKey(null);
-                          setRenaming(g.project!.id);
-                        }}
-                      >
-                        <span className="sidebar-menu-label">Rename project</span>
-                      </button>
-                    )}
-                    {!shelf && g.project && p.onArchiveProject && (
-                      <button
-                        type="button"
-                        role="menuitem"
-                        title={`Archive ${g.label} with its sessions`}
-                        onClick={() => {
-                          setProjectMenuKey(null);
-                          p.onArchiveProject!(g.project!.id);
-                        }}
-                      >
-                        <span className="sidebar-menu-label">Archive project</span>
-                      </button>
-                    )}
-                    {shelf && g.project && p.onRestoreProject && (
-                      <button
-                        type="button"
-                        role="menuitem"
-                        title={`Bring ${g.label} back among the projects`}
-                        onClick={() => {
-                          setProjectMenuKey(null);
-                          p.onRestoreProject!(g.project!.id);
-                        }}
-                      >
-                        <span className="sidebar-menu-label">Restore project</span>
-                      </button>
-                    )}
-                    {lead && (
-                      <>
-                        <div className="sidebar-menu-sep" />
-                        <button
-                          type="button"
-                          role="menuitem"
-                          className="sidebar-menu-danger"
-                          title={leadProject ? "Delete project" : "Delete"}
-                          onClick={() => {
-                            setProjectMenuKey(null);
-                            if (leadProject && p.onDeleteProject) p.onDeleteProject(leadProject);
-                            else p.onDelete(lead.id);
-                          }}
-                        >
-                          <span className="sidebar-menu-label">
-                            {leadProject ? "Delete project…" : "Delete"}
-                          </span>
-                        </button>
-                      </>
-                    )}
-                  </div>
-                )}
+                    </>
+                  )}
+                </AnchoredMenu>
               </div>
             )}
           </span>
@@ -555,6 +540,7 @@ export const Sidebar = memo(function Sidebar(p: SidebarProps) {
               </button>
               <div className="sidebar-menu-anchor">
                 <button
+                  ref={headerMoreBtnRef}
                   type="button"
                   className="sidebar-pane-icon-btn"
                   aria-label="More workspace actions"
@@ -562,39 +548,43 @@ export const Sidebar = memo(function Sidebar(p: SidebarProps) {
                   aria-expanded={headerMenuOpen}
                   title="More actions"
                   onClick={() => {
-                    setProjectMenuKey(null);
+                    setProjectMenu(null);
                     setHeaderMenuOpen((o) => !o);
                   }}
                 >
                   <Icon name="more" />
                 </button>
-                {headerMenuOpen && (
-                  <div className="sidebar-popover-menu" role="menu" aria-label="Workspace actions">
-                    <button
-                      type="button"
-                      role="menuitem"
-                      title="Replay rendering demo (synthetic events for visual review)"
-                      onClick={() => {
-                        setHeaderMenuOpen(false);
-                        p.onReplayDemo();
-                      }}
-                    >
-                      <span className="sidebar-menu-label">Replay rendering demo</span>
-                    </button>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="sidebar-debug"
-                      title="Save a layout debug snapshot (viewport, geometry, DOM) on the server"
-                      onClick={() => {
-                        setHeaderMenuOpen(false);
-                        p.onDebugSnapshot();
-                      }}
-                    >
-                      <span className="sidebar-menu-label">Save debug snapshot</span>
-                    </button>
-                  </div>
-                )}
+                <AnchoredMenu
+                  open={headerMenuOpen}
+                  anchorRef={headerMoreBtnRef}
+                  align="end"
+                  ariaLabel="Workspace actions"
+                  onClose={() => setHeaderMenuOpen(false)}
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    title="Replay rendering demo (synthetic events for visual review)"
+                    onClick={() => {
+                      setHeaderMenuOpen(false);
+                      p.onReplayDemo();
+                    }}
+                  >
+                    <span className="sidebar-menu-label">Replay rendering demo</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="sidebar-debug"
+                    title="Save a layout debug snapshot (viewport, geometry, DOM) on the server"
+                    onClick={() => {
+                      setHeaderMenuOpen(false);
+                      p.onDebugSnapshot();
+                    }}
+                  >
+                    <span className="sidebar-menu-label">Save debug snapshot</span>
+                  </button>
+                </AnchoredMenu>
               </div>
             </span>
           </div>

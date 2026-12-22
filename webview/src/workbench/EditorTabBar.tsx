@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { FileIcon } from "../panels/FileIcon";
 import { Icon } from "../panels/Icon";
 import { EXTERNAL_ROOT_ID, fileBasename, type DiffComparison, type EditorTab } from "./model";
@@ -38,7 +39,27 @@ export function EditorTabBar({
   onReveal,
 }: EditorTabBarProps) {
   const [menu, setMenu] = useState<ContextMenuState | null>(null);
+  const [menuPos, setMenuPos] = useState<{ left: number; top: number } | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    if (!menu) {
+      setMenuPos(null);
+      return;
+    }
+    const clamp = () => {
+      const el = menuRef.current;
+      const w = el?.getBoundingClientRect().width || el?.offsetWidth || 168;
+      const h = el?.getBoundingClientRect().height || el?.offsetHeight || 160;
+      const margin = 8;
+      const left = Math.max(margin, Math.min(window.innerWidth - w - margin, menu.x));
+      const top = Math.max(margin, Math.min(window.innerHeight - h - margin, menu.y));
+      setMenuPos({ left: Math.round(left), top: Math.round(top) });
+    };
+    clamp();
+    window.addEventListener("resize", clamp);
+    return () => window.removeEventListener("resize", clamp);
+  }, [menu]);
 
   useEffect(() => {
     if (!menu) return;
@@ -47,13 +68,17 @@ export function EditorTabBar({
       setMenu(null);
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setMenu(null);
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        setMenu(null);
+      }
     };
-    window.addEventListener("pointerdown", onPointerDown);
-    window.addEventListener("keydown", onKeyDown);
+    document.addEventListener("pointerdown", onPointerDown, true);
+    window.addEventListener("keydown", onKeyDown, true);
     return () => {
-      window.removeEventListener("pointerdown", onPointerDown);
-      window.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("keydown", onKeyDown, true);
     };
   }, [menu]);
 
@@ -95,6 +120,7 @@ export function EditorTabBar({
               setMenu({ tab, x: e.clientX, y: e.clientY });
             }}
             onKeyDown={(e) => {
+              if (e.target !== e.currentTarget) return;
               if (e.key === "Enter" || e.key === " ") {
                 e.preventDefault();
                 onActivate(tab.id);
@@ -125,71 +151,73 @@ export function EditorTabBar({
         );
       })}
 
-      {menu && (
-        <div
-          ref={menuRef}
-          className="wb-context-menu"
-          role="menu"
-          style={{ left: menu.x, top: menu.y }}
-        >
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              onClose(menu.tab.id);
-              setMenu(null);
-            }}
+      {menu &&
+        createPortal(
+          <div
+            ref={menuRef}
+            className="wb-context-menu"
+            role="menu"
+            style={menuPos ?? { left: menu.x, top: menu.y }}
           >
-            Close
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            disabled={tabs.length <= 1}
-            onClick={() => {
-              onCloseOthers(menu.tab.id);
-              setMenu(null);
-            }}
-          >
-            Close Others
-          </button>
-          {!menu.tab.pinned && (
             <button
               type="button"
               role="menuitem"
               onClick={() => {
-                onPin(menu.tab.id);
+                onClose(menu.tab.id);
                 setMenu(null);
               }}
             >
-              Pin
+              Close
             </button>
-          )}
-          <div className="wb-context-sep" />
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              onCopyPath(menu.tab);
-              setMenu(null);
-            }}
-          >
-            Copy Path
-          </button>
-          {!menu.tab.document.external && menu.tab.document.rootId !== EXTERNAL_ROOT_ID && (
+            <button
+              type="button"
+              role="menuitem"
+              disabled={tabs.length <= 1}
+              onClick={() => {
+                onCloseOthers(menu.tab.id);
+                setMenu(null);
+              }}
+            >
+              Close Others
+            </button>
+            {!menu.tab.pinned && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  onPin(menu.tab.id);
+                  setMenu(null);
+                }}
+              >
+                Pin
+              </button>
+            )}
+            <div className="wb-context-sep" />
             <button
               type="button"
               role="menuitem"
               onClick={() => {
-                onReveal(menu.tab);
+                onCopyPath(menu.tab);
                 setMenu(null);
               }}
             >
-              Reveal in Explorer
+              Copy Path
             </button>
-          )}
-        </div>
-      )}
+            {!menu.tab.document.external && menu.tab.document.rootId !== EXTERNAL_ROOT_ID && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  onReveal(menu.tab);
+                  setMenu(null);
+                }}
+              >
+                Reveal in Explorer
+              </button>
+            )}
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }

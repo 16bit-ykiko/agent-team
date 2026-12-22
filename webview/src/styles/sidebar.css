@@ -272,12 +272,11 @@
 }
 
 .sidebar-popover-menu {
-  position: absolute;
-  top: calc(100% + 2px);
-  right: 0;
-  z-index: 120;
+  position: fixed;
+  z-index: 210;
   min-width: 176px;
-  max-width: 240px;
+  max-width: min(260px, calc(100vw - 16px));
+  overflow-y: auto;
   padding: 4px;
   background: var(--bg-elevated);
   border: 1px solid var(--border-strong);
@@ -317,6 +316,11 @@
   font-family: inherit;
   text-align: left;
   cursor: pointer;
+}
+.sidebar-popover-menu button:focus-visible {
+  outline: none;
+  background: var(--control-selected);
+  color: var(--text-strong);
 }
 @media (hover: hover) {
   .sidebar-popover-menu button:hover {
