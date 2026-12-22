@@ -760,6 +760,7 @@ describe("Phase 1 workbench integration", () => {
     expect(filesToggle().getAttribute("aria-expanded")).toBe("true");
     expect(document.querySelector(".sidebar-workspaces-pane .sidebar-pane-body")).not.toBeNull();
     expect(document.querySelector(".sidebar-pane-sash")).not.toBeNull();
+    await waitFor(() => expect(document.querySelector(".explorer-dir-row")).not.toBeNull());
   });
 
   it("keeps the dragged sash position when collapsing Files instead of snapping Files to the bottom", async () => {
@@ -801,6 +802,7 @@ describe("Phase 1 workbench integration", () => {
     expect(wsPane().style.flex).toBe("1 1 0px");
     fireEvent.click(filesToggle());
     expect(sash()!.getAttribute("aria-valuenow")).toBe("55");
+    await waitFor(() => expect(document.querySelector(".explorer-dir-row")).not.toBeNull());
   });
 
   it("mobile: preserves sash position on Files collapse, enters/resets Diff-Focus from header shortcut, and keeps drawer open on Back", async () => {
