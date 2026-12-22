@@ -81,27 +81,68 @@ export function QuickOpen({
   onSelect,
 }: QuickOpenProps) {
   const targetRoot = activeRoot ?? roots[0] ?? null;
+  const checkoutKey = targetRoot ? `${wsId}:${targetRoot.id}:${targetRoot.path}` : "";
   const [query, setQuery] = useState("");
   const [highlightIdx, setHighlightIdx] = useState(0);
-  const [files, setFiles] = useState<string[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [truncated, setTruncated] = useState(false);
-  const [fallbackMode, setFallbackMode] = useState(false);
+  const [indexedState, setIndexedState] = useState<{
+    key: string;
+    files: string[];
+    loading: boolean;
+    truncated: boolean;
+    fallbackMode: boolean;
+  }>({
+    key: "",
+    files: [],
+    loading: true,
+    truncated: false,
+    fallbackMode: false,
+  });
   const inputRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const selectedRef = useRef(false);
 
   useEffect(() => {
+    previousFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
     inputRef.current?.focus();
+    return () => {
+      if (!selectedRef.current && previousFocusRef.current?.isConnected) {
+        previousFocusRef.current.focus({ preventScroll: true });
+      }
+    };
   }, []);
 
   useEffect(() => {
-    if (!targetRoot) {
-      setFiles([]);
-      setLoading(false);
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.isComposing) return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [onClose]);
+
+  useEffect(() => {
+    if (!targetRoot || !checkoutKey) {
+      setIndexedState({
+        key: "",
+        files: [],
+        loading: false,
+        truncated: false,
+        fallbackMode: false,
+      });
       return;
     }
     let cancelled = false;
-    setLoading(true);
-    setFallbackMode(false);
+    setIndexedState((prev) =>
+      prev.key === checkoutKey
+        ? { ...prev, loading: true }
+        : { key: checkoutKey, files: [], loading: true, truncated: false, fallbackMode: false },
+    );
 
     const loadFallback = async () => {
       const known = new Set<string>(knownFilesByRoot.current.get(targetRoot.id) ?? []);
@@ -121,10 +162,13 @@ export function QuickOpen({
         // Use whatever Explorer has already loaded.
       }
       if (!cancelled) {
-        setFallbackMode(true);
-        setFiles([...known].sort((a, b) => a.localeCompare(b)));
-        setTruncated(false);
-        setLoading(false);
+        setIndexedState({
+          key: checkoutKey,
+          files: [...known].sort((a, b) => a.localeCompare(b)),
+          loading: false,
+          truncated: false,
+          fallbackMode: true,
+        });
       }
     };
 
@@ -148,9 +192,13 @@ export function QuickOpen({
           await loadFallback();
           return;
         }
-        setFiles(body.files);
-        setTruncated(Boolean(body.truncated));
-        setLoading(false);
+        setIndexedState({
+          key: checkoutKey,
+          files: body.files,
+          loading: false,
+          truncated: Boolean(body.truncated),
+          fallbackMode: false,
+        });
       })
       .catch(() => {
         if (!cancelled) void loadFallback();
@@ -159,7 +207,16 @@ export function QuickOpen({
     return () => {
       cancelled = true;
     };
-  }, [wsId, targetRoot, rootsApiSupported, knownFilesByRoot]);
+  }, [wsId, targetRoot, checkoutKey, rootsApiSupported, knownFilesByRoot]);
+
+  const isCurrent = Boolean(checkoutKey) && indexedState.key === checkoutKey;
+  const files = useMemo(
+    () => (isCurrent ? indexedState.files : []),
+    [isCurrent, indexedState.files],
+  );
+  const loading = Boolean(checkoutKey) && (!isCurrent || indexedState.loading);
+  const truncated = isCurrent && indexedState.truncated;
+  const fallbackMode = isCurrent && indexedState.fallbackMode;
 
   const recentSet = useMemo(() => {
     const map = new Map<string, number>();
@@ -214,10 +271,17 @@ export function QuickOpen({
 
   useEffect(() => {
     setHighlightIdx(0);
-  }, [query, targetRoot?.id]);
+  }, [query, checkoutKey]);
+
+  useEffect(() => {
+    if (loading) return;
+    const item = listRef.current?.querySelectorAll<HTMLElement>('[role="option"]')[highlightIdx];
+    item?.scrollIntoView?.({ block: "nearest" });
+  }, [highlightIdx, loading]);
 
   const choose = (item: IndexedItem | undefined, pin: boolean) => {
-    if (!item) return;
+    if (!item || loading || !isCurrent) return;
+    selectedRef.current = true;
     onSelect({
       root: item.root,
       relPath: item.relPath,
@@ -232,12 +296,13 @@ export function QuickOpen({
     if (e.nativeEvent.isComposing) return;
     if (e.key === "ArrowDown") {
       e.preventDefault();
-      setHighlightIdx((i) => Math.min(Math.max(0, matches.length - 1), i + 1));
+      if (!loading) setHighlightIdx((i) => Math.min(Math.max(0, matches.length - 1), i + 1));
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
-      setHighlightIdx((i) => Math.max(0, i - 1));
+      if (!loading) setHighlightIdx((i) => Math.max(0, i - 1));
     } else if (e.key === "Enter") {
       e.preventDefault();
+      if (loading || !isCurrent) return;
       choose(matches[highlightIdx], e.shiftKey);
     } else if (e.key === "Escape") {
       e.preventDefault();
@@ -273,7 +338,7 @@ export function QuickOpen({
           <kbd className="quick-open-kbd">⌘P</kbd>
         </div>
 
-        <div className="quick-open-list" role="listbox" aria-label="Matching files">
+        <div className="quick-open-list" ref={listRef} role="listbox" aria-label="Matching files">
           {loading && <div className="file-note">Indexing files…</div>}
           {!loading && matches.length === 0 && <div className="file-note">No matching files</div>}
           {!loading &&

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import type { ChangedFile, Changes, ChangeStatus } from "../panels/ChangesView";
+import { checkoutIdentityKey, recordBranchDiffMeta } from "./branchDiffCache";
 import type { ChangesScope, DiffComparison, FileRootDescriptor } from "./model";
 
 export interface LocalChangesPayload {
@@ -219,7 +220,7 @@ export function useExplorerChanges(params: {
     loading: boolean;
   }>({ key: "", value: null, error: null, loading: false });
 
-  const checkoutKey = rootId ? `${wsId}:${rootId}:${rootPath ?? ""}` : "";
+  const checkoutKey = checkoutIdentityKey(wsId, rootId, rootPath);
 
   // Fetch local changes when Explorer is expanded (decoupled from folder expansion).
   useEffect(() => {
@@ -229,12 +230,11 @@ export function useExplorerChanges(params: {
       ? `ws=${encodeURIComponent(wsId)}&root=${encodeURIComponent(rootId)}`
       : `ws=${encodeURIComponent(wsId)}&dir=${encodeURIComponent(rootPath)}`;
 
-    setLocalData((prev) => ({
-      ...prev,
-      key: checkoutKey,
-      loading: prev.key !== checkoutKey || (prev.value === null && prev.supported),
-      error: null,
-    }));
+    setLocalData((prev) =>
+      prev.key === checkoutKey
+        ? { ...prev, loading: prev.value === null && prev.supported, error: null }
+        : { key: checkoutKey, value: null, error: null, loading: true, supported: true },
+    );
 
     fetch(`api/diff?${baseQuery}&mode=local`)
       .then(async (res) => {
@@ -266,6 +266,7 @@ export function useExplorerChanges(params: {
           });
         } else {
           // Legacy backend returned branch diff for mode=local.
+          recordBranchDiffMeta(checkoutKey, body as Changes);
           setLocalData({
             key: checkoutKey,
             value: null,
@@ -306,12 +307,11 @@ export function useExplorerChanges(params: {
       ? `ws=${encodeURIComponent(wsId)}&root=${encodeURIComponent(rootId)}`
       : `ws=${encodeURIComponent(wsId)}&dir=${encodeURIComponent(rootPath)}`;
 
-    setBranchData((prev) => ({
-      ...prev,
-      key: checkoutKey,
-      loading: prev.key !== checkoutKey || prev.value === null,
-      error: null,
-    }));
+    setBranchData((prev) =>
+      prev.key === checkoutKey
+        ? { ...prev, loading: prev.value === null, error: null }
+        : { key: checkoutKey, value: null, error: null, loading: true },
+    );
 
     fetch(`api/diff?${baseQuery}&mode=branch`)
       .then(async (res) => {
@@ -326,6 +326,7 @@ export function useExplorerChanges(params: {
           });
           return;
         }
+        recordBranchDiffMeta(checkoutKey, body);
         setBranchData({
           key: checkoutKey,
           value: body,
@@ -350,8 +351,11 @@ export function useExplorerChanges(params: {
   }, [enabled, wsId, rootId, rootPath, rootsApiSupported, scope, checkoutKey, refreshTick]);
 
   return useMemo<ExplorerChangesState>(() => {
-    const local = localData.key === checkoutKey ? localData.value : null;
-    const branch = branchData.key === checkoutKey ? branchData.value : null;
+    const localMatched = Boolean(checkoutKey) && localData.key === checkoutKey;
+    const branchMatched = Boolean(checkoutKey) && branchData.key === checkoutKey;
+    const local = localMatched ? localData.value : null;
+    const branch = branchMatched ? branchData.value : null;
+    const localSupported = localMatched ? localData.supported : true;
     const byPath = new Map<string, PathChanges>();
     const ensure = (p: string): PathChanges => {
       let entry = byPath.get(p);
@@ -383,16 +387,24 @@ export function useExplorerChanges(params: {
       }
     }
 
-    const effectiveBranch = scope === "branch" || !localData.supported;
-    const loading = effectiveBranch ? branchData.loading : localData.loading;
-    const error = effectiveBranch ? branchData.error : localData.error;
+    const effectiveBranch = scope === "branch" || !localSupported;
+    const loading =
+      Boolean(enabled && checkoutKey) &&
+      (effectiveBranch ? !branchMatched || branchData.loading : !localMatched || localData.loading);
+    const error = effectiveBranch
+      ? branchMatched
+        ? branchData.error
+        : null
+      : localMatched
+        ? localData.error
+        : null;
     const truncated = effectiveBranch ? Boolean(branch?.truncated) : Boolean(local?.truncated);
 
     return {
       loading,
       error,
-      localSupported: localData.supported,
-      localLoaded: local !== null || (!localData.supported && branch !== null),
+      localSupported,
+      localLoaded: local !== null || (!localSupported && branch !== null),
       byPath,
       counts: {
         local: local ? localPaths.size : (branch?.files.length ?? 0),
@@ -405,5 +417,5 @@ export function useExplorerChanges(params: {
       branchBase: branch?.base ?? null,
       branchAgainst: branch?.against,
     };
-  }, [checkoutKey, localData, branchData, scope]);
+  }, [enabled, checkoutKey, localData, branchData, scope]);
 }

@@ -219,6 +219,25 @@
   padding: 32px;
   line-height: 1.6;
 }
+.empty-state-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+.empty-state-text {
+  margin: 0;
+  color: var(--text-secondary);
+}
+.empty-state-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.empty-state-cta .icon {
+  width: 14px;
+  height: 14px;
+}
 .history-hint {
   padding: 6px 16px 10px;
   color: var(--text-muted);

@@ -64,10 +64,13 @@ export function StatusPopover({
         return;
       }
       const margin = 12;
+      const titlebarBottom =
+        document.querySelector(".titlebar")?.getBoundingClientRect().bottom ?? 0;
+      const topMargin = Math.max(margin, Math.round(titlebarBottom) + 6);
       const width = Math.min(304, window.innerWidth - margin * 2);
       const maxH = Math.max(
         180,
-        Math.min(mode === "previews" ? 420 : 500, window.innerHeight - margin * 2),
+        Math.min(mode === "previews" ? 420 : 500, window.innerHeight - topMargin - margin),
       );
       const el = anchor;
       if (!el || !el.isConnected) {
@@ -82,9 +85,9 @@ export function StatusPopover({
         const right = Math.max(margin, window.innerWidth - rect.right);
         style.right = Math.min(right, Math.max(margin, window.innerWidth - width - margin));
         const below = window.innerHeight - rect.bottom - margin - gap;
-        const above = rect.top - margin - gap;
+        const above = rect.top - topMargin - gap;
         if (below >= 220 || below >= above) {
-          style.top = Math.max(margin, rect.bottom + gap);
+          style.top = Math.max(topMargin, rect.bottom + gap);
           style.maxHeight = Math.max(180, Math.min(maxH, below));
         } else {
           style.bottom = Math.max(margin, window.innerHeight - rect.top + gap);
@@ -97,11 +100,11 @@ export function StatusPopover({
           style.left = rect.right + gap;
           style.bottom = Math.max(
             margin,
-            Math.min(window.innerHeight - rect.bottom, window.innerHeight - margin - 220),
+            Math.min(window.innerHeight - rect.bottom, window.innerHeight - topMargin - 220),
           );
         } else {
           style.left = Math.max(margin, Math.min(rect.left, window.innerWidth - width - margin));
-          const above = rect.top - margin - gap;
+          const above = rect.top - topMargin - gap;
           style.bottom = Math.max(margin, window.innerHeight - rect.top + gap);
           style.maxHeight = Math.max(180, Math.min(maxH, above));
         }
@@ -128,7 +131,7 @@ export function StatusPopover({
       if (e.isComposing) return;
       if (e.key === "Escape") {
         if (e.defaultPrevented) return;
-        if (document.querySelector(".dialog-overlay")) return;
+        if (document.querySelector(".dialog-overlay, .quick-open-overlay")) return;
         e.preventDefault();
         e.stopPropagation();
         onClose();

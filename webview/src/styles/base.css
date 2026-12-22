@@ -63,6 +63,7 @@
   --fs-text: 12px;
   --fs-meta: 11px;
   --fs-tag: 10px;
+  --titlebar-h: 34px;
 }
 
 @media (max-width: 768px), (max-height: 500px) {
@@ -71,6 +72,7 @@
     --fs-text: 13px;
     --fs-meta: 12px;
     --fs-tag: 11px;
+    --titlebar-h: 0px;
   }
 }
 
@@ -143,5 +145,14 @@ button {
 .app {
   position: relative;
   display: flex;
+  flex-direction: column;
   height: 100%;
+  overflow: hidden;
+}
+.app-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  position: relative;
+  overflow: hidden;
 }

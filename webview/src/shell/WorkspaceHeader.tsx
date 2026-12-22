@@ -23,7 +23,6 @@ export function WorkspaceHeader({
   server,
   headerRef,
   setSidebarOpen,
-  showSidebarToggle = false,
   onToggleSidebar,
   overlays,
   railItems,
@@ -40,7 +39,6 @@ export function WorkspaceHeader({
   server: Server;
   headerRef: React.Ref<HTMLDivElement>;
   setSidebarOpen: (open: boolean) => void;
-  showSidebarToggle?: boolean;
   onToggleSidebar?: () => void;
   overlays: Overlays;
   railItems: RailItem[];
@@ -100,7 +98,7 @@ export function WorkspaceHeader({
       <div className="panel-header-top">
         <button
           type="button"
-          className={`mobile-menu-btn${showSidebarToggle ? " sidebar-toggle-visible" : ""}`}
+          className="mobile-menu-btn"
           aria-label="Open menu"
           onClick={() => (onToggleSidebar ? onToggleSidebar() : setSidebarOpen(true))}
         >

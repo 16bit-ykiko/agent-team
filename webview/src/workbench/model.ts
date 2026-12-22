@@ -55,6 +55,7 @@ export interface EditorTab {
   comparison?: DiffComparison;
   oldPath?: string;
   against?: string;
+  branchBase?: string | null;
   line?: number;
   endLine?: number;
   jumpSeq?: number;
@@ -95,6 +96,7 @@ export interface OpenTabRequest {
   comparison?: DiffComparison;
   oldPath?: string;
   against?: string;
+  branchBase?: string | null;
   line?: number;
   endLine?: number;
 }
@@ -272,6 +274,7 @@ export function openTabInGroup(group: EditorGroup, req: OpenTabRequest): EditorG
       mode: nextMode,
       ...(req.oldPath !== undefined && { oldPath: req.oldPath }),
       ...(req.against !== undefined && { against: req.against }),
+      ...(req.branchBase !== undefined && { branchBase: req.branchBase }),
       ...(req.line !== undefined && { line: req.line, endLine: req.endLine }),
       ...(shouldRefresh && { jumpSeq: (cur.jumpSeq ?? 0) + 1 }),
     };
@@ -295,6 +298,7 @@ export function openTabInGroup(group: EditorGroup, req: OpenTabRequest): EditorG
     ...(req.comparison && { comparison: req.comparison }),
     ...(req.oldPath && { oldPath: req.oldPath }),
     ...(req.against && { against: req.against }),
+    ...(req.branchBase !== undefined && { branchBase: req.branchBase }),
     ...(req.line !== undefined && { line: req.line, endLine: req.endLine, jumpSeq: 1 }),
   };
 

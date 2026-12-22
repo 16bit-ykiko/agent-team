@@ -178,11 +178,14 @@ export function SelectionBar({
     const headerRect = document
       .querySelector(".panel-header, .empty-header")
       ?.getBoundingClientRect();
+    const titlebarRect = document.querySelector(".titlebar")?.getBoundingClientRect();
     const composerRect = document.querySelector(".input-area")?.getBoundingClientRect();
     const dockHeight = shellRef.current?.getBoundingClientRect().height || 52;
     const baseBottom = currentBottom ?? 72;
     const baseTop = vh + vvTop - baseBottom - dockHeight;
-    const minTop = (headerRect && headerRect.height > 0 ? headerRect.bottom : vvTop) + 8;
+    const headerBottom = headerRect && headerRect.height > 0 ? headerRect.bottom : vvTop;
+    const titlebarBottom = titlebarRect && titlebarRect.height > 0 ? titlebarRect.bottom : vvTop;
+    const minTop = Math.max(headerBottom, titlebarBottom, vvTop) + 8;
     const maxBottom = (composerRect && composerRect.height > 0 ? composerRect.top : vh + vvTop) - 8;
     const maxTop = Math.max(minTop, maxBottom - dockHeight);
     const minDy = Math.min(0, minTop - baseTop);

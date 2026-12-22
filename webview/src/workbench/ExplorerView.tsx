@@ -131,6 +131,7 @@ export interface ExplorerViewProps {
     file: ChangedFile;
     comparison: DiffComparison;
     against?: string;
+    branchBase?: string | null;
     pin: boolean;
   }) => void;
   rememberKnownFiles: (rootId: string, paths: string[]) => void;
@@ -157,14 +158,24 @@ export function ExplorerView({
 }: ExplorerViewProps) {
   const rootId = root?.id ?? null;
   const rootPath = root?.path ?? null;
+  const checkoutKey = rootId ? `${wsId}:${rootId}:${rootPath ?? ""}` : "";
 
   const [dirs, setDirs] = useState<Record<string, DirCacheEntry>>({});
   const [foldedChangeDirs, setFoldedChangeDirs] = useState<Record<string, string[]>>({});
   const [focusedKey, setFocusedKey] = useState<string | null>(null);
   const treeRef = useRef<HTMLDivElement>(null);
+  const mountedRef = useRef(true);
   const fetchedRef = useRef<Set<string>>(new Set());
+  const dirGenRef = useRef<Map<string, number>>(new Map());
   const scrollPositionsRef = useRef<Map<string, number>>(new Map());
   const prevScrollKeyRef = useRef<string>("");
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const changes = useExplorerChanges({
     wsId,
@@ -206,15 +217,17 @@ export function ExplorerView({
     el.scrollTop = saved;
   }, [scrollKey]);
 
-  // Clear dir fetch cache on explicit refresh or root switch so refreshed
-  // directories reload cleanly.
+  // Clear dir fetch cache on explicit refresh or checkout switch so refreshed
+  // directories reload cleanly and stale worktree results never linger.
   const lastRefreshRef = useRef(refreshTick);
+  const lastCheckoutRef = useRef(checkoutKey);
   useEffect(() => {
-    if (refreshTick !== lastRefreshRef.current) {
+    if (refreshTick !== lastRefreshRef.current || checkoutKey !== lastCheckoutRef.current) {
       lastRefreshRef.current = refreshTick;
+      lastCheckoutRef.current = checkoutKey;
       fetchedRef.current.clear();
     }
-  }, [refreshTick]);
+  }, [refreshTick, checkoutKey]);
 
   // Handle Collapse All trigger from pane overflow menu.
   const lastCollapseRef = useRef(collapseTick);
@@ -228,9 +241,18 @@ export function ExplorerView({
     return s;
   }, [expandedDirectories, rootId]);
 
+  const cacheKeyFor = useCallback(
+    (targetRoot: FileRootDescriptor, relDir: string) =>
+      `${wsId}:${targetRoot.id}:${targetRoot.path}:${relDir}`,
+    [wsId],
+  );
+
   const fetchDir = useCallback(
     async (targetRoot: FileRootDescriptor, relDir: string) => {
-      const k = dirKey(targetRoot.id, relDir);
+      const k = cacheKeyFor(targetRoot, relDir);
+      const gen = (dirGenRef.current.get(k) ?? 0) + 1;
+      dirGenRef.current.set(k, gen);
+
       setDirs((prev) => ({
         ...prev,
         [k]: prev[k]
@@ -256,6 +278,7 @@ export function ExplorerView({
           res = await fetchUnscoped();
         }
         const body = (await res.json()) as FileView & { error?: string };
+        if (!mountedRef.current || dirGenRef.current.get(k) !== gen) return;
         if (!res.ok) {
           setDirs((prev) => ({
             ...prev,
@@ -285,6 +308,7 @@ export function ExplorerView({
           [k]: { loading: false, entries: body.entries, truncated: body.truncated },
         }));
       } catch (e: unknown) {
+        if (!mountedRef.current || dirGenRef.current.get(k) !== gen) return;
         setDirs((prev) => ({
           ...prev,
           [k]: {
@@ -296,7 +320,7 @@ export function ExplorerView({
         }));
       }
     },
-    [wsId, rootsApiSupported, rememberKnownFiles],
+    [wsId, rootsApiSupported, rememberKnownFiles, cacheKeyFor],
   );
 
   // Fetch any expanded directories not yet cached (normal mode only).
@@ -305,11 +329,13 @@ export function ExplorerView({
     const prefix = `${root.id}:`;
     for (const k of expandedSet) {
       if (!k.startsWith(prefix)) continue;
-      if (fetchedRef.current.has(k)) continue;
-      fetchedRef.current.add(k);
-      void fetchDir(root, k.slice(prefix.length));
+      const relDir = k.slice(prefix.length);
+      const ck = cacheKeyFor(root, relDir);
+      if (fetchedRef.current.has(ck)) continue;
+      fetchedRef.current.add(ck);
+      void fetchDir(root, relDir);
     }
-  }, [root, rootPath, filter, expandedSet, fetchDir, refreshTick]);
+  }, [root, rootPath, filter, expandedSet, fetchDir, cacheKeyFor, refreshTick]);
 
   // Reveal active file: expand its ancestor chain and scroll it into view.
   const lastRevealSeqRef = useRef(0);
@@ -491,7 +517,7 @@ export function ExplorerView({
 
     const walkNormal = (relDir: string, depth: number, parentKey: string | null) => {
       const k = dirKey(root.id, relDir);
-      const cached = dirs[k];
+      const cached = dirs[cacheKeyFor(root, relDir)];
       if (!cached || (cached.loading && cached.entries.length === 0)) {
         out.push({ kind: "note", key: `load:${k}`, depth, text: "Loading…" });
         return;
@@ -570,6 +596,7 @@ export function ExplorerView({
     foldedSet,
     normalStatusMap,
     dirs,
+    cacheKeyFor,
     expandedSet,
   ]);
 
@@ -593,13 +620,14 @@ export function ExplorerView({
           file: row.changeRow.file,
           comparison: row.changeRow.comparison,
           against: row.changeRow.against,
+          branchBase: row.changeRow.comparison === "branch" ? changes.branchBase : undefined,
           pin,
         });
       } else {
         onOpenFile({ root: row.root, relPath: row.relPath, pin });
       }
     },
-    [filter, onOpenDiff, onOpenFile],
+    [filter, changes.branchBase, onOpenDiff, onOpenFile],
   );
 
   const handleTreeKeyDown = useCallback(

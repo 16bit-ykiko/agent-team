@@ -1,12 +1,13 @@
-import { useEffect, useRef, useState, type ComponentType } from "react";
+import { useEffect, useMemo, useRef, useState, type ComponentType } from "react";
 import type { FileRef } from "../chat/fileRef";
 import { MarkdownDocument } from "../documents/MarkdownDocument";
-import { HtmlPreview } from "../media/HtmlPreview";
+import { HtmlPreview, type HtmlPreviewInput } from "../media/HtmlPreview";
 import { AudioPlayer, ImagePreview, VideoPlayer } from "../media/MediaView";
 import { formatSize, utf8Length } from "../format";
 import { CodeView, languageFor, type FileView } from "../panels/CodeView";
 import { DiffView, type FileDiff } from "../panels/ChangesView";
 import type { PickedLines } from "../panels/selection";
+import { checkoutIdentityKey, getBranchDiffMeta, resolveBranchDiffMeta } from "./branchDiffCache";
 import {
   EXTERNAL_ROOT_ID,
   type CodeQuote,
@@ -129,6 +130,16 @@ function DefaultHtmlViewer({
   jumpSeq?: number;
   onPick: (lines: PickedLines | null) => void;
 }) {
+  const htmlInput = useMemo<HtmlPreviewInput>(
+    () => ({
+      kind: "file",
+      context: { kind: "workspace", wsId: doc.sourceWsId },
+      path: resolvedPath,
+      fallbackSource: content,
+    }),
+    [doc.sourceWsId, resolvedPath, content],
+  );
+
   if (mode === "source") {
     return (
       <CodeView
@@ -140,17 +151,7 @@ function DefaultHtmlViewer({
       />
     );
   }
-  return (
-    <HtmlPreview
-      input={{
-        kind: "file",
-        context: { kind: "workspace", wsId: doc.sourceWsId },
-        path: resolvedPath,
-        fallbackSource: content,
-      }}
-      title={doc.path}
-    />
-  );
+  return <HtmlPreview input={htmlInput} title={doc.path} />;
 }
 
 export interface DocumentHostProps {
@@ -165,6 +166,7 @@ export interface DocumentHostProps {
   onOpenLineFromDiff: (line: number) => void;
   onAsk: (quote: CodeQuote) => void;
   onResolvedPath?: (absPath: string) => void;
+  onResolvedBranchBase?: (base: string | null) => void;
 }
 
 export function DocumentHost({
@@ -179,20 +181,37 @@ export function DocumentHost({
   onOpenLineFromDiff,
   onAsk,
   onResolvedPath,
+  onResolvedBranchBase,
 }: DocumentHostProps) {
-  const [fileLoad, setFileLoad] = useState<FileLoad>({ loading: true });
-  const [diffLoad, setDiffLoad] = useState<DiffLoad>({ loading: true });
+  const [fileEntry, setFileEntry] = useState<{ key: string; state: FileLoad }>({
+    key: "",
+    state: { loading: true },
+  });
+  const [diffEntry, setDiffEntry] = useState<{ key: string; state: DiffLoad }>({
+    key: "",
+    state: { loading: true },
+  });
   const [picked, setPicked] = useState<PickedLines | null>(null);
-  const loadedFileKeyRef = useRef<string>("");
-  const loadedDiffKeyRef = useRef<string>("");
   const onResolvedPathRef = useRef(onResolvedPath);
   onResolvedPathRef.current = onResolvedPath;
+  const onResolvedBranchBaseRef = useRef(onResolvedBranchBase);
+  onResolvedBranchBaseRef.current = onResolvedBranchBase;
 
   const tabRoot = roots.find((r) => r.id === tab.document.rootId);
   const tabRootId = tabRoot?.id ?? null;
   const tabRootPath = tabRoot?.path ?? null;
   const isScoped =
     !tab.document.external && tab.document.rootId !== EXTERNAL_ROOT_ID && !!tabRootId;
+
+  const fileKey =
+    tab.kind === "diff"
+      ? ""
+      : `${wsId}:${tab.document.sourceWsId}:${tab.document.rootId}:${tab.document.path}:${tab.document.absPath ?? ""}:${tabRootPath ?? ""}`;
+  const comparison = tab.comparison ?? "branch";
+  const diffKey =
+    tab.kind !== "diff"
+      ? ""
+      : `${wsId}:${tab.document.sourceWsId}:${tab.document.rootId}:${tab.document.path}:${comparison}:${tab.oldPath ?? ""}:${tab.against ?? ""}:${tabRootPath ?? ""}`;
 
   // Clear picked lines whenever active tab or view mode switches.
   useEffect(() => {
@@ -203,10 +222,9 @@ export function DocumentHost({
   useEffect(() => {
     if (tab.kind === "diff") return;
     let cancelled = false;
-    const fileKey = `${wsId}:${tab.document.sourceWsId}:${tab.document.rootId}:${tab.document.path}:${tab.document.absPath ?? ""}:${tabRootPath ?? ""}`;
-    if (loadedFileKeyRef.current !== fileKey) {
-      setFileLoad({ loading: true });
-    }
+    setFileEntry((prev) =>
+      prev.key === fileKey ? prev : { key: fileKey, state: { loading: true } },
+    );
 
     const unscopedPath =
       isScoped && tabRootPath
@@ -230,15 +248,22 @@ export function DocumentHost({
         }
         const body = (await res.json()) as FileView & { error?: string };
         if (cancelled) return;
-        loadedFileKeyRef.current = fileKey;
         if (res.ok) {
-          setFileLoad({ view: body });
+          setFileEntry({ key: fileKey, state: { view: body } });
           onResolvedPathRef.current?.(body.path);
         } else {
-          setFileLoad({ error: body.error ?? res.statusText, path: body.path });
+          setFileEntry({
+            key: fileKey,
+            state: { error: body.error ?? res.statusText, path: body.path },
+          });
         }
       } catch (e: unknown) {
-        if (!cancelled) setFileLoad({ error: e instanceof Error ? e.message : String(e) });
+        if (!cancelled) {
+          setFileEntry({
+            key: fileKey,
+            state: { error: e instanceof Error ? e.message : String(e) },
+          });
+        }
       }
     };
     void run();
@@ -248,6 +273,7 @@ export function DocumentHost({
     };
   }, [
     wsId,
+    fileKey,
     tab.kind,
     tab.document.rootId,
     tab.document.path,
@@ -260,31 +286,59 @@ export function DocumentHost({
   ]);
 
   // Load diff document. Keep previously rendered diff mounted during background
-  // refreshes of the same diff target to prevent flickering.
+  // refreshes of the same diff target to prevent flickering, and resolve real
+  // branch merge-base metadata instead of silently falling back to HEAD.
   useEffect(() => {
     if (tab.kind !== "diff") return;
     let cancelled = false;
-    const comparison = tab.comparison ?? "branch";
-    const diffKey = `${wsId}:${tab.document.sourceWsId}:${tab.document.rootId}:${tab.document.path}:${comparison}:${tab.oldPath ?? ""}:${tab.against ?? ""}:${tabRootPath ?? ""}`;
-    if (loadedDiffKeyRef.current !== diffKey) {
-      setDiffLoad({ loading: true });
-    }
+    const controller = new AbortController();
+    setDiffEntry((prev) =>
+      prev.key === diffKey ? prev : { key: diffKey, state: { loading: true } },
+    );
 
     const run = async () => {
       try {
+        let effectiveAgainst = tab.against;
+        let effectiveOldPath = tab.oldPath;
+        let resolvedBase = tab.branchBase ?? null;
+
+        if (comparison === "branch" && !effectiveAgainst) {
+          const ck = checkoutIdentityKey(wsId, tabRootId ?? tab.document.rootId, tabRootPath);
+          const cached = getBranchDiffMeta(ck);
+          const meta =
+            cached ??
+            (await resolveBranchDiffMeta({
+              wsId: tab.document.sourceWsId || wsId,
+              rootId: tabRootId,
+              rootPath: tabRootPath,
+              rootsApiSupported,
+              signal: controller.signal,
+            }));
+          if (cancelled) return;
+          effectiveAgainst = meta.against;
+          resolvedBase = meta.base;
+          if (!effectiveOldPath) {
+            const match = meta.files.find((f) => f.path === tab.document.path);
+            if (match?.oldPath) effectiveOldPath = match.oldPath;
+          }
+          onResolvedBranchBaseRef.current?.(resolvedBase);
+        } else if (comparison === "branch") {
+          onResolvedBranchBaseRef.current?.(resolvedBase);
+        }
+
         const q = new URLSearchParams({ path: tab.document.path });
-        if (tab.oldPath) q.set("old", tab.oldPath);
+        if (effectiveOldPath) q.set("old", effectiveOldPath);
 
         const fetchLegacy = () => {
           const lq = new URLSearchParams({
             ws: tab.document.sourceWsId || wsId,
             dir: tabRootPath ?? ".",
             path: tab.document.path,
-            against: tab.against || "HEAD",
+            against: effectiveAgainst || "HEAD",
           });
-          if (tab.oldPath) lq.set("old", tab.oldPath);
+          if (effectiveOldPath) lq.set("old", effectiveOldPath);
           if (comparison === "untracked") lq.set("untracked", "1");
-          return fetch(`api/diff/file?${lq}`);
+          return fetch(`api/diff/file?${lq}`, { signal: controller.signal });
         };
 
         let res: Response;
@@ -292,43 +346,53 @@ export function DocumentHost({
           q.set("ws", wsId);
           q.set("root", tabRootId);
           q.set("scope", comparison);
-          if (comparison === "branch" && tab.against) q.set("against", tab.against);
-          res = await fetch(`api/diff/file?${q}`);
-          if (res.status === 404 || res.status === 400) {
-            res = await fetchLegacy();
-          }
+          if (comparison === "branch" && effectiveAgainst) q.set("against", effectiveAgainst);
+          res = await fetch(`api/diff/file?${q}`, { signal: controller.signal });
         } else {
           res = await fetchLegacy();
         }
 
         const body = (await res.json()) as FileDiff & { error?: string };
         if (cancelled) return;
-        loadedDiffKeyRef.current = diffKey;
-        setDiffLoad(res.ok ? { diff: body } : { error: body.error ?? res.statusText });
+        setDiffEntry({
+          key: diffKey,
+          state: res.ok ? { diff: body } : { error: body.error ?? res.statusText },
+        });
       } catch (e: unknown) {
-        if (!cancelled) setDiffLoad({ error: e instanceof Error ? e.message : String(e) });
+        if (!cancelled) {
+          setDiffEntry({
+            key: diffKey,
+            state: { error: e instanceof Error ? e.message : String(e) },
+          });
+        }
       }
     };
     void run();
 
     return () => {
       cancelled = true;
+      controller.abort();
     };
   }, [
     wsId,
+    diffKey,
     tab.kind,
-    tab.comparison,
+    comparison,
     tab.document.rootId,
     tab.document.path,
     tab.document.sourceWsId,
     tab.oldPath,
     tab.against,
+    tab.branchBase,
     tab.jumpSeq,
     diffRefreshSeq,
     tabRootId,
     tabRootPath,
     rootsApiSupported,
   ]);
+
+  const fileLoad: FileLoad = fileEntry.key === fileKey ? fileEntry.state : { loading: true };
+  const diffLoad: DiffLoad = diffEntry.key === diffKey ? diffEntry.state : { loading: true };
 
   const askButton = (filePath: string, lang: string | null) =>
     picked && (

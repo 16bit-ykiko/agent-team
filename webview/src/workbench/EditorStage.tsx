@@ -4,6 +4,7 @@ import type { FileRef } from "../chat/fileRef";
 import { languageFor } from "../panels/CodeView";
 import { Icon } from "../panels/Icon";
 import { FileIcon } from "../panels/FileIcon";
+import { AnchoredMenu } from "../shell/AnchoredMenu";
 import { DocumentHost, type DocumentViewerOverrides } from "./DocumentHost";
 import { EditorTabBar } from "./EditorTabBar";
 import {
@@ -78,17 +79,20 @@ export function EditorStage({
   onAsk,
 }: EditorStageProps) {
   const [resolvedPath, setResolvedPath] = useState<string | null>(null);
+  const [resolvedBranchBase, setResolvedBranchBase] = useState<string | null>(null);
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
   const [mobileTabsOpen, setMobileTabsOpen] = useState(false);
   const [compareMenuOpen, setCompareMenuOpen] = useState(false);
+  const compareBtnRef = useRef<HTMLButtonElement>(null);
   const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     setResolvedPath(null);
+    setResolvedBranchBase(activeTab.branchBase ?? null);
     setCopiedPath(null);
     setMobileTabsOpen(false);
     setCompareMenuOpen(false);
-  }, [activeTab.id]);
+  }, [activeTab.id, activeTab.branchBase]);
 
   useEffect(() => {
     return () => {
@@ -230,39 +234,56 @@ export function EditorStage({
               </span>
             )}
             {activeTab.kind === "diff" &&
-              (onSwitchDiffComparison && activeTab.comparison !== "untracked" ? (
-                <div className="sidebar-menu-anchor">
-                  <button
-                    type="button"
-                    className="wb-pill wb-pill-diff wb-pill-btn"
-                    aria-haspopup="menu"
-                    aria-expanded={compareMenuOpen}
-                    title="Switch diff comparison"
-                    onClick={() => setCompareMenuOpen((o) => !o)}
-                  >
-                    <span>{COMPARISON_LABEL[activeTab.comparison ?? "branch"]}</span>
-                    <Icon name="chevronDown" />
-                  </button>
-                  {compareMenuOpen && (
-                    <div className="sidebar-popover-menu" role="menu" aria-label="Diff comparison">
+              (() => {
+                const cmp = activeTab.comparison ?? "branch";
+                const branchBase = resolvedBranchBase ?? activeTab.branchBase ?? null;
+                const pillLabel =
+                  cmp === "branch" && branchBase
+                    ? `vs ${branchBase.replace(/^origin\//, "")}`
+                    : COMPARISON_LABEL[cmp];
+                const pillTitle =
+                  cmp === "branch" && branchBase
+                    ? `Branch diff against ${branchBase}`
+                    : "Switch diff comparison";
+                return onSwitchDiffComparison && cmp !== "untracked" ? (
+                  <div className="sidebar-menu-anchor">
+                    <button
+                      ref={compareBtnRef}
+                      type="button"
+                      className="wb-pill wb-pill-diff wb-pill-btn"
+                      aria-haspopup="menu"
+                      aria-expanded={compareMenuOpen}
+                      title={pillTitle}
+                      onClick={() => setCompareMenuOpen((o) => !o)}
+                    >
+                      <span>{pillLabel}</span>
+                      <Icon name="chevronDown" />
+                    </button>
+                    <AnchoredMenu
+                      open={compareMenuOpen}
+                      anchorRef={compareBtnRef}
+                      align="start"
+                      ariaLabel="Diff comparison"
+                      onClose={() => setCompareMenuOpen(false)}
+                    >
                       {(
                         [
                           ["unstaged", "Unstaged (Index → Working)"],
                           ["staged", "Staged (HEAD → Index)"],
-                          ["branch", "Branch diff"],
+                          ["branch", branchBase ? `Branch diff (vs ${branchBase})` : "Branch diff"],
                         ] as const
-                      ).map(([cmp, label]) => {
-                        const checked = (activeTab.comparison ?? "branch") === cmp;
+                      ).map(([option, label]) => {
+                        const checked = cmp === option;
                         return (
                           <button
-                            key={cmp}
+                            key={option}
                             type="button"
                             role="menuitemradio"
                             aria-checked={checked}
                             className={checked ? "is-checked" : undefined}
                             onClick={() => {
                               setCompareMenuOpen(false);
-                              onSwitchDiffComparison(activeTab, cmp);
+                              onSwitchDiffComparison(activeTab, option);
                             }}
                           >
                             <span className="sidebar-menu-check">{checked ? "✓" : ""}</span>
@@ -270,14 +291,14 @@ export function EditorStage({
                           </button>
                         );
                       })}
-                    </div>
-                  )}
-                </div>
-              ) : (
-                <span className="wb-pill wb-pill-diff">
-                  {COMPARISON_LABEL[activeTab.comparison ?? "branch"]}
-                </span>
-              ))}
+                    </AnchoredMenu>
+                  </div>
+                ) : (
+                  <span className="wb-pill wb-pill-diff" title={pillTitle}>
+                    {pillLabel}
+                  </span>
+                );
+              })()}
 
             <div className="wb-toolbar-actions">
               {supportsPreviewToggle && (
@@ -396,6 +417,7 @@ export function EditorStage({
         onOpenLineFromDiff={(line) => onOpenSourceFromDiff(activeTab, line)}
         onAsk={onAsk}
         onResolvedPath={setResolvedPath}
+        onResolvedBranchBase={setResolvedBranchBase}
       />
 
       {isPhone ? (

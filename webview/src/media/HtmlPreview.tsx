@@ -85,20 +85,35 @@ export function HtmlPreview({
     return () => ro.disconnect();
   }, []);
 
-  const fileContext = input.kind === "file" ? input.context : null;
+  const contextKind = input.kind === "file" ? input.context.kind : null;
+  const contextId =
+    input.kind === "file"
+      ? input.context.kind === "workspace"
+        ? input.context.wsId
+        : input.context.projectId
+      : "";
   const filePath = input.kind === "file" ? input.path : "";
   const fileRevision = input.kind === "file" ? (input.revision ?? 0) : 0;
   const hasFallbackSource = input.kind === "file" && input.fallbackSource !== undefined;
 
+  const onPreviewUrlRef = useRef(onPreviewUrl);
+  onPreviewUrlRef.current = onPreviewUrl;
+  const onMetaChangeRef = useRef(onMetaChange);
+  onMetaChangeRef.current = onMetaChange;
+
   useEffect(() => {
-    if (!fileContext) {
+    if (!contextKind) {
       setGrant(null);
       setLoading(false);
       setError(null);
       setFallbackOnly(false);
-      onPreviewUrl?.(null);
+      onPreviewUrlRef.current?.(null);
       return;
     }
+    const fileContext: ReaderContext =
+      contextKind === "workspace"
+        ? { kind: "workspace", wsId: contextId }
+        : { kind: "project", projectId: contextId };
     const controller = new AbortController();
     let activeId: string | null = null;
     setLoading(true);
@@ -114,7 +129,7 @@ export function HtmlPreview({
         activeId = created.id;
         setGrant(created);
         setLoading(false);
-        onPreviewUrl?.(created.url);
+        onPreviewUrlRef.current?.(created.url);
       })
       .catch((e: unknown) => {
         if (controller.signal.aborted) return;
@@ -123,20 +138,20 @@ export function HtmlPreview({
           setFallbackOnly(true);
           setGrant(null);
           setLoading(false);
-          onPreviewUrl?.(null);
+          onPreviewUrlRef.current?.(null);
           return;
         }
         setGrant(null);
         setError(e instanceof Error ? e.message : String(e));
         setLoading(false);
-        onPreviewUrl?.(null);
+        onPreviewUrlRef.current?.(null);
       });
 
     return () => {
       controller.abort();
       if (activeId) revokeHtmlPreview(activeId);
     };
-  }, [fileContext, filePath, fileRevision, mode, hasFallbackSource, onPreviewUrl]);
+  }, [contextKind, contextId, filePath, fileRevision, mode, hasFallbackSource]);
 
   const snippetSource =
     input.kind === "snippet" ? input.source : fallbackOnly ? (input.fallbackSource ?? "") : null;
@@ -155,8 +170,8 @@ export function HtmlPreview({
   const truncated = Boolean(grant?.truncated);
 
   useEffect(() => {
-    onMetaChange?.({ hasScripts, hasExternalRefs, truncated });
-  }, [hasScripts, hasExternalRefs, truncated, onMetaChange]);
+    onMetaChangeRef.current?.({ hasScripts, hasExternalRefs, truncated });
+  }, [hasScripts, hasExternalRefs, truncated]);
 
   const showBanner =
     !hideBanner && (hasScripts || hasExternalRefs || mode === "interactive" || truncated);

@@ -1,5 +1,6 @@
 import { lazy, useCallback, useEffect, useRef, useState } from "react";
 import { Icon } from "../panels/Icon";
+import { AnchoredMenu } from "../shell/AnchoredMenu";
 import { LazyView } from "../shell/LazyView";
 import type { ChangedFile } from "../panels/ChangesView";
 import type {
@@ -41,6 +42,7 @@ export interface FilesPaneProps {
     file: ChangedFile;
     comparison: DiffComparison;
     against?: string;
+    branchBase?: string | null;
     pin: boolean;
   }) => void;
   onOpenQuickOpen: () => void;
@@ -93,7 +95,8 @@ export function FilesPane({
   const [summary, setSummary] = useState<ExplorerChangesSummary | null>(null);
   const [scopeMenuOpen, setScopeMenuOpen] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
-  const headerRef = useRef<HTMLDivElement>(null);
+  const scopeBtnRef = useRef<HTMLButtonElement>(null);
+  const moreBtnRef = useRef<HTMLButtonElement>(null);
 
   // Reset cached summary when switching checkout so stale counts never linger.
   const rootKey = `${wsId ?? ""}:${activeRoot?.id ?? ""}`;
@@ -104,28 +107,6 @@ export function FilesPane({
       setSummary(null);
     }
   }, [rootKey]);
-
-  // Close menus on outside click or Escape.
-  useEffect(() => {
-    if (!scopeMenuOpen && !moreMenuOpen) return;
-    const onDown = (e: PointerEvent) => {
-      if (headerRef.current?.contains(e.target as Node)) return;
-      setScopeMenuOpen(false);
-      setMoreMenuOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setScopeMenuOpen(false);
-        setMoreMenuOpen(false);
-      }
-    };
-    window.addEventListener("pointerdown", onDown);
-    window.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("pointerdown", onDown);
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [scopeMenuOpen, moreMenuOpen]);
 
   const handleRefresh = useCallback(() => {
     setRefreshTick((t) => t + 1);
@@ -165,7 +146,7 @@ export function FilesPane({
       aria-label="Files"
       style={style}
     >
-      <div className="sidebar-pane-header" ref={headerRef}>
+      <div className="sidebar-pane-header">
         <button
           type="button"
           className="sidebar-pane-toggle"
@@ -185,6 +166,7 @@ export function FilesPane({
         {changesActive && (
           <div className="sidebar-menu-anchor">
             <button
+              ref={scopeBtnRef}
               type="button"
               className="files-scope-trigger"
               aria-haspopup="menu"
@@ -198,84 +180,82 @@ export function FilesPane({
               <span>{scopeChipLabel(effectiveScope, summary?.branchBase ?? null)}</span>
               <Icon name="chevronDown" />
             </button>
-            {scopeMenuOpen && (
-              <div className="sidebar-popover-menu" role="menu" aria-label="Comparison scope">
-                <div className="sidebar-menu-heading">Compare</div>
-                {(!summary || summary.localSupported) && (
-                  <button
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={effectiveScope === "local"}
-                    className={effectiveScope === "local" ? "is-checked" : undefined}
-                    onClick={() => {
-                      onChangeScope("local");
-                      setScopeMenuOpen(false);
-                    }}
-                  >
-                    <span className="sidebar-menu-check">
-                      {effectiveScope === "local" ? "✓" : ""}
-                    </span>
-                    <span className="sidebar-menu-label">Local changes</span>
-                    {summary?.localLoaded && (
-                      <span className="sidebar-menu-count">{summary.counts.local}</span>
-                    )}
-                  </button>
-                )}
+            <AnchoredMenu
+              open={scopeMenuOpen}
+              anchorRef={scopeBtnRef}
+              align="start"
+              ariaLabel="Comparison scope"
+              onClose={() => setScopeMenuOpen(false)}
+            >
+              <div className="sidebar-menu-heading">Compare</div>
+              {(!summary || summary.localSupported) && (
                 <button
                   type="button"
                   role="menuitemradio"
-                  aria-checked={effectiveScope === "branch"}
-                  className={effectiveScope === "branch" ? "is-checked" : undefined}
+                  aria-checked={effectiveScope === "local"}
+                  className={effectiveScope === "local" ? "is-checked" : undefined}
                   onClick={() => {
-                    onChangeScope("branch");
+                    onChangeScope("local");
                     setScopeMenuOpen(false);
                   }}
                 >
                   <span className="sidebar-menu-check">
-                    {effectiveScope === "branch" ? "✓" : ""}
+                    {effectiveScope === "local" ? "✓" : ""}
                   </span>
-                  <span className="sidebar-menu-label">
-                    {summary?.branchBase ? `Branch vs ${summary.branchBase}` : "Branch changes"}
-                  </span>
-                  {summary?.counts.branch != null && (
-                    <span className="sidebar-menu-count">{summary.counts.branch}</span>
+                  <span className="sidebar-menu-label">Local changes</span>
+                  {summary?.localLoaded && (
+                    <span className="sidebar-menu-count">{summary.counts.local}</span>
                   )}
                 </button>
-                {(!summary || summary.localSupported) && (
-                  <>
-                    <div className="sidebar-menu-sep" />
-                    <div className="sidebar-menu-heading">Local scope</div>
-                    {(
-                      [
-                        ["staged", "Staged", summary?.counts.staged],
-                        ["unstaged", "Unstaged", summary?.counts.unstaged],
-                        ["untracked", "Untracked", summary?.counts.untracked],
-                      ] as const
-                    ).map(([id, label, count]) => (
-                      <button
-                        key={id}
-                        type="button"
-                        role="menuitemradio"
-                        aria-checked={effectiveScope === id}
-                        className={effectiveScope === id ? "is-checked" : undefined}
-                        onClick={() => {
-                          onChangeScope(id);
-                          setScopeMenuOpen(false);
-                        }}
-                      >
-                        <span className="sidebar-menu-check">
-                          {effectiveScope === id ? "✓" : ""}
-                        </span>
-                        <span className="sidebar-menu-label">{label}</span>
-                        {summary?.localLoaded && (
-                          <span className="sidebar-menu-count">{count}</span>
-                        )}
-                      </button>
-                    ))}
-                  </>
+              )}
+              <button
+                type="button"
+                role="menuitemradio"
+                aria-checked={effectiveScope === "branch"}
+                className={effectiveScope === "branch" ? "is-checked" : undefined}
+                onClick={() => {
+                  onChangeScope("branch");
+                  setScopeMenuOpen(false);
+                }}
+              >
+                <span className="sidebar-menu-check">{effectiveScope === "branch" ? "✓" : ""}</span>
+                <span className="sidebar-menu-label">
+                  {summary?.branchBase ? `Branch vs ${summary.branchBase}` : "Branch changes"}
+                </span>
+                {summary?.counts.branch != null && (
+                  <span className="sidebar-menu-count">{summary.counts.branch}</span>
                 )}
-              </div>
-            )}
+              </button>
+              {(!summary || summary.localSupported) && (
+                <>
+                  <div className="sidebar-menu-sep" />
+                  <div className="sidebar-menu-heading">Local scope</div>
+                  {(
+                    [
+                      ["staged", "Staged", summary?.counts.staged],
+                      ["unstaged", "Unstaged", summary?.counts.unstaged],
+                      ["untracked", "Untracked", summary?.counts.untracked],
+                    ] as const
+                  ).map(([id, label, count]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={effectiveScope === id}
+                      className={effectiveScope === id ? "is-checked" : undefined}
+                      onClick={() => {
+                        onChangeScope(id);
+                        setScopeMenuOpen(false);
+                      }}
+                    >
+                      <span className="sidebar-menu-check">{effectiveScope === id ? "✓" : ""}</span>
+                      <span className="sidebar-menu-label">{label}</span>
+                      {summary?.localLoaded && <span className="sidebar-menu-count">{count}</span>}
+                    </button>
+                  ))}
+                </>
+              )}
+            </AnchoredMenu>
           </div>
         )}
 
@@ -314,6 +294,7 @@ export function FilesPane({
               </button>
               <div className="sidebar-menu-anchor">
                 <button
+                  ref={moreBtnRef}
                   type="button"
                   className="sidebar-pane-icon-btn"
                   aria-label="More Explorer actions"
@@ -327,41 +308,45 @@ export function FilesPane({
                 >
                   <Icon name="more" />
                 </button>
-                {moreMenuOpen && (
-                  <div className="sidebar-popover-menu" role="menu" aria-label="Explorer actions">
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setMoreMenuOpen(false);
-                        handleRefresh();
-                      }}
-                    >
-                      <span className="sidebar-menu-label">Refresh</span>
-                    </button>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setMoreMenuOpen(false);
-                        handleCollapseAll();
-                      }}
-                    >
-                      <span className="sidebar-menu-label">Collapse all folders</span>
-                    </button>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setMoreMenuOpen(false);
-                        onOpenQuickOpen();
-                      }}
-                    >
-                      <span className="sidebar-menu-label">Quick Open…</span>
-                      <span className="sidebar-menu-kbd">⌘P</span>
-                    </button>
-                  </div>
-                )}
+                <AnchoredMenu
+                  open={moreMenuOpen}
+                  anchorRef={moreBtnRef}
+                  align="end"
+                  ariaLabel="Explorer actions"
+                  onClose={() => setMoreMenuOpen(false)}
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      handleRefresh();
+                    }}
+                  >
+                    <span className="sidebar-menu-label">Refresh</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      handleCollapseAll();
+                    }}
+                  >
+                    <span className="sidebar-menu-label">Collapse all folders</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      onOpenQuickOpen();
+                    }}
+                  >
+                    <span className="sidebar-menu-label">Quick Open…</span>
+                    <span className="sidebar-menu-kbd">⌘P</span>
+                  </button>
+                </AnchoredMenu>
               </div>
             </>
           )}

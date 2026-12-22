@@ -40,6 +40,8 @@ export const ICONS = {
   search: "M7 2.5a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9zM10.4 10.4l3.1 3.1",
   collapseAll: "M4 5.5l4-3 4 3M4 10.5l4 3 4-3",
   split: "M2.5 3h11v10h-11zM8 3v10",
+  sidebarLeft: "M2.5 3h11v10h-11zM6 3v10",
+  layoutEditor: "M2.5 3h11v10h-11zM5 6.5h6M5 9.5h4",
 } as const;
 
 export type IconName = keyof typeof ICONS;

@@ -109,6 +109,7 @@ const SEMANTIC_UNIT_SELECTOR = [
   "a",
   "label",
   ".panel-title",
+  ".titlebar-command-center",
   ".ws-info-item",
   ".ws-group-header",
   ".task-item",
@@ -303,6 +304,7 @@ function surfaceLabelOf(el: Element | null): string {
   if (el.closest(".workbench-editor")) return "代码面板";
   if (el.closest(".side-panel")) return "侧边面板";
   if (el.closest(".sidebar")) return "会话栏";
+  if (el.closest(".titlebar")) return "全局顶栏";
   if (el.closest(".panel-header, .empty-header")) return "工作区顶栏";
   if (el.closest(".agent-popover")) return "Agent 面板";
   if (el.closest(".status-popover")) return "系统状态";
@@ -521,7 +523,7 @@ function collectIntersectingContent(
 
   // Check major containers directly so even empty padding areas of header/sidebar/composer resolve.
   for (const container of root.querySelectorAll(
-    ".panel-header, .sidebar, .sidebar-footer, .input-row, .input-area, .board-page, .side-panel, .workbench-editor, .agent-popover, .status-popover",
+    ".titlebar, .panel-header, .sidebar, .sidebar-footer, .input-row, .input-area, .board-page, .side-panel, .workbench-editor, .agent-popover, .status-popover",
   )) {
     if (isHiddenElement(container)) continue;
     const r = container.getBoundingClientRect();

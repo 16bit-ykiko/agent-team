@@ -1,5 +1,167 @@
 /* ---- Unified VS Code Left Editor Workbench ------------------------------ */
 
+/* ---- VS Code-style desktop global Title Bar & Command Center ------------ */
+
+.titlebar {
+  position: relative;
+  z-index: 70;
+  flex: 0 0 var(--titlebar-h, 34px);
+  height: var(--titlebar-h, 34px);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(180px, 420px) minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  padding: 0 10px;
+  background: var(--bg-secondary);
+  border-bottom: 1px solid var(--border);
+  color: var(--text-secondary);
+  user-select: none;
+}
+
+.titlebar-left,
+.titlebar-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.titlebar-right {
+  justify-content: flex-end;
+}
+
+.titlebar-center {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+}
+
+.titlebar-context {
+  font-size: var(--fs-meta);
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.titlebar-icon-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  flex-shrink: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--control-icon);
+  cursor: pointer;
+  transition:
+    background 0.12s,
+    color 0.12s,
+    border-color 0.12s;
+}
+.titlebar-icon-btn .icon {
+  width: 14px;
+  height: 14px;
+}
+.titlebar-icon-btn.is-active {
+  color: var(--text-strong);
+  background: var(--control-selected);
+}
+.titlebar-icon-btn:focus-visible {
+  outline: 1.5px solid var(--control-focus);
+  outline-offset: 1px;
+}
+@media (hover: hover) {
+  .titlebar-icon-btn:hover {
+    color: var(--control-fg);
+    background: var(--bg-hover);
+  }
+}
+
+.titlebar-command-center {
+  width: 100%;
+  min-width: 180px;
+  max-width: 420px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--bg-tertiary);
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: var(--fs-meta);
+  cursor: pointer;
+  transition:
+    background 0.12s,
+    border-color 0.12s,
+    color 0.12s;
+}
+.titlebar-command-center:focus-visible {
+  outline: 1.5px solid var(--control-focus);
+  outline-offset: 1px;
+}
+.titlebar-command-center:disabled {
+  opacity: 0.52;
+  color: var(--text-muted);
+  cursor: default;
+}
+@media (hover: hover) {
+  .titlebar-command-center:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--bg-elevated) 75%, var(--bg-tertiary));
+    border-color: color-mix(in srgb, var(--control-focus) 36%, var(--border-strong));
+    color: var(--text-strong);
+  }
+}
+
+.titlebar-cc-icon {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+  color: var(--text-muted);
+}
+.titlebar-command-center:hover:not(:disabled) .titlebar-cc-icon {
+  color: var(--text-secondary);
+}
+
+.titlebar-cc-label {
+  flex: 0 1 auto;
+  text-align: center;
+}
+
+.titlebar-cc-kbd {
+  flex-shrink: 0;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: var(--text-muted);
+  font-size: var(--fs-tag);
+  line-height: 15px;
+}
+
+.titlebar-layout-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.titlebar-unread-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
 /* ---- Sidebar shell overlay & collapse states ---------------------------- */
 
 .sidebar-content {
@@ -14,11 +176,26 @@
   display: none;
 }
 
+.sidebar-overlay.is-overlay {
+  display: block;
+  position: fixed;
+  top: calc(var(--app-offset, 0px) + var(--titlebar-h, 0px));
+  left: 0;
+  right: 0;
+  height: calc(var(--app-height, 100%) - var(--titlebar-h, 0px));
+  z-index: 59;
+  background: rgba(0, 0, 0, 0.35);
+}
+.sidebar-overlay.is-overlay.closing {
+  z-index: 61;
+  background: transparent;
+}
+
 .sidebar.sidebar-overlay-mode {
   position: fixed;
-  top: var(--app-offset, 0px);
+  top: calc(var(--app-offset, 0px) + var(--titlebar-h, 0px));
   left: 0;
-  height: var(--app-height, 100%);
+  height: calc(var(--app-height, 100%) - var(--titlebar-h, 0px));
   z-index: 60;
   transform: translateX(-110%);
   transition: transform 0.18s ease;
@@ -27,13 +204,6 @@
 .sidebar.sidebar-overlay-mode.sidebar-open {
   transform: translateX(0);
   box-shadow: 8px 0 28px rgba(0, 0, 0, 0.42);
-}
-
-.mobile-menu-btn.sidebar-toggle-visible {
-  display: inline-flex;
-  width: 28px;
-  height: 28px;
-  margin-left: -4px;
 }
 
 /* ---- Files pane header controls (Changes toggle & Scope dropdown) ------- */
@@ -636,7 +806,7 @@
   display: flex;
   align-items: flex-start;
   justify-content: center;
-  padding: max(48px, 10vh) 16px 16px;
+  padding: calc(var(--titlebar-h, 0px) + 12px) 16px 16px;
 }
 
 .quick-open-dialog {
@@ -748,19 +918,28 @@
 }
 
 @media (max-width: 768px), (max-height: 500px) {
+  .titlebar {
+    display: none;
+  }
+  .sidebar-overlay.is-overlay {
+    top: var(--app-offset, 0px);
+    height: var(--app-height, 100%);
+    z-index: 99;
+    background: rgba(0, 0, 0, 0.4);
+  }
+  .sidebar-overlay.is-overlay.closing {
+    z-index: 101;
+    background: transparent;
+  }
   .sidebar.sidebar-overlay-mode {
+    top: var(--app-offset, 0px);
     left: 0;
+    height: var(--app-height, 100%);
     z-index: 100;
     transform: translateX(-100%);
   }
   .sidebar.sidebar-overlay-mode.sidebar-open {
     transform: translateX(0);
-  }
-
-  .mobile-menu-btn.sidebar-toggle-visible {
-    width: 40px;
-    height: 40px;
-    margin-left: -8px;
   }
 
   .workspace-info-bar .ws-board-btn,

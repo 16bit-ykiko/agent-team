@@ -100,6 +100,7 @@ export interface WorkbenchController {
     oldPath?: string;
     comparison: DiffComparison;
     against?: string;
+    branchBase?: string | null;
     sourceWsId: string;
     rootLabel?: string;
     pin?: boolean;
@@ -130,11 +131,21 @@ export function useWorkbench(params: {
   activeProject: Project | undefined;
   workspaces: Workspace[];
   boardOpen: boolean;
+  sidebarOpen: boolean;
   openSidebarOverlay: () => void;
   closeMobileDrawer: () => void;
+  toggleSidebarOverlay: () => void;
 }): WorkbenchController {
-  const { activeWs, activeProject, workspaces, boardOpen, openSidebarOverlay, closeMobileDrawer } =
-    params;
+  const {
+    activeWs,
+    activeProject,
+    workspaces,
+    boardOpen,
+    sidebarOpen,
+    openSidebarOverlay,
+    closeMobileDrawer,
+    toggleSidebarOverlay,
+  } = params;
   const activeWsId = activeWs?.id ?? null;
 
   const initialLayout = useMemo(() => loadLayoutState(), []);
@@ -265,6 +276,7 @@ export function useWorkbench(params: {
     activeRootId: string | null;
   } | null>(null);
   const [rootsApiSupported, setRootsApiSupported] = useState(false);
+  const [rootsSettledForWs, setRootsSettledForWs] = useState<string | null>(null);
 
   const rootsKey = useMemo(
     () => fallbackRoots.map((r) => `${r.path}\0${r.branch ?? ""}`).join("\n"),
@@ -284,22 +296,29 @@ export function useWorkbench(params: {
         if (cancelled) return;
         if (!res.ok) {
           if (res.status === 404) setRootsApiSupported(false);
+          setRootsSettledForWs(activeWsId);
           return;
         }
         const body = (await res.json()) as {
           roots?: FileRootDescriptor[];
           activeRootId?: string | null;
         };
-        if (cancelled || !Array.isArray(body.roots)) return;
+        if (cancelled) return;
+        if (!Array.isArray(body.roots)) {
+          setRootsSettledForWs(activeWsId);
+          return;
+        }
         setRootsApiSupported(true);
         setServerRoots({
           wsId: activeWsId,
           roots: body.roots,
           activeRootId: body.activeRootId ?? body.roots[0]?.id ?? null,
         });
+        setRootsSettledForWs(activeWsId);
       })
       .catch(() => {
         // Offline or legacy backend: fall back quietly to workspace-derived roots.
+        if (!cancelled) setRootsSettledForWs(activeWsId);
       });
     return () => {
       cancelled = true;
@@ -374,11 +393,13 @@ export function useWorkbench(params: {
   const pendingSessionRestoreRef = useRef<string | null>(null);
   useEffect(() => {
     if (!activeScope || !activeScopeKey || !activeWsId) return;
-    const switchedSession = prevWsIdRef.current !== activeWsId;
+    const prevWsId = prevWsIdRef.current;
+    const isInitialHydration = prevWsId === null;
+    const switchedSession = prevWsId !== null && prevWsId !== activeWsId;
     const prevScopeKey = prevScopeKeyRef.current;
     prevWsIdRef.current = activeWsId;
     prevScopeKeyRef.current = activeScopeKey;
-    if (switchedSession) pendingSessionRestoreRef.current = activeWsId;
+    if (isInitialHydration || switchedSession) pendingSessionRestoreRef.current = activeWsId;
 
     const isServerScope = !activeScope.rootId.startsWith("local-");
 
@@ -539,7 +560,21 @@ export function useWorkbench(params: {
     ],
   );
 
-  const chatHidden = boardOpen || !layout.showChat;
+  // Hold mark_seen while a persisted document layout (mobile, narrow, or Editor-only)
+  // is still awaiting canonical /api/files/roots hydration so unread messages aren't
+  // silently marked read before the restored document covers Chat.
+  const awaitingCanonicalScope =
+    Boolean(activeWsId) &&
+    workbenchEngaged &&
+    !serverRootsMatchesActive &&
+    rootsSettledForWs !== activeWsId;
+  const restoringHiddenChat =
+    awaitingCanonicalScope &&
+    layoutMode !== "chat" &&
+    !activeTab &&
+    (layout.isPhone || !layout.canSplit || layoutMode === "editor");
+
+  const chatHidden = boardOpen || !layout.showChat || restoringHiddenChat;
 
   const setFilesExpanded = useCallback((expanded: boolean) => {
     setPaneState((prev) => ({
@@ -716,6 +751,7 @@ export function useWorkbench(params: {
       oldPath?: string;
       comparison: DiffComparison;
       against?: string;
+      branchBase?: string | null;
       sourceWsId: string;
       rootLabel?: string;
       pin?: boolean;
@@ -735,6 +771,7 @@ export function useWorkbench(params: {
         comparison: p.comparison,
         oldPath: p.oldPath,
         against: p.against,
+        branchBase: p.branchBase,
         pin: p.pin,
       });
     },
@@ -963,9 +1000,11 @@ export function useWorkbench(params: {
     for (const p of paths) set.add(p);
   }, []);
 
-  // Global keyboard shortcuts: Cmd/Ctrl+P, Cmd/Ctrl+K, Alt+W, Esc.
+  // Global keyboard shortcuts: Cmd/Ctrl+P, Cmd/Ctrl+K, Cmd/Ctrl+B, Alt+W, Esc.
   const activeTabRef = useRef(activeTab);
   activeTabRef.current = activeTab;
+  const sidebarOpenRef = useRef(sidebarOpen);
+  sidebarOpenRef.current = sidebarOpen;
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.isComposing || e.defaultPrevented) return;
@@ -983,8 +1022,10 @@ export function useWorkbench(params: {
         return;
       }
       if (mod && !e.altKey && !e.shiftKey && (e.key === "b" || e.key === "B")) {
-        if (!layoutRef.current.sidebarOverlay) {
-          e.preventDefault();
+        e.preventDefault();
+        if (layoutRef.current.sidebarOverlay) {
+          toggleSidebarOverlay();
+        } else {
           setSidebarCollapsed((c) => !c);
         }
         return;
@@ -997,14 +1038,27 @@ export function useWorkbench(params: {
         }
         return;
       }
-      if (e.key === "Escape" && quickOpenOpen) {
-        e.preventDefault();
-        setQuickOpenOpen(false);
+      if (e.key === "Escape") {
+        if (quickOpenOpen) {
+          e.preventDefault();
+          setQuickOpenOpen(false);
+          return;
+        }
+        if (
+          layoutRef.current.sidebarOverlay &&
+          sidebarOpenRef.current &&
+          !document.querySelector(
+            ".dialog-overlay, .anchored-menu, .wb-context-menu, .status-popover",
+          )
+        ) {
+          e.preventDefault();
+          closeMobileDrawer();
+        }
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeWsId, closeTab, quickOpenOpen]);
+  }, [activeWsId, closeTab, quickOpenOpen, toggleSidebarOverlay, closeMobileDrawer]);
 
   return {
     workspacesExpanded,
