@@ -47,7 +47,7 @@ type = "local"
 # backends in disabled_backends to hide them from project leads' start_session.
 # [projects]
 # model = "agy/gemini-4-neon"
-# effort = "high"
+# effort = "xhigh"
 # disabled_backends = ["claude"]
 
 # Cursor (optional): the key the cursor/ models run on, a user API key

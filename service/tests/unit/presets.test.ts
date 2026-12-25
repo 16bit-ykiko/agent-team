@@ -149,7 +149,8 @@ describe("the model list", () => {
     expect(agyModelId("agy/gemini-3.8-flash")).toBe("gemini-3.8-flash");
     expect(defaultEffortForModel("agy/gemini-4-carbon")).toBe("high");
     expect(defaultEffortForModel("agy/gemini-4-hydrogen")).toBe("high");
-    expect(defaultEffortForModel("agy/gemini-4-neon")).toBe("high");
+    expect(defaultEffortForModel("agy/gemini-4-neon")).toBe("xhigh");
+    expect(MODEL_OPTIONS.find((m) => m.id === "agy/gemini-4-neon")?.effort).toBe("xhigh");
     // Retired agy models move to LEGACY_MODELS so existing agents keep their levels.
     expect(defaultEffortForModel("agy/gemini-4-argon")).toBe("medium");
     expect(effortLevelsForModel("agy/gemini-4-argon")).toEqual(["low", "medium", "high"]);

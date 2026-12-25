@@ -220,8 +220,8 @@ export const MODEL_OPTIONS: ModelOption[] = [
   },
   // Gemini through agy on the user's Google AI Ultra plan (`agy acp`
   // session/new: model and thought_level options). The session sets the
-  // level for every prompt, defaultEffort when the agent names none (agy
-  // 1.5.27 defaults all three Gemini 4 models to high).
+  // level for every prompt, using the preset effort (or defaultEffort) when
+  // the agent names none (agy 1.5.27 itself defaults Gemini 4 models to high).
   {
     id: "agy/gemini-4-carbon",
     label: "Gemini 4 Carbon",
@@ -234,6 +234,7 @@ export const MODEL_OPTIONS: ModelOption[] = [
     id: "agy/gemini-4-neon",
     label: "Gemini 4 Neon",
     backend: "agy",
+    effort: "xhigh",
     defaultEffort: "high",
     effortLevels: ["low", "medium", "high", "xhigh"],
   },
